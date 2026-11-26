@@ -973,8 +973,8 @@ static unsigned char clamp8(int value)
 static int chroma_radius = 2;		/* colour averaged over (2r+1)^2 output pixels; 0 = per pixel */
 #define TNR_THRESHOLD 14		/* luma steps (0..255) still treated as noise */
 /*
- * Above HIGH_GAIN_X total sensor gain the colour neighbourhood grows by one step at
- * HIGH_GAIN_X and another at 2 x HIGH_GAIN_X (5x5 -> 7x7 -> 9x9), the temporal luma
+ * The colour neighbourhood grows with gain (chroma_radius_for_gain: from 2x up, since
+ * 2026-11-26). Above HIGH_GAIN_X total sensor gain the temporal luma
  * threshold grows with the square root of the gain (noise does), up to 2x, and colour is
  * faded out across strong luma edges, where the 4x4 window straddles the edge and its
  * R, B and G sites see different sides (purple/green speckle on 2026-11-18 boot-11).
@@ -996,11 +996,21 @@ static int chroma_radius_scaled(void)
 	return r < 1 ? 1 : r;
 }
 
+/*
+ * 2026-11-26 (boot-24 raw dumps vs the user's Windows photos): colour blotches (8-30 px green/
+ * magenta patches) were about twice Windows' at gain 6-62, because the neighbourhood only grew
+ * above 8x. Now one step at each of gains 2, 4, 8, 16 and 32 (steps in cells of a 960-wide grid,
+ * scaled to this grid): blotches about 40% lower on the kitchen (6x), bathroom (8x) and dim room
+ * (62x) frames, a flat wall's fine colour noise 0.81 -> 0.56, without visible colour bleeding at
+ * the fruit or glasses edges. The box filter is O(r) per point on the GPU, cheap at r 8.
+ */
 static int chroma_radius_for_gain(double gain)
 {
 	if (chroma_radius <= 0)
 		return 0;
-	return chroma_radius_scaled() + (gain > HIGH_GAIN_X) + (gain > 2 * HIGH_GAIN_X);
+	int steps = (gain > 2) + (gain > 4) + (gain > HIGH_GAIN_X) + (gain > 2 * HIGH_GAIN_X) +
+		    (gain > 4 * HIGH_GAIN_X);
+	return chroma_radius_scaled() + (steps * COL_WIDTH + 480) / 960;
 }
 
 static int tnr_threshold_for_gain(double gain)

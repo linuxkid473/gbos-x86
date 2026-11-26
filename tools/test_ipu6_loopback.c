@@ -1009,9 +1009,21 @@ static int test_gain_denoise_steps(void)
 	int base = chroma_radius_scaled();
 	if (base != (COL_WIDTH >= 960 ? 3 : COL_WIDTH >= 640 ? 2 : 1))
 		return 4;
-	if (chroma_radius_for_gain(4) != base || chroma_radius_for_gain(10) != base + 1 ||
-	    chroma_radius_for_gain(40) != base + 2)
+	/*
+	 * 2026-11-26: one step more at each of gains 2, 4, 8, 16, 32 (was 8, 16), in 960-grid cells,
+	 * so 1920-wide output: 3, 4, 5, 6, 7, 8; smaller grids scale the steps (same sensor area).
+	 */
+	if (COL_WIDTH == 960 &&
+	    (chroma_radius_for_gain(1.5) != base || chroma_radius_for_gain(3) != base + 1 ||
+	     chroma_radius_for_gain(6) != base + 2 || chroma_radius_for_gain(10) != base + 3 ||
+	     chroma_radius_for_gain(20) != base + 4 || chroma_radius_for_gain(62) != base + 5))
 		return 1;
+	if (chroma_radius_for_gain(1.5) != base || chroma_radius_for_gain(62) <= base ||
+	    chroma_radius_for_gain(62) > base + (5 * COL_WIDTH + 480) / 960)
+		return 5;
+	for (double g = 1; g < 100; g *= 1.5)
+		if (chroma_radius_for_gain(g * 1.5) < chroma_radius_for_gain(g))
+			return 6;
 	if (tnr_threshold_for_gain(4) != TNR_THRESHOLD || tnr_threshold_for_gain(32) != 2 * TNR_THRESHOLD ||
 	    tnr_threshold_for_gain(100) != 2 * TNR_THRESHOLD)
 		return 2;
