@@ -25,15 +25,21 @@ tar -xzf $T/root.tgz -C $R; echo "unpack: $? ($(du -sh $R | cut -f1))"
 for d in dev sys proc; do mount -o bind /$d $R/$d && echo "bind /$d ok"; done
 mark=$(dmesg | wc -l)
 echo "== HAL test"
-# HAL dumps of frames 60-62 (its range parser drops the last digit of the minimum: "600,62"):
+# Two variants (boot 33): as configured, and with per-frame control off (ipu6-noperframe).
+# HAL dumps of frames 2-4 (its range parser drops the last digit of the minimum: "20,4"):
 # 1 = ISYS raw from the sensor, 2 = PSYS output, 8 = each executor's output.
-LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/ipu6/ cameraDebug=1 \
-	cameraDump=11 cameraDumpPath=/out/ cameraDumpRange=600,62 \
-	timeout 180 chroot $R /usr/bin/ipu6_capture_test ov5675 1920 1080 90 /out > $L/hal-test.txt 2>&1
-echo "test status $?"
-grep -v -E '^\[.*CamHAL\[LV2\]' $L/hal-test.txt | grep -E -v 'There is no file /dev/media' | tail -60
-ls -l $R/out
-cp $R/out/* $L/ 2>/dev/null
+for v in ipu6 ipu6-noperframe; do
+	mkdir -p $R/out/$v
+	LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/$v/ cameraDebug=3 \
+		cameraDump=11 cameraDumpPath=/out/$v/ cameraDumpRange=20,4 \
+		timeout 120 chroot $R /usr/bin/ipu6_capture_test ov5675 1920 1080 60 /out/$v > $L/hal-test-$v.txt 2>&1
+	echo "test $v status $?"
+	grep -E '^(camera_|config_|first frame|frames:|saved|dqbuf|re-qbuf)' $L/hal-test-$v.txt
+	grep -E '^frame [0-9]+:' $L/hal-test-$v.txt | head -14
+	ls -l $R/out/$v
+	mkdir -p $L/$v; cp $R/out/$v/* $L/$v/ 2>/dev/null
+	sleep 2
+done
 dmesg | tail -n +$((mark + 1)) | grep -v 'avc:' > $L/hal-dmesg.txt
 echo "== kernel (ipu/psys) during the test"; grep -i -E 'ipu|psys|isys|csi|ov5675|error|fail|bug|oops|call trace' $L/hal-dmesg.txt | head -60
 for d in proc sys dev; do umount $R/$d || umount -l $R/$d; done

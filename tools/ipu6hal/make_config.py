@@ -98,6 +98,20 @@ def main():
     print(f"{out}: ov5675-uf-6 added; {len(keep)} graph 100004 settings of {len(blocks)}; "
           f"graph 100004 in the descriptor ({len(used)} nodes, all defined)")
 
+    # Test variant (boot 32/33: raw capture stalled after frame 9 while per-frame control kept
+    # targeting old sequences): the same config with PER_FRAME_CONTROL off, next to OUT_DIR.
+    var = out.rstrip("/") + "-noperframe"
+    if os.path.exists(var):
+        shutil.rmtree(var)
+    shutil.copytree(out, var)
+    sp = os.path.join(var, "sensors", "ov5675-uf.xml")
+    t = open(sp, encoding="utf-8").read()
+    t2 = re.sub(r"\s*PER_FRAME_CONTROL,", "", t)
+    if t2 == t:
+        sys.exit("PER_FRAME_CONTROL not found in the sensor profile")
+    open(sp, "w", encoding="utf-8").write(t2)
+    print(f"{var}: same, PER_FRAME_CONTROL off")
+
 
 if __name__ == "__main__":
     main()

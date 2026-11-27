@@ -2,7 +2,7 @@
 // front camera with the OV5678's Windows tuning (tools/ipu6hal). Runs inside the small Linux root
 // on the laptop (CAMERA_CFG_PATH=/etc/camera/ipu6/). Opens the camera whose sensor name contains
 // NAME (default "ov5675"), streams FRAMES frames of WxH YUYV so AE/AWB settle, writes frames
-// 30, 60 and the last to OUTDIR as raw YUYV, and prints what happened at each step.
+// 3, 30 and the last to OUTDIR (YUYV rows and the whole buffer), and prints each step.
 //
 //   ipu6_capture_test [NAME] [W] [H] [FRAMES] [OUTDIR]     (defaults: ov5675 1920 1080 90 /out)
 #include <linux/videodev2.h>
@@ -115,8 +115,11 @@ int main(int argc, char** argv) {
         ret = camera_stream_dqbuf(id, s.id, &b);
         if (ret || !b) { printf("dqbuf frame %d: %d\n", f, ret); break; }
         if (got++ == 0) { first = now_s(); printf("first frame after %.2f s\n", first - t0); }
+        printf("frame %d: seq %lld ts %llu at %.3f s\n", f, (long long)b->sequence,
+               (unsigned long long)b->timestamp, now_s() - t0);
+        // Frame 3 too: before boot 32's stall (raw capture stopped after frame 9).
+        if (f == 3) save(outdir, "f3", b);
         if (f == 30) save(outdir, "f30", b);
-        if (f == 60) save(outdir, "f60", b);
         if (f == frames - 1) save(outdir, "last", b);
         ret = camera_stream_qbuf(id, &b, 1);
         if (ret) { printf("re-qbuf: %d\n", ret); break; }
