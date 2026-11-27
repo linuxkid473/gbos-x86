@@ -87,15 +87,18 @@ int main(int argc, char** argv) {
     }
     printf("frame size %d bytes, bpp %d\n", size, bpp);
 
-    t0 = now_s();
-    ret = camera_device_start(id);
-    printf("camera_device_start: %d (%.2f s)\n", ret, now_s() - t0);
-    if (ret) { camera_device_close(id); camera_hal_deinit(); return 6; }
+    // Queue the buffers BEFORE starting: CameraDevice::start() waits up to 1 s for the first
+    // request and then requires the BUFFER_READY state, which only a qbuf reaches (boot 31: start
+    // after config returned -22).
     for (int i = 0; i < NBUF; i++) {
         camera_buffer_t* p = &bufs[i];
         ret = camera_stream_qbuf(id, &p, 1);
         if (ret) printf("qbuf %d: %d\n", i, ret);
     }
+    t0 = now_s();
+    ret = camera_device_start(id);
+    printf("camera_device_start: %d (%.2f s)\n", ret, now_s() - t0);
+    if (ret) { camera_device_close(id); camera_hal_deinit(); return 6; }
     int got = 0;
     double first = 0;
     for (int f = 0; f < frames; f++) {
