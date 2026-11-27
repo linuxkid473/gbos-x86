@@ -25,12 +25,15 @@ tar -xzf $T/root.tgz -C $R; echo "unpack: $? ($(du -sh $R | cut -f1))"
 for d in dev sys proc; do mount -o bind /$d $R/$d && echo "bind /$d ok"; done
 mark=$(dmesg | wc -l)
 echo "== HAL test"
-LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/ipu6/ cameraDebug=3 \
+# HAL dumps of frames 60-62 (its range parser drops the last digit of the minimum: "600,62"):
+# 1 = ISYS raw from the sensor, 2 = PSYS output, 8 = each executor's output.
+LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/ipu6/ cameraDebug=1 \
+	cameraDump=11 cameraDumpPath=/out/ cameraDumpRange=600,62 \
 	timeout 180 chroot $R /usr/bin/ipu6_capture_test ov5675 1920 1080 90 /out > $L/hal-test.txt 2>&1
 echo "test status $?"
 grep -v -E '^\[.*CamHAL\[LV2\]' $L/hal-test.txt | grep -E -v 'There is no file /dev/media' | tail -60
 ls -l $R/out
-cp $R/out/*.yuyv $L/ 2>/dev/null
+cp $R/out/* $L/ 2>/dev/null
 dmesg | tail -n +$((mark + 1)) | grep -v 'avc:' > $L/hal-dmesg.txt
 echo "== kernel (ipu/psys) during the test"; grep -i -E 'ipu|psys|isys|csi|ov5675|error|fail|bug|oops|call trace' $L/hal-dmesg.txt | head -60
 for d in proc sys dev; do umount $R/$d || umount -l $R/$d; done

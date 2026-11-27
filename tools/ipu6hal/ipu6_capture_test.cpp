@@ -26,11 +26,20 @@ static void save(const char* dir, const char* tag, const camera_buffer_t* b) {
     snprintf(path, sizeof(path), "%s/ipu6hal-%dx%d-%s.yuyv", dir, b->s.width, b->s.height, tag);
     FILE* f = fopen(path, "wb");
     if (!f) { printf("cannot write %s\n", path); return; }
-    // Write the visible rows only (stride may exceed width * 2).
+    // Write the visible rows only (stride may exceed width * 2). The HAL reported stride 0 on
+    // boot 32 (every row then repeated row 0): fall back to width * 2.
+    int stride = b->s.stride > 0 ? b->s.stride : b->s.width * 2;
     for (int y = 0; y < b->s.height; y++)
-        fwrite((const char*)b->addr + (size_t)y * b->s.stride, 1, (size_t)b->s.width * 2, f);
+        fwrite((const char*)b->addr + (size_t)y * stride, 1, (size_t)b->s.width * 2, f);
     fclose(f);
-    printf("saved %s (stride %d, seq %lld)\n", path, b->s.stride, (long long)b->sequence);
+    // ...and the whole buffer as the HAL filled it, in case the layout is not plain YUYV.
+    snprintf(path, sizeof(path), "%s/ipu6hal-%dx%d-%s.buf", dir, b->s.width, b->s.height, tag);
+    if ((f = fopen(path, "wb"))) {
+        fwrite(b->addr, 1, (size_t)(b->s.size > 0 ? b->s.size : stride * b->s.height), f);
+        fclose(f);
+    }
+    printf("saved %s (format 0x%x, stride %d -> %d, size %d, seq %lld)\n", path, b->s.format,
+           b->s.stride, stride, b->s.size, (long long)b->sequence);
 }
 
 int main(int argc, char** argv) {
