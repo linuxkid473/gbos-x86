@@ -1,0 +1,120 @@
+// One-shot capture through Intel's IPU6 camera HAL (libcamhal, Tiger Lake), for the Latitude 7320
+// front camera with the OV5678's Windows tuning (tools/ipu6hal). Runs inside the small Linux root
+// on the laptop (CAMERA_CFG_PATH=/etc/camera/ipu6/). Opens the camera whose sensor name contains
+// NAME (default "ov5675"), streams FRAMES frames of WxH YUYV so AE/AWB settle, writes frames
+// 30, 60 and the last to OUTDIR as raw YUYV, and prints what happened at each step.
+//
+//   ipu6_capture_test [NAME] [W] [H] [FRAMES] [OUTDIR]     (defaults: ov5675 1920 1080 90 /out)
+#include <linux/videodev2.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "ICamera.h"
+
+using namespace icamera;
+
+static double now_s(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static void save(const char* dir, const char* tag, const camera_buffer_t* b) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/ipu6hal-%dx%d-%s.yuyv", dir, b->s.width, b->s.height, tag);
+    FILE* f = fopen(path, "wb");
+    if (!f) { printf("cannot write %s\n", path); return; }
+    // Write the visible rows only (stride may exceed width * 2).
+    for (int y = 0; y < b->s.height; y++)
+        fwrite((const char*)b->addr + (size_t)y * b->s.stride, 1, (size_t)b->s.width * 2, f);
+    fclose(f);
+    printf("saved %s (stride %d, seq %lld)\n", path, b->s.stride, (long long)b->sequence);
+}
+
+int main(int argc, char** argv) {
+    const char* want = argc > 1 ? argv[1] : "ov5675";
+    int w = argc > 2 ? atoi(argv[2]) : 1920, h = argc > 3 ? atoi(argv[3]) : 1080;
+    int frames = argc > 4 ? atoi(argv[4]) : 90;
+    const char* outdir = argc > 5 ? argv[5] : "/out";
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
+    double t0 = now_s();
+    int ret = camera_hal_init();
+    printf("camera_hal_init: %d (%.2f s)\n", ret, now_s() - t0);
+    if (ret) return 1;
+    int n = get_number_of_cameras(), id = -1;
+    printf("cameras: %d\n", n);
+    for (int i = 0; i < n; i++) {
+        camera_info_t info = {};
+        if (get_camera_info(i, info) == 0) {
+            printf("  %d: name=%s facing=%d orientation=%d desc=%s\n", i, info.name ? info.name : "?",
+                   info.facing, info.orientation, info.description ? info.description : "");
+            if (id < 0 && info.name && strstr(info.name, want)) id = i;
+        }
+    }
+    if (id < 0) { printf("no camera named *%s*\n", want); camera_hal_deinit(); return 2; }
+
+    ret = camera_device_open(id);
+    printf("camera_device_open(%d): %d\n", id, ret);
+    if (ret) { camera_hal_deinit(); return 3; }
+
+    stream_t s = {};
+    s.format = V4L2_PIX_FMT_YUYV;
+    s.width = w;
+    s.height = h;
+    s.field = 0;
+    s.memType = V4L2_MEMORY_USERPTR;
+    s.streamType = CAMERA_STREAM_OUTPUT;
+    s.usage = CAMERA_STREAM_PREVIEW;
+    stream_config_t sc = {1, &s, CAMERA_STREAM_CONFIGURATION_MODE_AUTO};
+    ret = camera_device_config_streams(id, &sc);
+    printf("config_streams %dx%d YUYV: %d (stream id %d, stride %d, size %d)\n", w, h, ret, s.id,
+           s.stride, s.size);
+    if (ret) { camera_device_close(id); camera_hal_deinit(); return 4; }
+
+    int bpp = 0;
+    int size = get_frame_size(id, V4L2_PIX_FMT_YUYV, w, h, 0, &bpp);
+    if (size <= 0) size = s.size > 0 ? s.size : w * h * 2;
+    enum { NBUF = 6 };
+    camera_buffer_t bufs[NBUF] = {};
+    for (int i = 0; i < NBUF; i++) {
+        bufs[i].s = s;
+        bufs[i].s.size = size;
+        if (posix_memalign(&bufs[i].addr, 4096, (size_t)size)) { printf("out of memory\n"); return 5; }
+        memset(bufs[i].addr, 0, (size_t)size);
+    }
+    printf("frame size %d bytes, bpp %d\n", size, bpp);
+
+    t0 = now_s();
+    ret = camera_device_start(id);
+    printf("camera_device_start: %d (%.2f s)\n", ret, now_s() - t0);
+    if (ret) { camera_device_close(id); camera_hal_deinit(); return 6; }
+    for (int i = 0; i < NBUF; i++) {
+        camera_buffer_t* p = &bufs[i];
+        ret = camera_stream_qbuf(id, &p, 1);
+        if (ret) printf("qbuf %d: %d\n", i, ret);
+    }
+    int got = 0;
+    double first = 0;
+    for (int f = 0; f < frames; f++) {
+        camera_buffer_t* b = NULL;
+        ret = camera_stream_dqbuf(id, s.id, &b);
+        if (ret || !b) { printf("dqbuf frame %d: %d\n", f, ret); break; }
+        if (got++ == 0) { first = now_s(); printf("first frame after %.2f s\n", first - t0); }
+        if (f == 30) save(outdir, "f30", b);
+        if (f == 60) save(outdir, "f60", b);
+        if (f == frames - 1) save(outdir, "last", b);
+        ret = camera_stream_qbuf(id, &b, 1);
+        if (ret) { printf("re-qbuf: %d\n", ret); break; }
+    }
+    if (got > 1) printf("frames: %d, %.1f fps\n", got, (got - 1) / (now_s() - first));
+
+    camera_device_stop(id);
+    camera_device_close(id);
+    camera_hal_deinit();
+    for (int i = 0; i < NBUF; i++) free(bufs[i].addr);
+    printf("done\n");
+    return got > 0 ? 0 : 7;
+}
