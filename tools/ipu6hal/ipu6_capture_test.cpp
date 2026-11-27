@@ -1,8 +1,10 @@
 // One-shot capture through Intel's IPU6 camera HAL (libcamhal, Tiger Lake), for the Latitude 7320
 // front camera with the OV5678's Windows tuning (tools/ipu6hal). Runs inside the small Linux root
 // on the laptop (CAMERA_CFG_PATH=/etc/camera/ipu6/). Opens the camera whose sensor name contains
-// NAME (default "ov5675"), streams FRAMES frames of WxH YUYV so AE/AWB settle, writes frames
-// 3, 30 and the last to OUTDIR (YUYV rows and the whole buffer), and prints each step.
+// NAME (default "ov5675"), streams FRAMES frames of WxH NV12 so AE/AWB settle, writes frames
+// 3, 30 and the last to OUTDIR (.nv12: Y then interleaved UV, rows of width bytes; and the whole
+// buffer as .buf), and prints each step. NV12, not YUYV: Windows' graph 100004 outputs
+// YUV420_8_SP, and YUYV buffers came back garbled (boot 35).
 //
 //   ipu6_capture_test [NAME] [W] [H] [FRAMES] [OUTDIR]     (defaults: ov5675 1920 1080 90 /out)
 #include <linux/videodev2.h>
@@ -23,19 +25,19 @@ static double now_s(void) {
 
 static void save(const char* dir, const char* tag, const camera_buffer_t* b) {
     char path[512];
-    snprintf(path, sizeof(path), "%s/ipu6hal-%dx%d-%s.yuyv", dir, b->s.width, b->s.height, tag);
+    snprintf(path, sizeof(path), "%s/ipu6hal-%dx%d-%s.nv12", dir, b->s.width, b->s.height, tag);
     FILE* f = fopen(path, "wb");
     if (!f) { printf("cannot write %s\n", path); return; }
-    // Write the visible rows only (stride may exceed width * 2). The HAL reported stride 0 on
-    // boot 32 (every row then repeated row 0): fall back to width * 2.
-    int stride = b->s.stride > 0 ? b->s.stride : b->s.width * 2;
-    for (int y = 0; y < b->s.height; y++)
-        fwrite((const char*)b->addr + (size_t)y * stride, 1, (size_t)b->s.width * 2, f);
+    // NV12: height rows of Y, then height/2 rows of interleaved UV, each `stride` bytes apart.
+    // The HAL reported stride 0 (boots 32-35): fall back to width.
+    int stride = b->s.stride > 0 ? b->s.stride : b->s.width;
+    for (int y = 0; y < b->s.height * 3 / 2; y++)
+        fwrite((const char*)b->addr + (size_t)y * stride, 1, (size_t)b->s.width, f);
     fclose(f);
-    // ...and the whole buffer as the HAL filled it, in case the layout is not plain YUYV.
+    // ...and the whole buffer as the HAL filled it, in case the layout is not plain NV12.
     snprintf(path, sizeof(path), "%s/ipu6hal-%dx%d-%s.buf", dir, b->s.width, b->s.height, tag);
     if ((f = fopen(path, "wb"))) {
-        fwrite(b->addr, 1, (size_t)(b->s.size > 0 ? b->s.size : stride * b->s.height), f);
+        fwrite(b->addr, 1, (size_t)(b->s.size > 0 ? b->s.size : stride * b->s.height * 3 / 2), f);
         fclose(f);
     }
     printf("saved %s (format 0x%x, stride %d -> %d, size %d, seq %lld)\n", path, b->s.format,
@@ -70,7 +72,7 @@ int main(int argc, char** argv) {
     if (ret) { camera_hal_deinit(); return 3; }
 
     stream_t s = {};
-    s.format = V4L2_PIX_FMT_YUYV;
+    s.format = V4L2_PIX_FMT_NV12;
     s.width = w;
     s.height = h;
     s.field = 0;
@@ -79,13 +81,13 @@ int main(int argc, char** argv) {
     s.usage = CAMERA_STREAM_PREVIEW;
     stream_config_t sc = {1, &s, CAMERA_STREAM_CONFIGURATION_MODE_AUTO};
     ret = camera_device_config_streams(id, &sc);
-    printf("config_streams %dx%d YUYV: %d (stream id %d, stride %d, size %d)\n", w, h, ret, s.id,
+    printf("config_streams %dx%d NV12: %d (stream id %d, stride %d, size %d)\n", w, h, ret, s.id,
            s.stride, s.size);
     if (ret) { camera_device_close(id); camera_hal_deinit(); return 4; }
 
     int bpp = 0;
-    int size = get_frame_size(id, V4L2_PIX_FMT_YUYV, w, h, 0, &bpp);
-    if (size <= 0) size = s.size > 0 ? s.size : w * h * 2;
+    int size = get_frame_size(id, V4L2_PIX_FMT_NV12, w, h, 0, &bpp);
+    if (size <= 0) size = s.size > 0 ? s.size : w * h * 3 / 2;
     enum { NBUF = 6 };
     camera_buffer_t bufs[NBUF] = {};
     for (int i = 0; i < NBUF; i++) {
