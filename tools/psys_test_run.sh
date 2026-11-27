@@ -16,4 +16,11 @@ for d in /sys/bus/auxiliary/devices/*psys*; do echo "$d -> $(readlink $d/driver 
 echo "== kernel messages since insmod"
 dmesg | tail -n +$((mark + 1)) | grep -i -E 'ipu|psys|firmware|cpd|buttress|mmu|error|warn|bug|oops' | head -200
 echo "== camera bridge state"; ps -A 2>/dev/null | grep -E 'ipu6-loopback|camera' | head
+# Side question (2026-11-27): boots 25/26 never logged "gbos: Windows ISP values", so the loaded
+# ov5675 may not be ours (usb/modules has gbos_windows_isp). Which one is it?
+echo "== ov5675 in use"; grep -E '^ov5675 ' /proc/modules; ls /sys/module/ov5675/parameters 2>&1
+echo "loaded: refcnt $(cat /sys/module/ov5675/refcnt 2>&1), taint $(cat /sys/module/ov5675/taint 2>&1), coresize $(cat /sys/module/ov5675/coresize 2>&1) (ours: has /sys/module/ov5675/parameters/gbos_windows_isp)"
+for f in $(find / -xdev -name 'ov5675.ko*' 2>/dev/null; find /vendor_dlkm /vendor /system_dlkm /lib/modules -name 'ov5675.ko*' 2>/dev/null); do
+	echo "$f $(sha256sum "$f" 2>/dev/null | cut -c1-16) srcversion=$(strings "$f" 2>/dev/null | grep -m1 '^srcversion=' | cut -d= -f2) windows_isp=$(strings "$f" 2>/dev/null | grep -c gbos_windows_isp)"
+done | sort -u
 echo "== done $(date)"
