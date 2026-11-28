@@ -29,6 +29,9 @@ export PATH=/stub:$PATH
 fail() { echo "REHEARSAL FAIL: $*"; cat front.log rear.log 2>/dev/null | grep -v "^$" | tail -30; exit 1; }
 sh $D/ipu6hal-camera.sh --prepare > prep.log 2>&1 || fail "prepare"
 grep -q "root unpacked" prep.log || fail "prepare did not unpack the root"
+# gbos.cfg: front enhancement set (CRLF and quotes, as Windows editors leave them), rear malformed.
+printf "CAMERA_INTEL_ENHANCE_FRONT=\"40,20\"\r\nCAMERA_INTEL_ENHANCE_REAR=lots\r\n" > /work/gbos.cfg
+export GBOS_CFG=/work/gbos.cfg
 # The feeder picks the stub camera by name: STUB_CAMERA reaches it through the chroot.
 STUB_CAMERA=ov5675-uf sh $D/ipu6hal-camera.sh --idle-stop 2 /dev/media0 channel:camera0 > front.log 2>&1 & FP=$!
 i=0; while ! grep -q "^bridge active:" front.log && [ $i -lt 30 ]; do sleep 0.2; i=$((i + 1)); done
@@ -40,11 +43,11 @@ grep -q "^bridge active:" rear.log || fail "rear not active"
 [ "$(grep -c " /data/local/tmp/ipu6root/" /proc/mounts)" = 3 ] || fail "expected 3 binds"
 grep "@gbos-camera:" /proc/net/unix | grep -q camera0 || fail "camera0 not listening"
 grep "@gbos-camera:" /proc/net/unix | grep -q camera1 || fail "camera1 not listening"
-./client camera0 40 > c0.txt & C0=$!
+./client camera0 70 > c0.txt & C0=$!
 ./client camera1 40 > c1.txt
 wait $C0 || true
 cat c0.txt c1.txt
-grep -q "^PASS: camera0 40" c0.txt || fail "camera0 frames"
+grep -q "^PASS: camera0 70" c0.txt || fail "camera0 frames"
 grep -q "^PASS: camera1 40" c1.txt || fail "camera1 frames"
 grep -q "hello 1920x1080" c0.txt || fail "front size"
 grep -q "hello 1920x1440" c1.txt || fail "rear size"
@@ -58,7 +61,11 @@ cat rel.log
 grep -q "media links" rel.log || fail "release-links did not run the feeder"
 ! grep -q "REPROCESS" front.log rear.log || fail "raw-reprocessing request"
 grep -q "STUB set_parameters af=continuous-video" rear.log || fail "rear did not ask for continuous AF"
-! grep -q "STUB set_parameters" front.log || fail "front asked for AF (fixed focus)"
+grep -q "STUB set_parameters af=other" front.log || fail "front parameters (enhancement only, no AF)"
+grep -q "STUB enhancement contrast=40 saturation=20 sharpness=0" front.log || fail "front enhancement"
+grep -q "contrast +40, saturation +20" front.log || fail "front log lacks the enhancement"
+grep -q "frame 60: luma p1 [0-9]* p50 [0-9]* p99 [0-9]*, chroma 77.3" front.log || fail "picture statistics at frame 60"
+! grep -q "STUB enhancement" rear.log || fail "rear got an enhancement from a malformed value"
 grep -q "AF continuous" rear.log || fail "rear log lacks AF continuous"
 grep -q "AF success, focus distance 2.50" rear.log || fail "rear AF state not logged"
 ! grep -q "AF local\|AF success" front.log || fail "front logged AF"

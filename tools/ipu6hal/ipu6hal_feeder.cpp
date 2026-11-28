@@ -22,6 +22,9 @@
 //                                          (defaults: 3, AF as the HAL's default, ov5675 1920 1080 camera0)
 // --af continuous: continuous-video autofocus (the rear's VCM). The HAL's default is AUTO, which
 // only moves the lens on an AF trigger, and nothing here sends one.
+// --enhance C,S: the ISP's manual contrast and saturation (each -128..127, 0 = the tuning's own;
+// IntelCCATypes.h manual_contrast/manual_saturation), for a picture that looks flat. Sharpness
+// stays 0, which is also the HAL's default edge strength (PSysProcessor EXTREME_STRENGTH_LEVEL2).
 //   ipu6hal_feeder --release-links NAME
 //
 // Prints "bridge active: ..." once it listens (the startup script waits for that line, as for
@@ -277,6 +280,34 @@ static int release_links(void) {
     return was;
 }
 
+// Picture statistics of an NV12 frame (every 8th pixel of every 8th row): luma 1st/50th/99th
+// percentile and mean chroma distance from grey, to compare tunings in the logs.
+static void picture_stats(const unsigned char* nv12, int w, int h, int stride, char* out, size_t n) {
+    unsigned hist[256] = {0}, cnt = 0;
+    double chroma = 0;
+    unsigned ccnt = 0;
+    const unsigned char* uvp = nv12 + (size_t)stride * h;
+    for (int y = 0; y < h; y += 8) {
+        for (int x = 0; x < w; x += 8) hist[nv12[(size_t)y * stride + x]]++, cnt++;
+        if (y % 16 == 0) {
+            const unsigned char* uv = uvp + (size_t)(y / 2) * stride;
+            for (int x = 0; x < w; x += 16) {
+                chroma += hypot(uv[x] - 128.0, uv[x + 1] - 128.0);
+                ccnt++;
+            }
+        }
+    }
+    int q[3] = {-1, -1, -1};
+    const double at[3] = {0.01, 0.50, 0.99};
+    unsigned acc = 0;
+    for (int v = 0; v < 256; v++) {
+        acc += hist[v];
+        for (int k = 0; k < 3; k++)
+            if (q[k] < 0 && acc >= at[k] * cnt) q[k] = v;
+    }
+    snprintf(out, n, "luma p1 %d p50 %d p99 %d, chroma %.1f", q[0], q[1], q[2], ccnt ? chroma / ccnt : 0);
+}
+
 // --- the camera ---
 enum { NBUF = 6 };
 static camera_buffer_t g_bufs[NBUF];
@@ -290,6 +321,8 @@ static void on_alarm(int) {
 }
 
 static bool g_af_continuous;
+static bool g_enhance;
+static int g_contrast, g_saturation;
 
 static int camera_start(int id, int w, int h, stream_t& s) {
     double t0 = now_s();
@@ -305,11 +338,18 @@ static int camera_start(int id, int w, int h, stream_t& s) {
     stream_config_t sc = {1, &s, CAMERA_STREAM_CONFIGURATION_MODE_AUTO};
     ret = camera_device_config_streams(id, &sc);
     if (ret) { LOG("config_streams %dx%d NV12: %d", w, h, ret); camera_device_close(id); return -1; }
-    if (g_af_continuous) {
+    if (g_af_continuous || g_enhance) {
         Parameters p;
-        p.setAfMode(AF_MODE_CONTINUOUS_VIDEO);
+        if (g_af_continuous) p.setAfMode(AF_MODE_CONTINUOUS_VIDEO);
+        if (g_enhance) {
+            camera_image_enhancement_t e = {};
+            e.contrast = g_contrast;
+            e.saturation = g_saturation;
+            p.setImageEnhancement(e);
+        }
         ret = camera_set_parameters(id, p);
-        if (ret) LOG("AF continuous video: %d", ret);
+        if (ret) LOG("set_parameters (AF %d, contrast %d, saturation %d): %d", g_af_continuous,
+                     g_contrast, g_saturation, ret);
     }
     for (int i = 0; i < NBUF; i++) {
         camera_buffer_t* b = &g_bufs[i];
@@ -348,6 +388,15 @@ int main(int argc, char** argv) {
     for (;;) {
         if (argc > a + 1 && !strcmp(argv[a], "--idle-stop")) { idle_s = atoi(argv[a + 1]); a += 2; }
         else if (argc > a + 1 && !strcmp(argv[a], "--af")) { g_af_continuous = !strcmp(argv[a + 1], "continuous"); a += 2; }
+        else if (argc > a + 1 && !strcmp(argv[a], "--enhance")) {
+            if (sscanf(argv[a + 1], "%d,%d", &g_contrast, &g_saturation) != 2 || g_contrast < -128 ||
+                g_contrast > 127 || g_saturation < -128 || g_saturation > 127) {
+                LOG("bad --enhance %s (want CONTRAST,SATURATION, each -128..127)", argv[a + 1]);
+                return 1;
+            }
+            g_enhance = g_contrast || g_saturation;
+            a += 2;
+        }
         else break;
     }
     const char* want = argc > a ? argv[a] : "ov5675";
@@ -377,8 +426,10 @@ int main(int argc, char** argv) {
 
     Channel c;
     if (channel_open(c, chan, (uint32_t)w, (uint32_t)h)) return 1;
-    LOG("listening on @%s%s: camera %d (%s), %dx%d, idle stop %d s%s", IPU6_CHANNEL_PREFIX, chan, id,
-        want, w, h, idle_s, g_af_continuous ? ", AF continuous" : "");
+    char enh[64] = "";
+    if (g_enhance) snprintf(enh, sizeof(enh), ", contrast %+d, saturation %+d", g_contrast, g_saturation);
+    LOG("listening on @%s%s: camera %d (%s), %dx%d, idle stop %d s%s%s", IPU6_CHANNEL_PREFIX, chan, id,
+        want, w, h, idle_s, g_af_continuous ? ", AF continuous" : "", enh);
     printf("bridge active: Intel IPU6 HAL, %s %dx%d NV12 to YUYV via the frame channel @%s%s "
            "(camera opens when a client connects)\n", want, w, h, IPU6_CHANNEL_PREFIX, chan);
 
@@ -435,10 +486,17 @@ int main(int argc, char** argv) {
                 }
             }
             channel_send(c, (const unsigned char*)b->addr, b->s.stride > 0 ? b->s.stride : w, f);
+            if (frames == 60) {
+                char st[96];
+                picture_stats((const unsigned char*)b->addr, w, h, b->s.stride > 0 ? b->s.stride : w, st, sizeof(st));
+                LOG("frame 60: %s, exposure %d us", st, f.exposure_us);
+            }
             if (now_s() - t_report >= 30) {
                 double dt = now_s() - t_report;
-                LOG("%ld frames, %.1f fps, exposure %d us, gain %.2f, seq %lld%s", frames,
-                    (frames - frames_report) / dt, f.exposure_us, f.analogue_gain, (long long)b->sequence,
+                char st[96];
+                picture_stats((const unsigned char*)b->addr, w, h, b->s.stride > 0 ? b->s.stride : w, st, sizeof(st));
+                LOG("%ld frames, %.1f fps, %s, exposure %d us, seq %lld%s", frames,
+                    (frames - frames_report) / dt, st, f.exposure_us, (long long)b->sequence,
                     g_af_continuous ? (focus >= 0 ? ", focus distance logged above" : ", no AF result yet") : "");
                 t_report = now_s();
                 frames_report = frames;

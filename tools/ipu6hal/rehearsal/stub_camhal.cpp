@@ -17,6 +17,9 @@ int Parameters::getSensitivityGain(float& g) const { g = 6.0f; return 0; }
 static int g_af = -1;
 static long seq;
 int Parameters::setAfMode(camera_af_mode_t m) { g_af = (int)m; return 0; }
+static camera_image_enhancement_t g_enh;
+static bool g_enh_set;
+int Parameters::setImageEnhancement(camera_image_enhancement_t e) { g_enh = e; g_enh_set = true; return 0; }
 int Parameters::getAfState(camera_af_state_t& st) const { st = seq < 20 ? AF_STATE_LOCAL_SEARCH : AF_STATE_SUCCESS; return 0; }
 int Parameters::getFocusDistance(float& d) const { d = 2.5f; return 0; }
 static std::deque<camera_buffer_t*> q;
@@ -61,6 +64,9 @@ int camera_stream_dqbuf(int, int, camera_buffer_t** b, Parameters*) {
 int camera_get_parameters(int, Parameters&, int64_t) { return 0; }
 int camera_set_parameters(int, const Parameters&) {
     fprintf(stderr, "STUB set_parameters af=%s\n", g_af == AF_MODE_CONTINUOUS_VIDEO ? "continuous-video" : "other");
+    if (g_enh_set)
+        fprintf(stderr, "STUB enhancement contrast=%d saturation=%d sharpness=%d\n", g_enh.contrast,
+                g_enh.saturation, g_enh.sharpness);
     return 0;
 }
 int get_frame_size(int, int, int w, int h, int, int*) { return w * h * 3 / 2; }

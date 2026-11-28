@@ -93,11 +93,22 @@ while [ $# -gt 0 ]; do
 done
 # The rear has a VCM (dw9714): continuous autofocus. The front is fixed focus.
 case "$SENSOR" in
-    ov5675) W=1920 H=1080 AF= ;;
-    ov8856) W=1920 H=1440 AF="--af continuous" ;;
+    ov5675) W=1920 H=1080 OPTS= ;;
+    ov8856) W=1920 H=1440 OPTS="--af continuous" ;;
     *) echo "ipu6hal: unknown sensor $SENSOR"; exit 1 ;;
 esac
 [ -n "$OUT" ] || { echo "ipu6hal: needs an output channel:<id> (CAMERA_LIBCAMERA)"; exit 1; }
+# gbos.cfg CAMERA_INTEL_ENHANCE_FRONT / _REAR="CONTRAST,SATURATION" (each -128..127, 0 = the
+# tuning's own): the ISP's manual contrast and saturation. Empty: Intel's tuning as it is.
+CFG=${GBOS_CFG:-/postinstall/gbos/gbos.cfg}
+case "$SENSOR" in ov5675) KEY=CAMERA_INTEL_ENHANCE_FRONT ;; *) KEY=CAMERA_INTEL_ENHANCE_REAR ;; esac
+ENH=$(sed -n "s/^$KEY=//p" "$CFG" 2>/dev/null | tail -n 1 | tr -d '\r"')
+case "$ENH" in
+    '') ;;
+    -[0-9]*,*|[0-9]*,*) case "$ENH" in *[!0-9,-]*) ENH= ;; esac ;;
+    *) ENH= ;;
+esac
+[ -n "$ENH" ] && OPTS="$OPTS --enhance $ENH"
 [ "$ROT" = 0 ] || echo "ipu6hal: WARNING: rotation $ROT is not applied on the Intel HAL path"
 # The bridge's idle stop 0 means "keep streaming"; the feeder only streams for a client anyway and
 # closes the camera this many seconds after the client leaves.
@@ -105,4 +116,4 @@ case "$IDLE" in ''|0|*[!0-9]*) IDLE=3 ;; esac
 prepare || exit 1
 echo "ipu6hal: $SENSOR ${W}x${H} on channel $OUT (idle stop $IDLE s)"
 LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/ipu6/ \
-    exec chroot "$R" /usr/bin/ipu6hal_feeder --idle-stop "$IDLE" $AF "$SENSOR" "$W" "$H" "$OUT"
+    exec chroot "$R" /usr/bin/ipu6hal_feeder --idle-stop "$IDLE" $OPTS "$SENSOR" "$W" "$H" "$OUT"
