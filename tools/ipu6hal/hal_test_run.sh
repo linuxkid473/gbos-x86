@@ -29,7 +29,7 @@ echo "== HAL test"
 # 100204 with hand-written OV5678 settings (ipu6-bayer), both NV12 1920x1080.
 # HAL dumps of frames 2-4 (its range parser drops the last digit of the minimum: "20,4"):
 # 1 = ISYS raw from the sensor, 2 = PSYS output, 8 = each executor's output.
-for v in ipu6 ipu6-bayer; do
+for v in ipu6-bayer ipu6; do  # the new Intel graph first: boot 37 froze ~5 s into the ipu6 run
 	mkdir -p $R/out/$v
 	LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/$v/ cameraDebug=3 \
 		cameraDump=11 cameraDumpPath=/out/$v/ cameraDumpRange=20,4 \
