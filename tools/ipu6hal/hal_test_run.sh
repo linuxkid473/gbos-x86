@@ -30,7 +30,7 @@ echo "== HAL test"
 # 150 frames (~5 s at 30 fps) to show the raw input keeps streaming (boots 32-39 stalled at ~7).
 # HAL dumps of frames 2-4 (its range parser drops the last digit of the minimum: "20,4"):
 # 1 = ISYS raw from the sensor, 2 = PSYS output, 8 = each executor's output.
-for v in ipu6-bayer; do
+for v in ipu6; do  # one config since 2026-11-28 (make_config.py): front 100204, rear 100000
 	mkdir -p $R/out/$v
 	LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/$v/ cameraDebug=3 \
 		cameraDump=11 cameraDumpPath=/out/$v/ cameraDumpRange=20,4 \

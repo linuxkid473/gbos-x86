@@ -35,7 +35,7 @@ echo "== starting the feeder"
 (
 	n=0
 	while :; do
-		LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/ipu6-bayer/ \
+		LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/ipu6/ \
 			chroot $R /usr/bin/ipu6hal_feeder --idle-stop 3 ov5675 1920 1080 camera0
 		echo "$(date +%T) feeder exited with status $?"
 		n=$((n + 1)); [ $n -gt 5 ] && { echo "feeder out of restarts"; break; }

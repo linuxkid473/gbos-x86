@@ -4,9 +4,13 @@
   OV5678 (module 0BF501T3) bound by the upstream ov5675 driver, on CSI2 6 (sensor "ov5675 1-0036"
   in the media graph, 2592x1944 SGRBG10 as the driver reports it). Output NV12. Adapted from Intel's
   config/linux/ipu6/sensors/ov01a1s-uf.xml (ipu6-camera-hal, Apache-2.0): only the upstream
-  media configuration (mediaCfg="1") is kept. The tuning ("ov5675.aiqb") and the graph settings
-  ("graph_settings_ov5675.xml", graph 100004) come from the Windows driver package and are put
-  next to this file at build time by tools/ipu6hal/make_config.sh (never committed).
+  media configuration (mediaCfg="1") is kept. The tuning ("ov5675.aiqb", Windows driver package)
+  and the graph settings ("graph_settings_ov5675.xml": Intel's Tiger Lake RGB-IR graph 100204 with
+  ov5678_bayer_settings.xml, wrapped in Windows' header and sensor modes) are put next to this file
+  at build time by tools/ipu6hal/make_config.py (never committed). Windows' own graph 100004 gave
+  garbled output in the Linux HAL (boots 35-37) and is no longer used.
+  resetLinkRoute false: the HAL would otherwise disable every link in the media graph on open,
+  which fails (or cuts the other camera) while the rear camera streams.
 -->
 <CameraSettings>
     <Sensor name="ov5675-uf" description="OV5678 RGB-IR (ov5675 driver), Latitude 7320 front.">
@@ -24,12 +28,8 @@
 
         <StaticMetadata>
             <!-- format,widthxheight,field(none:0,alternate:7),mcId -->
-            <!-- NV12: Windows' graph 100004 settings output YUV420_8_SP; with YUYV (YUV422_8_P64 in
-                 Intel's Linux settings, absent from Windows') the output came out garbled (boot 35). -->
-            <supportedStreamConfig value="V4L2_PIX_FMT_NV12,1920x1080,0,0,
-                                          V4L2_PIX_FMT_NV12,1280x960,0,0,
-                                          V4L2_PIX_FMT_NV12,1280x720,0,0,
-                                          V4L2_PIX_FMT_NV12,640x480,0,0"/>
+            <!-- NV12 1920x1080: the only size ov5678_bayer_settings.xml has (boots 39-41). -->
+            <supportedStreamConfig value="V4L2_PIX_FMT_NV12,1920x1080,0,0"/>
             <supportedFeatures value="MANUAL_EXPOSURE,
                                       MANUAL_WHITE_BALANCE,
                                       IMAGE_ENHANCEMENT,
@@ -73,5 +73,6 @@
         <enableAiqd value = "true"/>
         <useCrlModule value = "false"/>
         <maxRequestsInflight value="5"/>
+        <resetLinkRoute value="false"/>
     </Sensor>
 </CameraSettings>

@@ -1,0 +1,62 @@
+#!/bin/sh
+# Host rehearsal of the Intel HAL camera path without the laptop: ipu6hal_feeder linked statically
+# against a stub libcamhal (stub_camhal.cpp: fake NV12 frames), packed into a small root.tgz, started
+# through tools/ipu6hal/ipu6hal-camera.sh for both cameras at once (front ov5675 on camera0 1920x1080,
+# rear ov8856 on camera1 1920x1440) in a privileged container (insmod stubbed, a fake /dev/ipu-psys0),
+# with channel_client.c playing the libcamera plugin. No media device here: the link release only
+# logs that /dev/media0 is missing. Run from the repo root:   sh tools/ipu6hal/rehearsal/run.sh
+# Needs the gbos-ipu6hal image and build/intel/out/prefix/include (tools/ipu6hal/build_hal.sh).
+set -eu
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+INC=${IPU6HAL_INCLUDE:-$ROOT/build/intel/out/prefix/include/libcamhal}
+[ -d "$INC/api" ] || INC=/home/david/gbos-x86/build/intel/out/prefix/include/libcamhal
+docker run --rm --privileged -v "$ROOT/tools/ipu6hal:/tool:ro" -v "$ROOT/kernel:/kernel:ro" -v "$INC:/inc:ro" \
+	gbos-ipu6hal sh -c '
+set -eu
+W=/work; mkdir -p $W; cd $W
+I="-I/kernel -I/inc/api -I/inc/utils -I/inc/linux"
+g++ -O2 -Wall -static $I -o ipu6hal_feeder /tool/ipu6hal_feeder.cpp /tool/rehearsal/stub_camhal.cpp
+gcc -O2 -Wall -I/kernel -o client /tool/rehearsal/channel_client.c
+mkdir -p r/usr/bin r/dev r/sys r/proc && cp ipu6hal_feeder r/usr/bin/
+D=/postinstall/gbos/ipu6hal; mkdir -p $D
+tar -czf $D/root.tgz -C r .
+cp /tool/ipu6hal-camera.sh $D/; echo x > $D/intel-ipu6-psys.ko
+mkdir -p /stub; printf "#!/bin/sh\necho STUB insmod \$*\n" > /stub/insmod; chmod +x /stub/insmod
+[ -c /dev/ipu-psys0 ] || mknod /dev/ipu-psys0 c 1 3
+mkdir -p /data/local/tmp
+export PATH=/stub:$PATH
+fail() { echo "REHEARSAL FAIL: $*"; cat front.log rear.log 2>/dev/null | grep -v "^$" | tail -30; exit 1; }
+sh $D/ipu6hal-camera.sh --prepare > prep.log 2>&1 || fail "prepare"
+grep -q "root unpacked" prep.log || fail "prepare did not unpack the root"
+# The feeder picks the stub camera by name: STUB_CAMERA reaches it through the chroot.
+STUB_CAMERA=ov5675-uf sh $D/ipu6hal-camera.sh --idle-stop 2 /dev/media0 channel:camera0 > front.log 2>&1 & FP=$!
+i=0; while ! grep -q "^bridge active:" front.log && [ $i -lt 30 ]; do sleep 0.2; i=$((i + 1)); done
+grep -q "^bridge active:" front.log || fail "front not active"
+STUB_CAMERA=ov8856-uf sh $D/ipu6hal-camera.sh --sensor ov8856 --rotate 0 --idle-stop 0 /dev/media0 channel:camera1 /cal > rear.log 2>&1 & RP=$!
+i=0; while ! grep -q "^bridge active:" rear.log && [ $i -lt 30 ]; do sleep 0.2; i=$((i + 1)); done
+grep -q "^bridge active:" rear.log || fail "rear not active"
+! grep -q "root unpacked" front.log rear.log || fail "a camera unpacked the root again"
+[ "$(grep -c " /data/local/tmp/ipu6root/" /proc/mounts)" = 3 ] || fail "expected 3 binds"
+grep "@gbos-camera:" /proc/net/unix | grep -q camera0 || fail "camera0 not listening"
+grep "@gbos-camera:" /proc/net/unix | grep -q camera1 || fail "camera1 not listening"
+./client camera0 40 > c0.txt & C0=$!
+./client camera1 40 > c1.txt
+wait $C0 || true
+cat c0.txt c1.txt
+grep -q "^PASS: camera0 40" c0.txt || fail "camera0 frames"
+grep -q "^PASS: camera1 40" c1.txt || fail "camera1 frames"
+grep -q "hello 1920x1080" c0.txt || fail "front size"
+grep -q "hello 1920x1440" c1.txt || fail "rear size"
+sleep 4
+grep -q "idle stop after" front.log || fail "front idle stop (2 s)"
+grep -q "idle stop after" rear.log || fail "rear idle stop (0 -> 3 s)"
+./client camera1 10 | grep -q "^PASS" || fail "rear reconnect"
+kill $FP $RP; wait $FP $RP 2>/dev/null || true
+sh $D/ipu6hal-camera.sh --release-links ov8856 > rel.log 2>&1 || true
+cat rel.log
+grep -q "media links" rel.log || fail "release-links did not run the feeder"
+! grep -q "REPROCESS" front.log rear.log || fail "raw-reprocessing request"
+for d in proc sys dev; do umount /data/local/tmp/ipu6root/$d; done
+echo "--- front"; grep -v "^STUB" front.log; echo "--- rear"; grep -v "^STUB" rear.log
+echo IPU6HAL_REHEARSAL_PASS
+'

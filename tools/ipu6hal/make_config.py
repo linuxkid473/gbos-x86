@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
-"""Assemble Intel's IPU6 HAL configuration for the Latitude 7320 front camera (OV5678).
+"""Assemble Intel's IPU6 HAL configuration for the Latitude 7320 cameras (front OV5678, rear OV8856).
 
     tools/ipu6hal/make_config.py HAL_CFG_DIR WINDOWS_DRIVERSTORE OUT_DIR
 
 HAL_CFG_DIR          the HAL's installed config/linux/ipu6 (build/intel/out/prefix/etc/camera/ipu6)
 WINDOWS_DRIVERSTORE  C:\\Windows\\System32\\DriverStore\\FileRepository as seen from Linux
-OUT_DIR              becomes /etc/camera/ipu6 in the test root
+OUT_DIR              becomes /etc/camera/ipu6 in the root (build/ipu6hal-root/etc/camera/ipu6)
 
 What it does (the Windows files are proprietary: OUT_DIR is local only, never committed):
 - copies the HAL's own Tiger Lake config;
-- adds sensors/ov5675-uf.xml (this folder) and "ov5675-uf-6" to libcamhal_profile.xml's
-  availableSensors (sensor "ov5675 1-0036" on "Intel IPU6 CSI2 6");
-- ov5675.aiqb = the Windows driver's OV5678_0BF501T3_TGL.aiqb (the OV5678's own tuning);
-- gcss/graph_settings_ov5675.xml = the Windows OV5678 graph settings, only the graph 100004
-  entries (RGB_IR full pipe, YUV processing; Windows' video graph for this sensor);
-- gcss/graph_descriptor.xml = the HAL's descriptor plus Windows' <graph id="100004"> (from the
-  Windows Intel camera driver's graph_descriptor.xml). Its nodes (isa_lb_ir_video, isa_lb_video,
-  post_gdc_video, ...) are defined in the HAL's descriptor with the same firmware program groups
-  (pg_id 187, 189), so the Linux firmware runs them.
+- adds sensors/ov5675-uf.xml and sensors/ov8856-uf.xml (this folder) and "ov5675-uf-6",
+  "ov8856-uf-1" to libcamhal_profile.xml's availableSensors (sensors "ov5675 1-0036" on
+  "Intel IPU6 CSI2 6" and "ov8856 2-0036" on "Intel IPU6 CSI2 1");
+- front: ov5675.aiqb = Windows' OV5678_0BF501T3_TGL.aiqb; gcss/graph_settings_ov5675.xml =
+  Windows' OV5678 header and sensor modes + ov5678_bayer_settings.xml (Intel's Tiger Lake RGB-IR
+  graph 100204 with hand-written OV5678 sizes, NV12 1920x1080; boots 39-41). Windows' own graph
+  100004 gave garbled output in the Linux HAL (boots 35-37) and is not used.
+- rear: ov8856.aiqb = Windows' OV8856_0BA801T3_TGL.aiqb; gcss/graph_settings_ov8856.xml =
+  Windows' OV8856 graph settings, header + the single key 8007 entry (graph 100000, the Bayer
+  full pipe that the Linux descriptor defines with the same 92 kernels; one NV12 1920x1440
+  output), adapted to the Linux driver: its 3280x2464 mode instead of Windows' 3280x2468 (Windows
+  crops 2+2 lines in the pixel formatter), and the Linux firmware's vertical_padding_1_0 kernel on
+  the main output, which Windows' settings leave out (Intel's ar0234 entries have it).
 """
 import glob
 import os
@@ -35,88 +39,93 @@ def one(pattern):
     return hits[0]
 
 
+def split_settings(path):
+    """(head, [(key, id, text)], tail) of a graph settings file."""
+    gs = open(path, encoding="latin1").read()
+    blocks = list(re.finditer(r'<settings key="(\d+)" id="(\d+)".*?</settings>\s*', gs, re.S))
+    if not blocks:
+        sys.exit(f"no <settings> in {path}")
+    return (gs[:blocks[0].start()], [(b.group(1), b.group(2), b.group(0)) for b in blocks],
+            gs[blocks[-1].end():])
+
+
+def sub1(pattern, repl, text, what):
+    text, n = re.subn(pattern, repl, text, count=1, flags=re.S)
+    if n != 1:
+        sys.exit(f"OV8856 settings: {what} not found")
+    return text
+
+
+def rear_entry(entry):
+    """Windows' key 8007 (graph 100000) for the Linux ov8856 driver's 3280x2464 mode."""
+    e = entry
+    # Pixel formatter: Windows reads 2468 lines and crops 2 + 2; Linux delivers 2464.
+    e = sub1(r'(<pixelformatter>\s*<input width="3280" height=")2468(" top=")2(" left="0" bottom=")2(")',
+             r'\g<1>2464\g<2>0\g<3>0\g<4>', e, "pixelformatter crop")
+    e = e.replace('height="2468"', 'height="2464"').replace("3280X2468", "3280X2464")
+    # Sensor port format as the Linux driver reports it (SGRBG10; Windows' entry says BG10 while its
+    # own header and csi_be say GRBG).
+    e = sub1(r'(<port_0 format=")BG10(")', r"\1GR10\2", e, "sensor port format")
+    # The Linux descriptor's isa_lb_video feeds "main" through vertical_padding_1_0.
+    m = re.search(r'<main format="YUV420_10_PL" width="(\d+)" height="(\d+)"', e)
+    if not m:
+        sys.exit("OV8856 settings: isa_lb_video main not found")
+    w, h = m.groups()
+    pad = (f'    <vertical_padding_1_0>\n'
+           f'      <input width="{w}" height="{h}" top="0" left="0" bottom="0" right="0" />\n'
+           f'      <output width="{w}" height="{h}" top="0" left="0" bottom="0" right="0" />\n'
+           f'    </vertical_padding_1_0>\n    ')
+    if "vertical_padding_1_0" not in e:
+        e = sub1(r"(<b2i_ds_1_0_0>)", pad + r"\1", e, "b2i_ds_1_0_0")
+    # Empty DVS terminal (DVS off); Intel's Linux 100000 entries have none.
+    e = e.replace("<dvs_mv_l0 />\n", "").replace("<dvs_mv_l0 />", "")
+    if "2468" in e:
+        sys.exit("OV8856 settings: 2468 left after the adaptation")
+    return e
+
+
 def main():
     cfg, store, out = sys.argv[1:4]
     if os.path.exists(out):
         shutil.rmtree(out)
     shutil.copytree(cfg, out)
 
-    shutil.copy(os.path.join(HERE, "ov5675-uf.xml"), os.path.join(out, "sensors", "ov5675-uf.xml"))
+    for f in ("ov5675-uf.xml", "ov8856-uf.xml"):
+        shutil.copy(os.path.join(HERE, f), os.path.join(out, "sensors", f))
     prof = os.path.join(out, "libcamhal_profile.xml")
     t = open(prof, encoding="utf-8").read()
-    t, n = re.subn(r'(<availableSensors value=")', r'\1ov5675-uf-6,', t, count=1)
+    t, n = re.subn(r'(<availableSensors value=")', r"\1ov5675-uf-6,ov8856-uf-1,", t, count=1)
     if n != 1:
         sys.exit("availableSensors not found in libcamhal_profile.xml")
     open(prof, "w", encoding="utf-8").write(t)
 
+    # Front OV5678: graph 100204 with our settings, in Windows' header and sensor modes.
     drv = one(os.path.join(store, "ov5678.inf_amd64_*"))
     shutil.copy(os.path.join(drv, "OV5678_0BF501T3_TGL.aiqb"), os.path.join(out, "ov5675.aiqb"))
-
-    gs = open(os.path.join(drv, "graph_settings_OV5678_0BF501T3_TGL.xml"), encoding="latin1").read()
-    blocks = list(re.finditer(r'<settings key="\d+" id="(\d+)".*?</settings>\s*', gs, re.S))
-    if not blocks:
-        sys.exit("no <settings> in the Windows graph settings")
-    head, tail = gs[:blocks[0].start()], gs[blocks[-1].end():]
-    keep = [b.group(0) for b in blocks if b.group(1) == "100004"]
-    open(os.path.join(out, "gcss", "graph_settings_ov5675.xml"), "w", encoding="latin1").write(
-        head + "".join(keep) + tail)
-
-    ia = one(os.path.join(store, "iacamera64.inf_amd64_*"))
-    wd = open(os.path.join(ia, "graph_descriptor.xml"), encoding="latin1").read()
-    m = re.search(r'<graph id="100004".*?</graph>', wd, re.S)
-    if not m:
-        sys.exit("graph 100004 not in the Windows graph_descriptor.xml")
-    gd_path = os.path.join(out, "gcss", "graph_descriptor.xml")
-    gd = open(gd_path, encoding="latin1").read()
-    if '<graph id="100004"' not in gd:
-        i = gd.rindex("</graphs>")
-        gd = gd[:i] + "    " + m.group(0) + "\n  " + gd[i:]
-    # Every node the new graph uses must already be defined (same firmware program groups).
-    defined = set(re.findall(r'<(?:node|sink) name="([^"]+)"', gd[:gd.index("<graphs>")]))
-    used = {x.split(":")[0] for x in re.findall(r'(?:source|sink|target)="([^"]+)"', m.group(0))}
-    missing = sorted(used - defined)
-    if missing:
-        sys.exit(f"graph 100004 uses nodes the HAL descriptor lacks: {missing}")
-    open(gd_path, "w", encoding="latin1").write(gd)
-
-    # PSYS policy for graph 100004: the same topology as the HAL's 100204 (RGB-IR full pipe) with
-    # the YUV-domain node variants (isa_lb_video_bayer -> isa_lb_video, isa_lb_rgbir_video_bayer ->
-    # isa_lb_ir_video, post_gdc_video_bayer -> post_gdc_video), so the same executors.
-    pol_path = os.path.join(out, "psys_policy_profiles.xml")
-    pol = open(pol_path, encoding="utf-8").read()
-    if '<graph id="100004">' not in pol:
-        entry = ('    <graph id="100004">\n'
-                 '        <!-- gbOS86: Windows OV5678 video graph, executors as 100204 -->\n'
-                 '        <pipe_executor name="ipu6_full_video"  pgs="isa_lb_video,post_gdc_ir_video"/>\n'
-                 '        <pipe_executor name="ipu6_full_video1"  pgs="isa_lb_ir_video"/>\n'
-                 '        <pipe_executor name="ipu6_full_video2"  pgs="post_gdc_video"/>\n\n'
-                 '        <pipe_executor name="ipu6_full_still"  pgs="isa_lb_ir_stills,post_gdc_stills"/>\n'
-                 '    </graph>\n')
-        i = pol.rindex("</PsysPolicyConfig>")
-        pol = pol[:i] + entry + pol[i:]
-        open(pol_path, "w", encoding="utf-8").write(pol)
-    print(f"{out}: ov5675-uf-6 added; {len(keep)} graph 100004 settings of {len(blocks)}; "
-          f"graph 100004 in the descriptor ({len(used)} nodes, all defined)")
-
-    # Test variant (boot 36: graph 100004's output came back garbled in the Linux HAL): the HAL's
-    # own Tiger Lake RGB-IR graph 100204 with hand-written OV5678 settings
-    # (ov5678_bayer_settings.xml, 1920x1080 NV12), wrapped in Windows' header and OV5678 sensor
-    # modes. Same tuning (the Windows .aiqb).
-    var = out.rstrip("/") + "-bayer"
-    if os.path.exists(var):
-        shutil.rmtree(var)
-    shutil.copytree(out, var)
+    head, _, tail = split_settings(os.path.join(drv, "graph_settings_OV5678_0BF501T3_TGL.xml"))
     body = open(os.path.join(HERE, "ov5678_bayer_settings.xml"), encoding="utf-8").read()
-    open(os.path.join(var, "gcss", "graph_settings_ov5675_bayer.xml"), "w", encoding="latin1").write(
+    open(os.path.join(out, "gcss", "graph_settings_ov5675.xml"), "w", encoding="latin1").write(
         head + body + tail)
-    sp = os.path.join(var, "sensors", "ov5675-uf.xml")
-    t = open(sp, encoding="utf-8").read()
-    t2 = t.replace('<graphSettingsFile value="graph_settings_ov5675.xml"/>',
-                   '<graphSettingsFile value="graph_settings_ov5675_bayer.xml"/>')
-    if t2 == t:
-        sys.exit("graphSettingsFile not found in the sensor profile")
-    open(sp, "w", encoding="utf-8").write(t2)
-    print(f"{var}: graph 100204 with ov5678_bayer_settings.xml")
+
+    # Rear OV8856: Windows' graph 100000 key 8007, adapted.
+    drv = one(os.path.join(store, "ov8856.inf_amd64_*"))
+    shutil.copy(os.path.join(drv, "OV8856_0BA801T3_TGL.aiqb"), os.path.join(out, "ov8856.aiqb"))
+    head, blocks, tail = split_settings(os.path.join(drv, "graph_settings_OV8856_0BA801T3_TGL.xml"))
+    entry = [b for b in blocks if b[0] == "8007" and b[1] == "100000"]
+    if len(entry) != 1:
+        sys.exit("key 8007 (graph 100000) not in the Windows OV8856 graph settings")
+    head = head.replace('height="2468"', 'height="2464"').replace("3280X2468", "3280X2464")
+    open(os.path.join(out, "gcss", "graph_settings_ov8856.xml"), "w", encoding="latin1").write(
+        head + rear_entry(entry[0][2]) + tail)
+
+    # Both graphs must be defined in the HAL's own descriptor and PSYS policy.
+    gd = open(os.path.join(out, "gcss", "graph_descriptor.xml"), encoding="latin1").read()
+    pol = open(os.path.join(out, "psys_policy_profiles.xml"), encoding="utf-8").read()
+    for gid in ("100204", "100000"):
+        if f'<graph id="{gid}"' not in gd or f'<graph id="{gid}">' not in pol:
+            sys.exit(f"graph {gid} missing from the HAL's descriptor or PSYS policy")
+    print(f"{out}: ov5675-uf-6 (graph 100204, 1920x1080) and ov8856-uf-1 (graph 100000 key 8007, "
+          f"1920x1440) added")
 
 
 if __name__ == "__main__":

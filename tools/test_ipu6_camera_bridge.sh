@@ -35,7 +35,7 @@ grep -Fq 'REAR_LOG=$LOGDIR/camera-bridge-rear-runtime.txt' "$BRIDGE"
 # Order: the rear starts only after the front streams, and the HAL restart comes after both.
 front_ready=$(grep -n 'wait_active "$LOGDIR/camera-bridge-runtime.txt" "$BRIDGE_PID"' "$BRIDGE" | tail -n 1 | cut -d: -f1)
 rear_start=$(grep -n '"$REAR_BRIDGE" --sensor ov8856' "$BRIDGE" | head -n 1 | cut -d: -f1)
-rear_ready=$(grep -n 'wait_active "$REAR_LOG" "$REAR_PID_RUN"' "$BRIDGE" | cut -d: -f1)
+rear_ready=$(grep -n 'wait_active "$REAR_LOG" "$REAR_PID_RUN"' "$BRIDGE" | tail -n 1 | cut -d: -f1)
 hal_restart=$(grep -n 'killall -9 android.hardware.camera.provider-usb-service' "$BRIDGE" | cut -d: -f1)
 [ -n "$front_ready" ] && [ -n "$rear_start" ] && [ -n "$rear_ready" ] && [ -n "$hal_restart" ]
 [ "$front_ready" -lt "$rear_start" ] && [ "$rear_start" -lt "$rear_ready" ] && [ "$rear_ready" -lt "$hal_restart" ]
@@ -43,8 +43,9 @@ hal_restart=$(grep -n 'killall -9 android.hardware.camera.provider-usb-service' 
 # and the script only ends once neither runs.
 grep -Fq 'BRIDGE_RESTARTS=3' "$BRIDGE"
 grep -Fq 'while [ -n "$BRIDGE_PID$REAR_PID_RUN" ]; do' "$BRIDGE"
-# (front and rear restarts, and the front's CPU fallback when the GPU bridge doesn't start)
-[ "$(grep -c '>> "$LOGDIR/camera-bridge-runtime.txt" 2>&1 &\|>> "$REAR_LOG" 2>&1 &' "$BRIDGE")" = 3 ]
+# (front and rear restarts, the front's CPU fallback when the GPU bridge doesn't start, and the
+# front's and rear's ipu6-loopback start after a failed Intel HAL start, which wrote the log first)
+[ "$(grep -c '>> "$LOGDIR/camera-bridge-runtime.txt" 2>&1 &\|>> "$REAR_LOG" 2>&1 &' "$BRIDGE")" = 5 ]
 if sed -n '/^while \[ -n "$BRIDGE_PID$REAR_PID_RUN" \]; do/,/^done/p' "$BRIDGE" | grep -Eq '(^|[^a-z])exit( |$)|killall|kill [^-]'; then
     echo "bridge supervision must not exit or kill" >&2
     exit 1
@@ -429,5 +430,62 @@ sed() { if [ "$#" -eq 3 ] && [ "$3" = /postinstall/gbos/gbos.cfg ]; then command
 [ "$(cfg CAMERA_REAR_ROTATION)" = 180 ]
 [ -z "$(cfg CAMERA_MISSING)" ]
 unset -f sed
+
+# CAMERA_INTEL_HAL (Intel's IPU6 HAL per camera, gbos/ipu6hal/): front needs CAMERA_LIBCAMERA=both
+# (LC_FRONT), rear the libcamera rear (LC_REAR); a missing wrapper or root.tgz turns it off.
+intel_block=$(awk '/^# --- Intel HAL cameras/ { on = 1; next } /^# --- end of Intel HAL cameras/ { exit } on { print }' "$BRIDGE")
+[ -n "$intel_block" ]
+mkdir -p "$tmp/ipu6hal"
+printf '#!/bin/sh\n' > "$tmp/ipu6hal/ipu6hal-camera.sh"; chmod +x "$tmp/ipu6hal/ipu6hal-camera.sh"
+echo x > "$tmp/ipu6hal/root.tgz"
+intel() {  # intel VALUE LC_FRONT LC_REAR -> "front rear"
+    value=$1 LC_FRONT=$2 LC_REAR=$3
+    cfg() { printf '%s' "$value"; }
+    eval "$(echo "$intel_block" | sed "s#/postinstall/gbos/ipu6hal#$tmp/ipu6hal#")" >/dev/null
+    echo "$INTEL_FRONT $INTEL_REAR"
+}
+[ "$(intel '' 1 1)" = "0 0" ]
+[ "$(intel 0 1 1)" = "0 0" ]
+[ "$(intel front 1 1)" = "1 0" ]
+[ "$(intel rear 1 1)" = "0 1" ]
+[ "$(intel both 1 1)" = "1 1" ]
+[ "$(intel both 0 1)" = "0 1" ]
+[ "$(intel both 1 0)" = "1 0" ]
+[ "$(intel bogus 1 1)" = "0 0" ]
+rm "$tmp/ipu6hal/root.tgz"
+[ "$(intel both 1 1)" = "0 0" ]
+# An Intel HAL camera that runs out of restarts releases its CSI2 links and goes back to the CPU
+# ipu6-loopback for the rest of the boot; the restart count starts again for it.
+printf '#!/bin/sh\necho "INTEL $*" >> "$FAKE_ARGS"\nexit 3\n' > "$tmp/fake-intel"
+chmod +x "$tmp/fake-intel"
+printf '#!/bin/sh\necho "LOOP $*" >> "$FAKE_ARGS"\nexit 1\n' > "$tmp/fake-loop"
+chmod +x "$tmp/fake-loop"
+: > "$tmp/args"
+sup_out=$(
+    set +e
+    sleep() { :; }
+    FAKE_ARGS=$tmp/args; export FAKE_ARGS
+    LOGDIR=$tmp REAR_LOG=$tmp/rear.log CAL= REAR_ROTATION=0 IDLE_STOP=0 FRONT_OUT=channel:camera0
+    INTEL_HAL=$tmp/fake-intel BRIDGE_CPU=$tmp/fake-loop BRIDGE_GPU=$tmp/no-gpu-build BRIDGE=$tmp/fake-intel
+    REAR_BRIDGE_CPU=$tmp/fake-loop REAR_BRIDGE_GPU=$tmp/no-gpu-build REAR_BRIDGE=$tmp/fake-intel
+    REAR_OUT=channel:camera1
+    sh -c 'exit 3' & BRIDGE_PID=$!
+    sh -c 'exit 3' & REAR_PID_RUN=$!
+    eval "$supervisor"
+) || true
+echo "$sup_out" | grep -q 'front Intel HAL camera out of restarts; front on ipu6-loopback (CPU) for this boot'
+echo "$sup_out" | grep -q 'rear Intel HAL camera out of restarts; rear on ipu6-loopback (CPU) for this boot'
+[ "$(grep -c '^INTEL --idle-stop 0 /dev/media0 channel:camera0$' "$tmp/args")" = 3 ]
+[ "$(grep -c '^INTEL --sensor ov8856 --rotate 0 --idle-stop 0 /dev/media0 channel:camera1$' "$tmp/args")" = 3 ]
+grep -q '^INTEL --release-links ov5675$' "$tmp/args"
+grep -q '^INTEL --release-links ov8856$' "$tmp/args"
+[ "$(grep -c '^LOOP --idle-stop 0 /dev/media0 channel:camera0$' "$tmp/args")" = 3 ]
+[ "$(grep -c '^LOOP --sensor ov8856 --rotate 0 --idle-stop 0 /dev/media0 channel:camera1$' "$tmp/args")" = 3 ]
+# The root is prepared before the first camera starts (wait_active's 15 s are then the feeder's).
+grep -Fq '! "$INTEL_HAL" --prepare; then' "$BRIDGE"
+[ "$(grep -n '"$INTEL_HAL" --prepare' "$BRIDGE" | cut -d: -f1)" -lt "$(grep -n 'Started front Intel HAL camera' "$BRIDGE" | cut -d: -f1)" ]
+# The start-up fallback releases the links too, before ipu6-loopback.
+grep -Fq '"$INTEL_HAL" --release-links ov5675' "$BRIDGE"
+grep -Fq '"$INTEL_HAL" --release-links ov8856' "$BRIDGE"
 
 echo IPU6_CAMERA_BRIDGE_TEST_PASS

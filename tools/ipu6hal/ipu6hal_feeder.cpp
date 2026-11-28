@@ -11,7 +11,18 @@
 // the client leaves it stops and closes the camera (0 = never). A frame that does not come within
 // 5 s ends the process (status 3), as the bridge does, for its supervisor.
 //
+// Media links: Intel's HAL enables its sensor's CSI2 -> ISYS Capture link and leaves it enabled on
+// close, and our ipu6-loopback bridge refuses a CSI2 whose output is already linked (boots 31-40:
+// no camera at all after a HAL test). So the feeder disables that CSI2's capture links when it
+// starts (a killed bridge leaves its link too), after every stop and on exit; --release-links
+// NAME does only that (for the startup script's fallback to the bridge after a killed feeder).
+// The profiles set resetLinkRoute false, so the HAL never touches the other camera's links.
+//
 //   ipu6hal_feeder [--idle-stop S] [NAME] [W] [H] [CHANNEL]   (defaults: 3 ov5675 1920 1080 camera0)
+//   ipu6hal_feeder --release-links NAME
+//
+// Prints "bridge active: ..." once it listens (the startup script waits for that line, as for
+// ipu6-loopback).
 //
 // Built in gbos-ipu6hal (from the repo root):
 //   docker run --rm -v $PWD/build/intel/out:/out -v $PWD/tools/ipu6hal:/tool:ro
@@ -21,6 +32,8 @@
 //     -o /out/ipu6hal_feeder /tool/ipu6hal_feeder.cpp -L/out/prefix/lib -lcamhal
 //     -Wl,--allow-shlib-undefined
 #include <errno.h>
+#include <fcntl.h>
+#include <linux/media.h>
 #include <linux/videodev2.h>
 #include <math.h>
 #include <poll.h>
@@ -29,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -183,6 +197,83 @@ static void channel_send(Channel& c, const unsigned char* nv12, int stride, ipu6
         channel_drop(c, "gone (send failed)");
 }
 
+// --- media links ---
+// The CSI2 -> ISYS Capture links of the sensor's CSI2 receiver, found once at start (the graph is
+// static), so release_links() is only ioctls and also safe in the watchdog's signal handler.
+static int g_media_fd = -1;
+static media_link_desc g_rel[32];
+static int g_nrel;
+
+static int find_links(const char* sensor) {
+    g_media_fd = open("/dev/media0", O_RDWR | O_CLOEXEC);
+    if (g_media_fd < 0) { LOG("media links: /dev/media0: %s", strerror(errno)); return -1; }
+    media_v2_topology t = {};
+    if (ioctl(g_media_fd, MEDIA_IOC_G_TOPOLOGY, &t)) { LOG("media links: topology: %s", strerror(errno)); return -1; }
+    media_v2_entity* ents = (media_v2_entity*)calloc(t.num_entities, sizeof(*ents));
+    media_v2_pad* pads = (media_v2_pad*)calloc(t.num_pads, sizeof(*pads));
+    media_v2_link* links = (media_v2_link*)calloc(t.num_links, sizeof(*links));
+    if (!ents || !pads || !links) return -1;
+    t.ptr_entities = (uintptr_t)ents;
+    t.ptr_pads = (uintptr_t)pads;
+    t.ptr_links = (uintptr_t)links;
+    t.ptr_interfaces = 0;
+    if (ioctl(g_media_fd, MEDIA_IOC_G_TOPOLOGY, &t)) { LOG("media links: topology: %s", strerror(errno)); return -1; }
+    auto pad = [&](uint32_t id) -> media_v2_pad* {
+        for (uint32_t i = 0; i < t.num_pads; i++) if (pads[i].id == id) return &pads[i];
+        return nullptr;
+    };
+    auto ent = [&](uint32_t id) -> media_v2_entity* {
+        for (uint32_t i = 0; i < t.num_entities; i++) if (ents[i].id == id) return &ents[i];
+        return nullptr;
+    };
+    size_t n = strlen(sensor);
+    uint32_t sensor_id = 0, csi_id = 0;
+    for (uint32_t i = 0; i < t.num_entities; i++)
+        if (!strncmp(ents[i].name, sensor, n) && ents[i].name[n] == ' ') sensor_id = ents[i].id;
+    for (uint32_t i = 0; sensor_id && i < t.num_links; i++) {
+        media_v2_pad *src = pad(links[i].source_id), *dst = pad(links[i].sink_id);
+        if ((links[i].flags & MEDIA_LNK_FL_LINK_TYPE) != MEDIA_LNK_FL_DATA_LINK || !src || !dst ||
+            src->entity_id != sensor_id || !(links[i].flags & MEDIA_LNK_FL_ENABLED))
+            continue;
+        media_v2_entity* e = ent(dst->entity_id);
+        if (e && !strncmp(e->name, "Intel IPU6 CSI2 ", 16)) csi_id = e->id;
+    }
+    if (!csi_id) { LOG("media links: no CSI2 receiver linked to %s", sensor); return -1; }
+    g_nrel = 0;
+    for (uint32_t i = 0; i < t.num_links && g_nrel < 32; i++) {
+        media_v2_pad *src = pad(links[i].source_id), *dst = pad(links[i].sink_id);
+        if ((links[i].flags & MEDIA_LNK_FL_LINK_TYPE) != MEDIA_LNK_FL_DATA_LINK || !src || !dst ||
+            src->entity_id != csi_id || (links[i].flags & MEDIA_LNK_FL_IMMUTABLE))
+            continue;
+        media_v2_entity* e = ent(dst->entity_id);
+        if (!e || strncmp(e->name, "Intel IPU6 ISYS Capture ", 24)) continue;
+        media_link_desc d = {};
+        d.source.entity = csi_id;
+        d.source.index = (uint16_t)src->index;
+        d.source.flags = MEDIA_PAD_FL_SOURCE;
+        d.sink.entity = e->id;
+        d.sink.index = (uint16_t)dst->index;
+        d.sink.flags = MEDIA_PAD_FL_SINK;
+        d.flags = 0;
+        g_rel[g_nrel++] = d;
+    }
+    free(ents);
+    free(pads);
+    free(links);
+    return 0;
+}
+
+// Disables every CSI2 -> capture link of our sensor; returns how many calls succeeded (-1: none known).
+static int release_links(void) {
+    if (g_media_fd < 0) return -1;
+    int was = 0;
+    for (int i = 0; i < g_nrel; i++) {
+        // Disabling an already disabled link is harmless.
+        if (ioctl(g_media_fd, MEDIA_IOC_SETUP_LINK, &g_rel[i]) == 0) was++;
+    }
+    return was;
+}
+
 // --- the camera ---
 enum { NBUF = 6 };
 static camera_buffer_t g_bufs[NBUF];
@@ -191,6 +282,7 @@ static void on_alarm(int) {
     static const char msg[] = "no frame from the HAL for 5 s; exiting\n";
     ssize_t r = write(1, msg, sizeof(msg) - 1);
     (void)r;
+    release_links();
     _exit(3);
 }
 
@@ -230,19 +322,26 @@ static void camera_end(int id) {
     alarm(0);
     camera_device_stop(id);
     camera_device_close(id);
+    release_links();
 }
 
 int main(int argc, char** argv) {
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    if (argc == 3 && !strcmp(argv[1], "--release-links")) {
+        if (find_links(argv[2])) return 1;
+        LOG("media links: %d of %d capture links of %s's CSI2 receiver set disabled", release_links(), g_nrel, argv[2]);
+        return 0;
+    }
     int idle_s = 3;
     int a = 1;
     if (argc > 2 && !strcmp(argv[1], "--idle-stop")) { idle_s = atoi(argv[2]); a = 3; }
     const char* want = argc > a ? argv[a] : "ov5675";
     int w = argc > a + 1 ? atoi(argv[a + 1]) : 1920, h = argc > a + 2 ? atoi(argv[a + 2]) : 1080;
     const char* chan = argc > a + 3 ? argv[a + 3] : "camera0";
-    setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGPIPE, SIG_IGN);
     signal(SIGALRM, on_alarm);
     if (w < 2 || h < 2 || (w & 1) || (h & 1)) { LOG("bad size %dx%d", w, h); return 1; }
+    if (find_links(want) == 0) LOG("media links: %d of %d capture links of %s's CSI2 receiver set disabled", release_links(), g_nrel, want);
 
     int ret = camera_hal_init();
     if (ret) { LOG("camera_hal_init: %d", ret); return 1; }
@@ -265,6 +364,8 @@ int main(int argc, char** argv) {
     if (channel_open(c, chan, (uint32_t)w, (uint32_t)h)) return 1;
     LOG("listening on @%s%s: camera %d (%s), %dx%d, idle stop %d s", IPU6_CHANNEL_PREFIX, chan, id,
         want, w, h, idle_s);
+    printf("bridge active: Intel IPU6 HAL, %s %dx%d NV12 to YUYV via the frame channel @%s%s "
+           "(camera opens when a client connects)\n", want, w, h, IPU6_CHANNEL_PREFIX, chan);
 
     bool streaming = false;
     stream_t s;
