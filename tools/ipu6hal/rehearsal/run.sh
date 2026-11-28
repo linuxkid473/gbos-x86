@@ -21,8 +21,9 @@ mkdir -p r/usr/bin r/dev r/sys r/proc && cp ipu6hal_feeder r/usr/bin/
 D=/postinstall/gbos/ipu6hal; mkdir -p $D
 tar -czf $D/root.tgz -C r .
 cp /tool/ipu6hal-camera.sh $D/; echo x > $D/intel-ipu6-psys.ko
-mkdir -p /stub; printf "#!/bin/sh\necho STUB insmod \$*\n" > /stub/insmod; chmod +x /stub/insmod
-[ -c /dev/ipu-psys0 ] || mknod /dev/ipu-psys0 c 1 3
+# insmod stub: the node appears 1 s later, as ueventd makes it on the laptop (boot 42).
+mkdir -p /stub; printf "#!/bin/sh\necho STUB insmod \$*\n(sleep 1; mknod /dev/ipu-psys0 c 1 3) &\n" > /stub/insmod; chmod +x /stub/insmod
+rm -f /dev/ipu-psys0
 mkdir -p /data/local/tmp
 export PATH=/stub:$PATH
 fail() { echo "REHEARSAL FAIL: $*"; cat front.log rear.log 2>/dev/null | grep -v "^$" | tail -30; exit 1; }

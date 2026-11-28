@@ -33,7 +33,10 @@ prepare() {
     if ! grep -q '^intel_ipu6_psys ' /proc/modules; then
         insmod "$D/intel-ipu6-psys.ko" || { echo "ipu6hal: insmod intel-ipu6-psys.ko failed"; return 1; }
     fi
-    [ -c /dev/ipu-psys0 ] || { echo "ipu6hal: no /dev/ipu-psys0"; return 1; }
+    # ueventd creates the node a moment after insmod returns (boot 42: checked at once, missing).
+    i=0
+    while [ ! -c /dev/ipu-psys0 ] && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+    [ -c /dev/ipu-psys0 ] || { echo "ipu6hal: no /dev/ipu-psys0 10 s after loading the PSYS driver"; return 1; }
     # The front and the rear start one after the other; the lock only guards a restart racing them.
     # /data survives reboots: a lock older than 2 minutes is left from a killed start.
     if [ -n "$(find "$R.lock" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
