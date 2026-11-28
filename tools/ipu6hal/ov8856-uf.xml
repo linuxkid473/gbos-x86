@@ -27,7 +27,9 @@
 
         <StaticMetadata>
             <!-- format,widthxheight,field(none:0,alternate:7),mcId -->
-            <supportedStreamConfig value="V4L2_PIX_FMT_NV12,1920x1440,0,0"/>
+            <supportedStreamConfig value="V4L2_PIX_FMT_NV12,1920x1440,0,0,
+                                         V4L2_PIX_FMT_NV12,3264x2448,0,0,
+                                         V4L2_PIX_FMT_NV12,448x336,0,0"/>
             <supportedFeatures value="MANUAL_EXPOSURE,
                                       MANUAL_WHITE_BALANCE,
                                       IMAGE_ENHANCEMENT,

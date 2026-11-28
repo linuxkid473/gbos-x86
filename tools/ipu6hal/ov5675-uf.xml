@@ -29,7 +29,9 @@
         <StaticMetadata>
             <!-- format,widthxheight,field(none:0,alternate:7),mcId -->
             <!-- NV12 1920x1080: the only size ov5678_bayer_settings.xml has (boots 39-41). -->
-            <supportedStreamConfig value="V4L2_PIX_FMT_NV12,1920x1080,0,0"/>
+            <supportedStreamConfig value="V4L2_PIX_FMT_NV12,1920x1080,0,0,
+                                         V4L2_PIX_FMT_NV12,1920x1440,0,0,
+                                         V4L2_PIX_FMT_NV12,2560x1920,0,0"/>
             <supportedFeatures value="MANUAL_EXPOSURE,
                                       MANUAL_WHITE_BALANCE,
                                       IMAGE_ENHANCEMENT,
