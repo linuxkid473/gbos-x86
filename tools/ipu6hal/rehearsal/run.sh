@@ -57,6 +57,11 @@ sh $D/ipu6hal-camera.sh --release-links ov8856 > rel.log 2>&1 || true
 cat rel.log
 grep -q "media links" rel.log || fail "release-links did not run the feeder"
 ! grep -q "REPROCESS" front.log rear.log || fail "raw-reprocessing request"
+grep -q "STUB set_parameters af=continuous-video" rear.log || fail "rear did not ask for continuous AF"
+! grep -q "STUB set_parameters" front.log || fail "front asked for AF (fixed focus)"
+grep -q "AF continuous" rear.log || fail "rear log lacks AF continuous"
+grep -q "AF success, focus distance 2.50" rear.log || fail "rear AF state not logged"
+! grep -q "AF local\|AF success" front.log || fail "front logged AF"
 for d in proc sys dev; do umount /data/local/tmp/ipu6root/$d; done
 echo "--- front"; grep -v "^STUB" front.log; echo "--- rear"; grep -v "^STUB" rear.log
 echo IPU6HAL_REHEARSAL_PASS

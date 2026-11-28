@@ -44,14 +44,21 @@
             <supportedSceneMode value="NORMAL"/>
             <supportedAntibandingMode value="AUTO,50Hz,60Hz,OFF"/>
             <supportedAwbMode value="AUTO,INCANDESCENT,FLUORESCENT,DAYLIGHT,FULL_OVERCAST,PARTLY_OVERCAST,SUNSET,VIDEO_CONFERENCE,MANUAL_CCT_RANGE,MANUAL_WHITE_POINT,MANUAL_GAIN,MANUAL_COLOR_TRANSFORM"/>
-            <!-- No lens driver bound on this laptop for the rear (fixed focus as far as the HAL knows). -->
-            <supportedAfMode value="OFF"/>
+            <!-- The module's DW9714 VCM ("dw9714 2-000c", instantiated by the ov8856 driver), which
+                 Windows' OV8856 driver drives too (DW9714_SetPos in ov8856.sys). -->
+            <supportedAfMode value="AUTO,MACRO,CONTINUOUS_VIDEO,CONTINUOUS_PICTURE,OFF"/>
             <sensor.info.activeArraySize value="0,0,3280,2464"/>
             <sensor.info.pixelArraySize value="3280x2464"/>
             <sensor.info.physicalSize value="3.67,2.76"/>
             <!-- 0:RGGB, 1:GRBG, 2:GBRG, 3:BGGR -->
             <sensor.info.colorFilterArrangement value="1"/>
             <lens.facing value="1"/>
+            <!-- Lens info as Intel's ipu6ep ov8856-uf.xml (same module family) -->
+            <lens.info.availableApertures value="2.0"/>
+            <lens.info.availableFocalLengths value="2.48"/>
+            <lens.info.hyperfocalDistance value="1.37"/>
+            <lens.info.minimumFocusDistance value="7.0"/>
+            <lens.info.focusDistanceCalibration value="1"/>
         </StaticMetadata>
 
         <supportedTuningConfig value="NORMAL,VIDEO,ov8856,STILL_CAPTURE,VIDEO,ov8856" />
@@ -78,5 +85,8 @@
         <useCrlModule value = "false"/>
         <maxRequestsInflight value="5"/>
         <resetLinkRoute value="false"/>
+        <!-- "dw9714" + the sensor's I2C bus ("2") prefix-matches the media entity "dw9714 2-000c". -->
+        <lensName value="dw9714"/>
+        <lensHwType value="LENS_VCM_HW"/>
     </Sensor>
 </CameraSettings>

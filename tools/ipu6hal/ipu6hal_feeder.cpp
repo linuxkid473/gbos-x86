@@ -18,7 +18,10 @@
 // NAME does only that (for the startup script's fallback to the bridge after a killed feeder).
 // The profiles set resetLinkRoute false, so the HAL never touches the other camera's links.
 //
-//   ipu6hal_feeder [--idle-stop S] [NAME] [W] [H] [CHANNEL]   (defaults: 3 ov5675 1920 1080 camera0)
+//   ipu6hal_feeder [--idle-stop S] [--af continuous] [NAME] [W] [H] [CHANNEL]
+//                                          (defaults: 3, AF as the HAL's default, ov5675 1920 1080 camera0)
+// --af continuous: continuous-video autofocus (the rear's VCM). The HAL's default is AUTO, which
+// only moves the lens on an AF trigger, and nothing here sends one.
 //   ipu6hal_feeder --release-links NAME
 //
 // Prints "bridge active: ..." once it listens (the startup script waits for that line, as for
@@ -286,6 +289,8 @@ static void on_alarm(int) {
     _exit(3);
 }
 
+static bool g_af_continuous;
+
 static int camera_start(int id, int w, int h, stream_t& s) {
     double t0 = now_s();
     int ret = camera_device_open(id);
@@ -300,6 +305,12 @@ static int camera_start(int id, int w, int h, stream_t& s) {
     stream_config_t sc = {1, &s, CAMERA_STREAM_CONFIGURATION_MODE_AUTO};
     ret = camera_device_config_streams(id, &sc);
     if (ret) { LOG("config_streams %dx%d NV12: %d", w, h, ret); camera_device_close(id); return -1; }
+    if (g_af_continuous) {
+        Parameters p;
+        p.setAfMode(AF_MODE_CONTINUOUS_VIDEO);
+        ret = camera_set_parameters(id, p);
+        if (ret) LOG("AF continuous video: %d", ret);
+    }
     for (int i = 0; i < NBUF; i++) {
         camera_buffer_t* b = &g_bufs[i];
         void* addr = b->addr;
@@ -334,7 +345,11 @@ int main(int argc, char** argv) {
     }
     int idle_s = 3;
     int a = 1;
-    if (argc > 2 && !strcmp(argv[1], "--idle-stop")) { idle_s = atoi(argv[2]); a = 3; }
+    for (;;) {
+        if (argc > a + 1 && !strcmp(argv[a], "--idle-stop")) { idle_s = atoi(argv[a + 1]); a += 2; }
+        else if (argc > a + 1 && !strcmp(argv[a], "--af")) { g_af_continuous = !strcmp(argv[a + 1], "continuous"); a += 2; }
+        else break;
+    }
     const char* want = argc > a ? argv[a] : "ov5675";
     int w = argc > a + 1 ? atoi(argv[a + 1]) : 1920, h = argc > a + 2 ? atoi(argv[a + 2]) : 1080;
     const char* chan = argc > a + 3 ? argv[a + 3] : "camera0";
@@ -362,8 +377,8 @@ int main(int argc, char** argv) {
 
     Channel c;
     if (channel_open(c, chan, (uint32_t)w, (uint32_t)h)) return 1;
-    LOG("listening on @%s%s: camera %d (%s), %dx%d, idle stop %d s", IPU6_CHANNEL_PREFIX, chan, id,
-        want, w, h, idle_s);
+    LOG("listening on @%s%s: camera %d (%s), %dx%d, idle stop %d s%s", IPU6_CHANNEL_PREFIX, chan, id,
+        want, w, h, idle_s, g_af_continuous ? ", AF continuous" : "");
     printf("bridge active: Intel IPU6 HAL, %s %dx%d NV12 to YUYV via the frame channel @%s%s "
            "(camera opens when a client connects)\n", want, w, h, IPU6_CHANNEL_PREFIX, chan);
 
@@ -371,6 +386,8 @@ int main(int argc, char** argv) {
     stream_t s;
     double idle_since = 0, t_report = 0;
     long frames = 0, frames_report = 0;
+    int af_state = -1, af_logs = 0;
+    float focus = -1;
     for (;;) {
         if (!streaming) {
             if (!channel_readers(c, 1000)) continue;
@@ -383,6 +400,8 @@ int main(int argc, char** argv) {
             idle_since = 0;
             frames = frames_report = 0;
             t_report = now_s();
+            af_state = -1;
+            af_logs = 0;
         }
         camera_buffer_t* b = NULL;
         alarm(5);
@@ -404,12 +423,23 @@ int main(int argc, char** argv) {
                 float db = 0;
                 if (p.getExposureTime(exp) == 0 && exp > 0) f.exposure_us = (int32_t)exp;
                 if (p.getSensitivityGain(db) == 0) f.analogue_gain = powf(10.0f, db / 20.0f);
+                camera_af_state_t st;
+                if (g_af_continuous && p.getAfState(st) == 0) {
+                    p.getFocusDistance(focus);
+                    if ((int)st != af_state && af_logs < 50) {
+                        static const char* names[] = {"idle", "local search", "extended search", "success", "fail"};
+                        LOG("AF %s, focus distance %.2f (frame %ld)", (unsigned)st < 5 ? names[st] : "?", focus, frames);
+                        af_logs++;
+                    }
+                    af_state = (int)st;
+                }
             }
             channel_send(c, (const unsigned char*)b->addr, b->s.stride > 0 ? b->s.stride : w, f);
             if (now_s() - t_report >= 30) {
                 double dt = now_s() - t_report;
-                LOG("%ld frames, %.1f fps, exposure %d us, gain %.2f, seq %lld", frames,
-                    (frames - frames_report) / dt, f.exposure_us, f.analogue_gain, (long long)b->sequence);
+                LOG("%ld frames, %.1f fps, exposure %d us, gain %.2f, seq %lld%s", frames,
+                    (frames - frames_report) / dt, f.exposure_us, f.analogue_gain, (long long)b->sequence,
+                    g_af_continuous ? (focus >= 0 ? ", focus distance logged above" : ", no AF result yet") : "");
                 t_report = now_s();
                 frames_report = frames;
             }

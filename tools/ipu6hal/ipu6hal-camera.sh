@@ -91,9 +91,10 @@ while [ $# -gt 0 ]; do
         *) shift ;;
     esac
 done
+# The rear has a VCM (dw9714): continuous autofocus. The front is fixed focus.
 case "$SENSOR" in
-    ov5675) W=1920 H=1080 ;;
-    ov8856) W=1920 H=1440 ;;
+    ov5675) W=1920 H=1080 AF= ;;
+    ov8856) W=1920 H=1440 AF="--af continuous" ;;
     *) echo "ipu6hal: unknown sensor $SENSOR"; exit 1 ;;
 esac
 [ -n "$OUT" ] || { echo "ipu6hal: needs an output channel:<id> (CAMERA_LIBCAMERA)"; exit 1; }
@@ -104,4 +105,4 @@ case "$IDLE" in ''|0|*[!0-9]*) IDLE=3 ;; esac
 prepare || exit 1
 echo "ipu6hal: $SENSOR ${W}x${H} on channel $OUT (idle stop $IDLE s)"
 LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/ipu6/ \
-    exec chroot "$R" /usr/bin/ipu6hal_feeder --idle-stop "$IDLE" "$SENSOR" "$W" "$H" "$OUT"
+    exec chroot "$R" /usr/bin/ipu6hal_feeder --idle-stop "$IDLE" $AF "$SENSOR" "$W" "$H" "$OUT"

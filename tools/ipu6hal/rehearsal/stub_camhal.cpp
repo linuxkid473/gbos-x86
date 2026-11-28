@@ -14,10 +14,14 @@ Parameters::Parameters() {}
 Parameters::~Parameters() {}
 int Parameters::getExposureTime(int64_t& e) const { e = 12345; return 0; }
 int Parameters::getSensitivityGain(float& g) const { g = 6.0f; return 0; }
+static int g_af = -1;
+static long seq;
+int Parameters::setAfMode(camera_af_mode_t m) { g_af = (int)m; return 0; }
+int Parameters::getAfState(camera_af_state_t& st) const { st = seq < 20 ? AF_STATE_LOCAL_SEARCH : AF_STATE_SUCCESS; return 0; }
+int Parameters::getFocusDistance(float& d) const { d = 2.5f; return 0; }
 static std::deque<camera_buffer_t*> q;
 static stream_t g_s;
 static bool started;
-static long seq;
 int camera_hal_init() { return 0; }
 int camera_hal_deinit() { return 0; }
 int get_number_of_cameras() { return 1; }
@@ -55,5 +59,9 @@ int camera_stream_dqbuf(int, int, camera_buffer_t** b, Parameters*) {
     return 0;
 }
 int camera_get_parameters(int, Parameters&, int64_t) { return 0; }
+int camera_set_parameters(int, const Parameters&) {
+    fprintf(stderr, "STUB set_parameters af=%s\n", g_af == AF_MODE_CONTINUOUS_VIDEO ? "continuous-video" : "other");
+    return 0;
+}
 int get_frame_size(int, int, int w, int h, int, int*) { return w * h * 3 / 2; }
 }
