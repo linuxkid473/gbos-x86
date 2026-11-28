@@ -1,0 +1,105 @@
+  <!--
+    gbOS86: OV5678 (2592x1944 RGB-IR) on the HAL's own Tiger Lake RGB-IR graph 100204 (Bayer
+    processing; Intel tested it with the RGB-IR OV01A1S), 1920x1080 NV12 out. Written by hand
+    (2026-11-28): the shared kernels' sizes are the Windows OV5678 settings' (graph 100004, key
+    8005); the Bayer-path ones follow Intel's ov01a1s 100204 settings (Tiger Lake: padder/crop
+    sizes, gdc5/tnr margins) and its Alder Lake 640x360 entry (display path: gdc5 at the working
+    size, sc_outputscaler_dp + ofa_2_dp to the output size, YUV420_8_SP). Working size = the
+    16:9 band of the sensor, 2560x1440 (Windows' statistics crop: top/bottom 252, left/right 16).
+  -->
+<settings key="8005" id="100204" active_outputs="1" dvs="0" power_factor="0" fps="30" flow="StillsDuringVideo" flip_v="0" flip_h="0" pdaf_type="0">
+  <video0 width="1920" height="1080" stream_id="60001" bpp="8" format="Linear" />
+  <sis_b width="162" height="90" stream_id="60001" />
+  <sis_a width="320" height="180" stream_id="60001" />
+  <sensor vflip="0" hflip="0" mode_id="2592X1944">
+            <port_0 format="RG10" width="2592" height="1944" />
+        </sensor>
+  <csi_be>
+    <output format="GR10" width="2592" height="1944" />
+    <stream2mmio>
+      <input width="2592" height="1944" top="0" left="0" bottom="0" right="0" />
+      <output width="2592" height="1944" top="0" left="0" bottom="0" right="0" />
+    </stream2mmio>
+    <tuning_mode value="0" />
+  </csi_be>
+  <isa_lb_rgbir_video_bayer>
+    <main format="YUV420_10_PL" width="2560" height="1440" />
+    <sis_a format="GRBG_12_LI" width="320" height="180" peer="sis_a" />
+    <sis_b format="GRBG_12_LI" width="162" height="90" peer="sis_b" />
+    <ir_md format="IR" width="1296" height="972" />
+    <pxl_crop_sis_a>
+      <input width="320" height="180" top="0" left="0" bottom="0" right="0" />
+      <output width="320" height="180" top="0" left="0" bottom="0" right="0" />
+    </pxl_crop_sis_a>
+    <pxl_crop_sis_b>
+      <input width="162" height="90" top="0" left="0" bottom="0" right="0" />
+      <output width="162" height="90" top="0" left="0" bottom="0" right="0" />
+    </pxl_crop_sis_b>
+    <pixelformatter>
+      <input width="2592" height="1944" top="0" left="0" bottom="0" right="0" />
+      <output width="2592" height="1944" top="0" left="0" bottom="0" right="0" />
+    </pixelformatter>
+    <sis_1_0_b>
+      <input width="2592" height="1440" top="0" left="0" bottom="0" right="0" />
+      <output width="162" height="90" top="0" left="0" bottom="0" right="0" />
+    </sis_1_0_b>
+    <sis_1_0_a>
+      <input width="2560" height="1440" top="0" left="0" bottom="0" right="0" />
+      <output width="320" height="180" top="0" left="0" bottom="0" right="0" />
+    </sis_1_0_a>
+    <pix_crop_ir_md>
+      <input width="1296" height="972" top="0" left="0" bottom="0" right="0" />
+      <output width="1296" height="972" top="0" left="0" bottom="0" right="0" />
+    </pix_crop_ir_md>
+    <padder_bayer_a>
+      <input width="2592" height="1944" top="0" left="0" bottom="0" right="0" />
+      <output width="2592" height="1944" top="0" left="0" bottom="0" right="0" />
+    </padder_bayer_a>
+    <pxl_crop_bayer_a>
+      <input width="2592" height="1944" top="252" left="16" bottom="252" right="16" />
+      <output width="2560" height="1440" top="0" left="0" bottom="0" right="0" />
+    </pxl_crop_bayer_a>
+    <rgb_ir_2_0>
+      <input width="2592" height="1944" top="0" left="0" bottom="0" right="0" />
+      <output>
+        <bayer width="2592" height="1944" top="0" left="0" bottom="0" right="0" />
+        <ir width="1296" height="972" top="0" left="0" bottom="0" right="0" />
+      </output>
+    </rgb_ir_2_0>
+    <strm_crop_sis_b>
+      <input width="2592" height="1944" top="252" left="0" bottom="252" right="0" />
+      <output width="2592" height="1440" top="0" left="0" bottom="0" right="0" />
+    </strm_crop_sis_b>
+    <strm_crop_sis_a>
+      <input width="2592" height="1944" top="252" left="16" bottom="252" right="16" />
+      <output width="2560" height="1440" top="0" left="0" bottom="0" right="0" />
+    </strm_crop_sis_a>
+    <vertical_padding_1_0>
+      <input width="2560" height="1440" top="0" left="0" bottom="0" right="0" />
+      <output width="2560" height="1440" top="0" left="0" bottom="0" right="0" />
+    </vertical_padding_1_0>
+    <tuning_mode value="0" />
+  </isa_lb_rgbir_video_bayer>
+  <post_gdc_video_bayer>
+    <display format="YUV420_8_SP" width="1920" height="1080" peer="video0" />
+    <tnr_ref_in format="YUV420_8_SP" private="1" width="2560" height="1440" />
+    <tnr_ref_out format="YUV420_8_SP" private="1" width="2560" height="1440" />
+    <gdc5>
+      <input width="2560" height="1440" top="0" left="0" bottom="0" right="0" />
+      <output width="2560" height="1440" top="-28" left="0" bottom="-4" right="0" />
+    </gdc5>
+    <sc_outputscaler_dp>
+      <input width="2560" height="1440" top="0" left="0" bottom="0" right="0" />
+      <output width="1920" height="1080" top="0" left="0" bottom="0" right="0" />
+    </sc_outputscaler_dp>
+    <ofa_2_dp>
+      <input width="1920" height="1080" top="0" left="0" bottom="0" right="0" />
+      <output width="1920" height="1080" top="0" left="0" bottom="0" right="0" />
+    </ofa_2_dp>
+    <tnr_6_0>
+      <input width="2560" height="1472" top="28" left="0" bottom="4" right="0" />
+      <output width="2560" height="1440" top="0" left="0" bottom="0" right="0" />
+    </tnr_6_0>
+    <tuning_mode value="0" />
+  </post_gdc_video_bayer>
+</settings>

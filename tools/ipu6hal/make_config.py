@@ -98,19 +98,25 @@ def main():
     print(f"{out}: ov5675-uf-6 added; {len(keep)} graph 100004 settings of {len(blocks)}; "
           f"graph 100004 in the descriptor ({len(used)} nodes, all defined)")
 
-    # Test variant (boot 32/33: raw capture stalled after frame 9 while per-frame control kept
-    # targeting old sequences): the same config with PER_FRAME_CONTROL off, next to OUT_DIR.
-    var = out.rstrip("/") + "-noperframe"
+    # Test variant (boot 36: graph 100004's output came back garbled in the Linux HAL): the HAL's
+    # own Tiger Lake RGB-IR graph 100204 with hand-written OV5678 settings
+    # (ov5678_bayer_settings.xml, 1920x1080 NV12), wrapped in Windows' header and OV5678 sensor
+    # modes. Same tuning (the Windows .aiqb).
+    var = out.rstrip("/") + "-bayer"
     if os.path.exists(var):
         shutil.rmtree(var)
     shutil.copytree(out, var)
+    body = open(os.path.join(HERE, "ov5678_bayer_settings.xml"), encoding="utf-8").read()
+    open(os.path.join(var, "gcss", "graph_settings_ov5675_bayer.xml"), "w", encoding="latin1").write(
+        head + body + tail)
     sp = os.path.join(var, "sensors", "ov5675-uf.xml")
     t = open(sp, encoding="utf-8").read()
-    t2 = re.sub(r"\s*PER_FRAME_CONTROL,", "", t)
+    t2 = t.replace('<graphSettingsFile value="graph_settings_ov5675.xml"/>',
+                   '<graphSettingsFile value="graph_settings_ov5675_bayer.xml"/>')
     if t2 == t:
-        sys.exit("PER_FRAME_CONTROL not found in the sensor profile")
+        sys.exit("graphSettingsFile not found in the sensor profile")
     open(sp, "w", encoding="utf-8").write(t2)
-    print(f"{var}: same, PER_FRAME_CONTROL off")
+    print(f"{var}: graph 100204 with ov5678_bayer_settings.xml")
 
 
 if __name__ == "__main__":

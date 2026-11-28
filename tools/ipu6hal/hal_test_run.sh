@@ -25,10 +25,11 @@ tar -xzf $T/root.tgz -C $R; echo "unpack: $? ($(du -sh $R | cut -f1))"
 for d in dev sys proc; do mount -o bind /$d $R/$d && echo "bind /$d ok"; done
 mark=$(dmesg | wc -l)
 echo "== HAL test"
-# Two variants (boot 33): as configured, and with per-frame control off (ipu6-noperframe).
+# Two variants (boot 37): Windows' graph 100004 (ipu6) and the HAL's Tiger Lake RGB-IR graph
+# 100204 with hand-written OV5678 settings (ipu6-bayer), both NV12 1920x1080.
 # HAL dumps of frames 2-4 (its range parser drops the last digit of the minimum: "20,4"):
 # 1 = ISYS raw from the sensor, 2 = PSYS output, 8 = each executor's output.
-for v in ipu6 ipu6-noperframe; do
+for v in ipu6 ipu6-bayer; do
 	mkdir -p $R/out/$v
 	LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/$v/ cameraDebug=3 \
 		cameraDump=11 cameraDumpPath=/out/$v/ cameraDumpRange=20,4 \
