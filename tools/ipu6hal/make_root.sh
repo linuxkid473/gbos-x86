@@ -10,11 +10,12 @@ B=/src/ipu6-camera-bins/lib
 mkdir -p $R/usr/bin $R/usr/lib/ipu6 $R/lib/x86_64-linux-gnu $R/lib64 $R/dev $R/proc $R/sys $R/tmp \
 	$R/run/camera $R/var/cache/camera $R/out
 cp /out/ipu6_capture_test $R/usr/bin/
+cp /out/ipu6hal_feeder $R/usr/bin/
 cp -P /out/prefix/lib/libcamhal.so* $R/usr/lib/ipu6/
 cp $B/*-ipu6.so.0 $R/usr/lib/ipu6/
 # System libraries: everything the tool, libcamhal and Intel's libraries resolve to outside /usr/lib/ipu6.
 export LD_LIBRARY_PATH=$R/usr/lib/ipu6
-for f in $R/usr/bin/ipu6_capture_test $R/usr/lib/ipu6/*.so*; do ldd "$f"; done 2>/dev/null |
+for f in $R/usr/bin/* $R/usr/lib/ipu6/*.so*; do ldd "$f"; done 2>/dev/null |
 	awk '$2 == "=>" && $3 ~ /^\// { print $3 } $1 ~ /^\/lib64\// { print $1 }' | sort -u |
 	while read -r l; do
 		case "$l" in $R/*) continue;; esac
@@ -24,7 +25,7 @@ for f in $R/usr/bin/ipu6_capture_test $R/usr/lib/ipu6/*.so*; do ldd "$f"; done 2
 		esac
 	done
 # Anything still unresolved is an error.
-if for f in $R/usr/bin/ipu6_capture_test $R/usr/lib/ipu6/*.so*; do ldd "$f"; done 2>&1 | grep "not found"; then
+if for f in $R/usr/bin/* $R/usr/lib/ipu6/*.so*; do ldd "$f"; done 2>&1 | grep "not found"; then
 	echo "unresolved libraries" >&2; exit 1
 fi
 echo "/usr/lib/ipu6" > $R/etc/ld.so.conf

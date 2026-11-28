@@ -1,0 +1,331 @@
+// Feeds Intel's IPU6 camera HAL (libcamhal, graph 100204 with the OV5678's Windows tuning) into
+// the gbOS libcamera plugin over the frame channel (kernel/ipu6-channel.h), in place of the
+// ipu6-loopback bridge: Google's camera HAL then shows Intel's processed picture as "camera0".
+// Runs inside the small Linux root on the laptop (tools/ipu6hal/make_root.sh), started by
+// tools/ipu6hal/feeder_run.sh.
+//
+// Listens on "\0gbos-camera:<CHANNEL>" at once (the plugin registers a camera only while its
+// channel exists). Streams only while a client is connected: on connect it opens the camera,
+// configures one WxH NV12 stream and starts it; each frame is converted to YUYV into the next
+// shared-memory slot and announced with its timestamp, exposure and gain. IDLE_S seconds after
+// the client leaves it stops and closes the camera (0 = never). A frame that does not come within
+// 5 s ends the process (status 3), as the bridge does, for its supervisor.
+//
+//   ipu6hal_feeder [--idle-stop S] [NAME] [W] [H] [CHANNEL]   (defaults: 3 ov5675 1920 1080 camera0)
+//
+// Built in gbos-ipu6hal (from the repo root):
+//   docker run --rm -v $PWD/build/intel/out:/out -v $PWD/tools/ipu6hal:/tool:ro
+//     -v $PWD/kernel:/kernel:ro gbos-ipu6hal
+//     g++ -O2 -Wall -I/kernel -I/out/prefix/include/libcamhal/api
+//     -I/out/prefix/include/libcamhal/utils -I/out/prefix/include/libcamhal/linux
+//     -o /out/ipu6hal_feeder /tool/ipu6hal_feeder.cpp -L/out/prefix/lib -lcamhal
+//     -Wl,--allow-shlib-undefined
+#include <errno.h>
+#include <linux/videodev2.h>
+#include <math.h>
+#include <poll.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "ICamera.h"
+#include "ipu6-channel.h"
+
+using namespace icamera;
+
+static double now_s(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static void stamp(void) {
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    printf("%02d:%02d:%02d ", tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+#define LOG(...) do { stamp(); printf(__VA_ARGS__); printf("\n"); } while (0)
+
+// --- frame channel server (as kernel/ipu6-loopback.c's) ---
+struct Channel {
+    int fd = -1, client = -1, memfd = -1;
+    unsigned char* map = nullptr;
+    size_t map_bytes = 0, slot_bytes = 0;
+    uint32_t width = 0, height = 0;
+    uint64_t seq = 0;
+    unsigned next_slot = 0;
+};
+
+static int channel_open(Channel& c, const char* name, uint32_t w, uint32_t h) {
+    c.width = w;
+    c.height = h;
+    c.slot_bytes = ((size_t)w * h * 2 + 4095) & ~(size_t)4095;
+    c.map_bytes = IPU6_CHANNEL_HEADER_BYTES + IPU6_CHANNEL_SLOTS * c.slot_bytes;
+    c.memfd = memfd_create("gbos-camera-frames", MFD_CLOEXEC);
+    if (c.memfd < 0 || ftruncate(c.memfd, (off_t)c.map_bytes)) { perror("frame channel: memfd"); return -1; }
+    void* m = mmap(NULL, c.map_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, c.memfd, 0);
+    if (m == MAP_FAILED) { perror("frame channel: mmap"); return -1; }
+    c.map = (unsigned char*)m;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof(a));
+    a.sun_family = AF_UNIX;
+    int n = snprintf(a.sun_path + 1, sizeof(a.sun_path) - 1, "%s%s", IPU6_CHANNEL_PREFIX, name);
+    socklen_t len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n);
+    c.fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (c.fd < 0 || bind(c.fd, (struct sockaddr*)&a, len) || listen(c.fd, 2)) {
+        LOG("frame channel: cannot listen on @%s%s: %s", IPU6_CHANNEL_PREFIX, name, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+static void channel_drop(Channel& c, const char* why) {
+    if (c.client < 0) return;
+    close(c.client);
+    c.client = -1;
+    LOG("frame channel: client %s", why);
+}
+
+static void channel_accept(Channel& c) {
+    for (;;) {
+        int s = accept4(c.fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (s < 0) return;
+        ipu6_channel_hello h = {};
+        h.magic = IPU6_CHANNEL_MAGIC;
+        h.version = IPU6_CHANNEL_VERSION;
+        h.width = c.width;
+        h.height = c.height;
+        h.slots = IPU6_CHANNEL_SLOTS;
+        h.slot_bytes = (uint32_t)c.slot_bytes;
+        h.header_bytes = IPU6_CHANNEL_HEADER_BYTES;
+        h.map_bytes = c.map_bytes;
+        char control[CMSG_SPACE(sizeof(int))];
+        memset(control, 0, sizeof(control));
+        struct iovec iov = {&h, sizeof(h)};
+        struct msghdr m = {};
+        m.msg_iov = &iov;
+        m.msg_iovlen = 1;
+        m.msg_control = control;
+        m.msg_controllen = sizeof(control);
+        struct cmsghdr* cm = CMSG_FIRSTHDR(&m);
+        cm->cmsg_level = SOL_SOCKET;
+        cm->cmsg_type = SCM_RIGHTS;
+        cm->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(cm), &c.memfd, sizeof(int));
+        if (sendmsg(s, &m, MSG_NOSIGNAL) != (ssize_t)sizeof(h)) {
+            LOG("frame channel: hello failed: %s", strerror(errno));
+            close(s);
+            continue;
+        }
+        channel_drop(c, "replaced by a new connection");
+        c.client = s;
+        c.seq = 0;
+        ipu6_channel_shared* sh = (ipu6_channel_shared*)c.map;
+        for (int k = 0; k < IPU6_CHANNEL_SLOTS; k++) __atomic_store_n(&sh->seq[k], 0, __ATOMIC_RELEASE);
+        LOG("frame channel: client connected (%ux%u YUYV, %d slots)", c.width, c.height, IPU6_CHANNEL_SLOTS);
+    }
+}
+
+// 1 while a client is connected. Waits up to wait_ms for a connection when there is none.
+static int channel_readers(Channel& c, int wait_ms) {
+    if (c.client < 0 && wait_ms > 0) {
+        struct pollfd p = {c.fd, POLLIN, 0};
+        poll(&p, 1, wait_ms);
+    }
+    channel_accept(c);
+    if (c.client >= 0) {
+        struct pollfd p = {c.client, POLLIN, 0};
+        if (poll(&p, 1, 0) > 0) {
+            char buf[64];
+            ssize_t n = recv(c.client, buf, sizeof(buf), MSG_DONTWAIT);
+            if ((p.revents & (POLLHUP | POLLERR)) || n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR))
+                channel_drop(c, "disconnected");
+        }
+    }
+    return c.client >= 0;
+}
+
+// NV12 (Y rows, then interleaved UV rows, `stride` bytes apart) -> YUYV into the next slot.
+static void channel_send(Channel& c, const unsigned char* nv12, int stride, ipu6_channel_frame f) {
+    if (c.client < 0) return;
+    ipu6_channel_shared* sh = (ipu6_channel_shared*)c.map;
+    unsigned k = c.next_slot;
+    c.next_slot = (k + 1) % IPU6_CHANNEL_SLOTS;
+    __atomic_store_n(&sh->seq[k], 0, __ATOMIC_RELEASE);
+    unsigned char* out = c.map + IPU6_CHANNEL_HEADER_BYTES + k * c.slot_bytes;
+    const unsigned char* uvp = nv12 + (size_t)stride * c.height;
+    for (uint32_t y = 0; y < c.height; y++) {
+        const unsigned char* yr = nv12 + (size_t)y * stride;
+        const unsigned char* uv = uvp + (size_t)(y / 2) * stride;
+        unsigned char* o = out + (size_t)y * c.width * 2;
+        for (uint32_t x = 0; x < c.width; x += 2) {
+            o[0] = yr[x];
+            o[1] = uv[x];
+            o[2] = yr[x + 1];
+            o[3] = uv[x + 1];
+            o += 4;
+        }
+    }
+    f.magic = IPU6_CHANNEL_MAGIC;
+    f.slot = k;
+    f.seq = ++c.seq;
+    __atomic_store_n(&sh->seq[k], f.seq, __ATOMIC_RELEASE);
+    if (send(c.client, &f, sizeof(f), MSG_DONTWAIT | MSG_NOSIGNAL) < 0 && errno != EAGAIN &&
+        errno != EWOULDBLOCK && errno != EINTR)
+        channel_drop(c, "gone (send failed)");
+}
+
+// --- the camera ---
+enum { NBUF = 6 };
+static camera_buffer_t g_bufs[NBUF];
+
+static void on_alarm(int) {
+    static const char msg[] = "no frame from the HAL for 5 s; exiting\n";
+    ssize_t r = write(1, msg, sizeof(msg) - 1);
+    (void)r;
+    _exit(3);
+}
+
+static int camera_start(int id, int w, int h, stream_t& s) {
+    double t0 = now_s();
+    int ret = camera_device_open(id);
+    if (ret) { LOG("camera_device_open(%d): %d", id, ret); return -1; }
+    s = stream_t();
+    s.format = V4L2_PIX_FMT_NV12;
+    s.width = w;
+    s.height = h;
+    s.memType = V4L2_MEMORY_USERPTR;
+    s.streamType = CAMERA_STREAM_OUTPUT;
+    s.usage = CAMERA_STREAM_PREVIEW;
+    stream_config_t sc = {1, &s, CAMERA_STREAM_CONFIGURATION_MODE_AUTO};
+    ret = camera_device_config_streams(id, &sc);
+    if (ret) { LOG("config_streams %dx%d NV12: %d", w, h, ret); camera_device_close(id); return -1; }
+    for (int i = 0; i < NBUF; i++) {
+        camera_buffer_t* b = &g_bufs[i];
+        void* addr = b->addr;
+        int size = b->s.size;
+        *b = camera_buffer_t();
+        b->addr = addr;
+        b->s = s;
+        b->s.size = size;
+        b->sequence = -1;  // never a raw-reprocessing request (boots 32-39)
+        ret = camera_stream_qbuf(id, &b, 1);
+        if (ret) LOG("qbuf %d: %d", i, ret);
+    }
+    ret = camera_device_start(id);
+    if (ret) { LOG("camera_device_start: %d", ret); camera_device_close(id); return -1; }
+    LOG("camera started (%dx%d NV12, %.2f s)", w, h, now_s() - t0);
+    return 0;
+}
+
+static void camera_end(int id) {
+    alarm(0);
+    camera_device_stop(id);
+    camera_device_close(id);
+}
+
+int main(int argc, char** argv) {
+    int idle_s = 3;
+    int a = 1;
+    if (argc > 2 && !strcmp(argv[1], "--idle-stop")) { idle_s = atoi(argv[2]); a = 3; }
+    const char* want = argc > a ? argv[a] : "ov5675";
+    int w = argc > a + 1 ? atoi(argv[a + 1]) : 1920, h = argc > a + 2 ? atoi(argv[a + 2]) : 1080;
+    const char* chan = argc > a + 3 ? argv[a + 3] : "camera0";
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGALRM, on_alarm);
+    if (w < 2 || h < 2 || (w & 1) || (h & 1)) { LOG("bad size %dx%d", w, h); return 1; }
+
+    int ret = camera_hal_init();
+    if (ret) { LOG("camera_hal_init: %d", ret); return 1; }
+    int n = get_number_of_cameras(), id = -1;
+    for (int i = 0; i < n; i++) {
+        camera_info_t info = {};
+        if (get_camera_info(i, info) == 0 && id < 0 && info.name && strstr(info.name, want)) id = i;
+    }
+    if (id < 0) { LOG("no camera named *%s*", want); camera_hal_deinit(); return 2; }
+
+    int size = get_frame_size(id, V4L2_PIX_FMT_NV12, w, h, 0, NULL);
+    if (size < w * h * 3 / 2) size = w * h * 3 / 2;
+    for (int i = 0; i < NBUF; i++) {
+        if (posix_memalign(&g_bufs[i].addr, 4096, (size_t)size)) { LOG("out of memory"); return 5; }
+        memset(g_bufs[i].addr, 0, (size_t)size);
+        g_bufs[i].s.size = size;
+    }
+
+    Channel c;
+    if (channel_open(c, chan, (uint32_t)w, (uint32_t)h)) return 1;
+    LOG("listening on @%s%s: camera %d (%s), %dx%d, idle stop %d s", IPU6_CHANNEL_PREFIX, chan, id,
+        want, w, h, idle_s);
+
+    bool streaming = false;
+    stream_t s;
+    double idle_since = 0, t_report = 0;
+    long frames = 0, frames_report = 0;
+    for (;;) {
+        if (!streaming) {
+            if (!channel_readers(c, 1000)) continue;
+            if (camera_start(id, w, h, s)) {
+                channel_drop(c, "dropped (camera did not start)");
+                sleep(2);
+                continue;
+            }
+            streaming = true;
+            idle_since = 0;
+            frames = frames_report = 0;
+            t_report = now_s();
+        }
+        camera_buffer_t* b = NULL;
+        alarm(5);
+        ret = camera_stream_dqbuf(id, s.id, &b);
+        alarm(0);
+        if (ret || !b) { LOG("dqbuf: %d", ret); camera_end(id); return 3; }
+        frames++;
+        if (channel_readers(c, 0)) {
+            idle_since = 0;
+            ipu6_channel_frame f = {};
+            f.timestamp_ns = (int64_t)b->timestamp;
+            f.frame_duration_us = 33333;
+            f.analogue_gain = 1.0f;
+            f.digital_gain = 1.0f;
+            f.wb_gain_r = f.wb_gain_b = 1.0f;
+            Parameters p;
+            if (camera_get_parameters(id, p, b->sequence) == 0) {
+                int64_t exp = 0;
+                float db = 0;
+                if (p.getExposureTime(exp) == 0 && exp > 0) f.exposure_us = (int32_t)exp;
+                if (p.getSensitivityGain(db) == 0) f.analogue_gain = powf(10.0f, db / 20.0f);
+            }
+            channel_send(c, (const unsigned char*)b->addr, b->s.stride > 0 ? b->s.stride : w, f);
+            if (now_s() - t_report >= 30) {
+                double dt = now_s() - t_report;
+                LOG("%ld frames, %.1f fps, exposure %d us, gain %.2f, seq %lld", frames,
+                    (frames - frames_report) / dt, f.exposure_us, f.analogue_gain, (long long)b->sequence);
+                t_report = now_s();
+                frames_report = frames;
+            }
+        } else if (idle_s > 0) {
+            if (!idle_since) idle_since = now_s();
+            if (now_s() - idle_since >= idle_s) {
+                camera_end(id);
+                streaming = false;
+                LOG("idle stop after %ld frames (no client for %d s)", frames, idle_s);
+                continue;
+            }
+        }
+        // The HAL filled sequence/timestamp on dequeue; a re-queued buffer with both set is a
+        // raw-reprocessing request (no new capture): clear them (boots 32-39).
+        b->sequence = -1;
+        b->timestamp = 0;
+        ret = camera_stream_qbuf(id, &b, 1);
+        if (ret) { LOG("re-qbuf: %d", ret); camera_end(id); return 3; }
+    }
+}
