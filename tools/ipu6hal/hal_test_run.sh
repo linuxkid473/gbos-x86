@@ -3,7 +3,7 @@
 # Needs on the stick, outside the update set: gbos/ipu6hal-test/root.tgz (tools/ipu6hal/make_root.sh)
 # and gbos/ipu6hal-test/intel-ipu6-psys.ko (usb/kmod). Steps: load the PSYS driver, stop our camera
 # bridge (service gbos_camera), unpack the small Linux root to /data/local/tmp, bind /dev /sys /proc,
-# run ipu6_capture_test in it (90 frames of 1920x1080 YUYV; frames 30, 60 and the last saved),
+# run ipu6_capture_test in it (150 frames of 1920x1080 NV12; frames 3, 30 and the last saved),
 # copy results into this boot's log folder, clean up and start the bridge again.
 # Output: run.log (this script), hal-test.txt (the HAL's log), hal-dmesg.txt, ipu6hal-*.yuyv.
 L=$(dirname "$0")
@@ -25,18 +25,21 @@ tar -xzf $T/root.tgz -C $R; echo "unpack: $? ($(du -sh $R | cut -f1))"
 for d in dev sys proc; do mount -o bind /$d $R/$d && echo "bind /$d ok"; done
 mark=$(dmesg | wc -l)
 echo "== HAL test"
-# Two variants (boot 37): Windows' graph 100004 (ipu6) and the HAL's Tiger Lake RGB-IR graph
-# 100204 with hand-written OV5678 settings (ipu6-bayer), both NV12 1920x1080.
+# Only the HAL's Tiger Lake RGB-IR graph 100204 with hand-written OV5678 settings (ipu6-bayer),
+# NV12 1920x1080: Windows' graph 100004 (ipu6) gives garbled output and boot 37 hard-froze in it.
+# 150 frames (~5 s at 30 fps) to show the raw input keeps streaming (boots 32-39 stalled at ~7).
 # HAL dumps of frames 2-4 (its range parser drops the last digit of the minimum: "20,4"):
 # 1 = ISYS raw from the sensor, 2 = PSYS output, 8 = each executor's output.
-for v in ipu6-bayer ipu6; do  # the new Intel graph first: boot 37 froze ~5 s into the ipu6 run
+for v in ipu6-bayer; do
 	mkdir -p $R/out/$v
 	LD_LIBRARY_PATH=/usr/lib/ipu6 CAMERA_CFG_PATH=/etc/camera/$v/ cameraDebug=3 \
 		cameraDump=11 cameraDumpPath=/out/$v/ cameraDumpRange=20,4 \
-		timeout 120 chroot $R /usr/bin/ipu6_capture_test ov5675 1920 1080 60 /out/$v > $L/hal-test-$v.txt 2>&1
+		timeout 120 chroot $R /usr/bin/ipu6_capture_test ov5675 1920 1080 150 /out/$v > $L/hal-test-$v.txt 2>&1
 	echo "test $v status $?"
 	grep -E '^(camera_|config_|first frame|frames:|saved|dqbuf|re-qbuf)' $L/hal-test-$v.txt
 	grep -E '^frame [0-9]+:' $L/hal-test-$v.txt | head -14
+	echo "distinct raw timestamps: $(grep -E '^frame [0-9]+:' $L/hal-test-$v.txt | awk '{print $6}' | sort -u | wc -l)," \
+		"reprocessed requests: $(grep -c 'Reprocess request' $L/hal-test-$v.txt)"
 	ls -l $R/out/$v
 	mkdir -p $L/$v; cp $R/out/$v/* $L/$v/ 2>/dev/null
 	sleep 2

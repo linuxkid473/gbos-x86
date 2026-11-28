@@ -7,6 +7,11 @@
 // YUV420_8_SP, and YUYV buffers came back garbled (boot 35).
 //
 //   ipu6_capture_test [NAME] [W] [H] [FRAMES] [OUTDIR]     (defaults: ov5675 1920 1080 90 /out)
+// Built in gbos-ipu6hal (from the repo root):
+//   docker run --rm -v $PWD/build/intel/out:/out -v $PWD/tools/ipu6hal:/tool:ro gbos-ipu6hal \
+//     g++ -O2 -Wall -I/out/prefix/include/libcamhal/api \
+//     -I/out/prefix/include/libcamhal/utils -I/out/prefix/include/libcamhal/linux -o /out/ipu6_capture_test \
+//     /tool/ipu6_capture_test.cpp -L/out/prefix/lib -lcamhal -Wl,--allow-shlib-undefined
 #include <linux/videodev2.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,6 +128,12 @@ int main(int argc, char** argv) {
         if (f == 3) save(outdir, "f3", b);
         if (f == 30) save(outdir, "f30", b);
         if (f == frames - 1) save(outdir, "last", b);
+        // The HAL filled sequence/timestamp on dequeue; RequestThread::handleRequest treats a
+        // buffer with sequence >= 0 && timestamp > 0 as a raw-reprocessing request (reuses the
+        // stored raw frame of that sequence, no new capture, no 3A). Boots 32-39 "stall": from
+        // the 7th request on, every request reprocessed an old frame. A new capture needs -1/0.
+        b->sequence = -1;
+        b->timestamp = 0;
         ret = camera_stream_qbuf(id, &b, 1);
         if (ret) { printf("re-qbuf: %d\n", ret); break; }
     }
