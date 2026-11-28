@@ -104,6 +104,42 @@ if [ "$(cfg CAMERA_LIBCAMERA)" = both ]; then
     echo "front camera: libcamera (gbos_ipu6.so, frame channel $FRONT_OUT); v4l2loopback not used"
 fi
 # --- end of libcamera front ---
+# CAMERA_INTEL_HAL=front|rear|both: that libcamera camera is fed by Intel's IPU6 HAL (Intel's ISP
+# with the Windows tuning) instead of ipu6-loopback: gbos/ipu6hal/ipu6hal-camera.sh, started with the
+# bridge's arguments, runs tools/ipu6hal's ipu6hal_feeder on the same frame channel. That folder is
+# stick-only (its root.tgz carries the proprietary Windows tuning; never in an update set). Needs the
+# libcamera route for that camera (CAMERA_LIBCAMERA=both for the front, 1 or both for the rear). A
+# camera whose Intel HAL start fails, or that runs out of restarts, goes back to ipu6-loopback for
+# the rest of the boot, after its CSI2 links are released (Intel's HAL leaves them enabled and
+# ipu6-loopback refuses a linked CSI2: no camera on boots 31-40).
+# --- Intel HAL cameras (tools/test_ipu6_camera_bridge.sh runs this block) ---
+INTEL_DIR=/postinstall/gbos/ipu6hal
+INTEL_HAL=$INTEL_DIR/ipu6hal-camera.sh
+INTEL_FRONT=0
+INTEL_REAR=0
+case "$(cfg CAMERA_INTEL_HAL)" in
+    ''|0) ;;
+    front) INTEL_FRONT=1 ;;
+    rear) INTEL_REAR=1 ;;
+    both) INTEL_FRONT=1 INTEL_REAR=1 ;;
+    *) echo "WARNING: CAMERA_INTEL_HAL=$(cfg CAMERA_INTEL_HAL) is not front, rear or both; Intel HAL off" ;;
+esac
+if [ "$INTEL_FRONT" = 1 ] && [ "$LC_FRONT" != 1 ]; then
+    echo "WARNING: CAMERA_INTEL_HAL front needs CAMERA_LIBCAMERA=both; front on ipu6-loopback"
+    INTEL_FRONT=0
+fi
+if [ "$INTEL_REAR" = 1 ] && [ "$LC_REAR" != 1 ]; then
+    echo "WARNING: CAMERA_INTEL_HAL rear needs CAMERA_LIBCAMERA=1 or both; rear on ipu6-loopback"
+    INTEL_REAR=0
+fi
+if [ "$INTEL_FRONT$INTEL_REAR" != 00 ] && { [ ! -x "$INTEL_HAL" ] || [ ! -s "$INTEL_DIR/root.tgz" ]; }; then
+    echo "WARNING: CAMERA_INTEL_HAL set but $INTEL_DIR lacks ipu6hal-camera.sh or root.tgz; Intel HAL off"
+    INTEL_FRONT=0
+    INTEL_REAR=0
+fi
+[ "$INTEL_FRONT$INTEL_REAR" = 00 ] ||
+    echo "Intel IPU6 HAL: front $([ "$INTEL_FRONT" = 1 ] && echo on || echo off), rear $([ "$INTEL_REAR" = 1 ] && echo on || echo off) ($INTEL_DIR)"
+# --- end of Intel HAL cameras ---
 # Idle stop: each bridge stops its sensor stream after this many seconds without a consumer
 # (the ISYS refuses system suspend while a stream is open) and restarts it when an app streams.
 # The bridge stays running meanwhile; only a failed stop or restart exits (status 4, see the supervisor).
@@ -457,14 +493,36 @@ CAL=/postinstall/gbos/camera
 if pgrep -f '/ipu6-loopback ' >/dev/null 2>&1; then
     echo "ERROR: bridge is already running outside this init service"
     exit 1
-else
+fi
+FRONT_LOOP=$BRIDGE
+if [ "$INTEL_FRONT$INTEL_REAR" != 00 ] && ! "$INTEL_HAL" --prepare; then
+    echo "WARNING: Intel IPU6 HAL root not ready; both cameras on ipu6-loopback"
+    INTEL_FRONT=0
+    INTEL_REAR=0
+fi
+if [ "$INTEL_FRONT" = 1 ]; then
+    "$INTEL_HAL" /dev/media0 "$FRONT_OUT" > "$LOGDIR/camera-bridge-runtime.txt" 2>&1 &
+    BRIDGE_PID=$!
+    echo "Started front Intel HAL camera pid=$BRIDGE_PID ($INTEL_HAL)"
+    if wait_active "$LOGDIR/camera-bridge-runtime.txt" "$BRIDGE_PID"; then
+        BRIDGE=$INTEL_HAL
+    else
+        echo "WARNING: front Intel HAL camera did not start; front on ipu6-loopback"
+        tail -n 5 "$LOGDIR/camera-bridge-runtime.txt" 2>/dev/null
+        kill "$BRIDGE_PID" 2>/dev/null || true
+        wait "$BRIDGE_PID" 2>/dev/null || true
+        "$INTEL_HAL" --release-links ov5675
+        INTEL_FRONT=0
+    fi
+fi
+if [ "$INTEL_FRONT" != 1 ]; then
     "$BRIDGE" /dev/media0 "$FRONT_OUT" ${CAL:+"$CAL"} \
-        > "$LOGDIR/camera-bridge-runtime.txt" 2>&1 &
+        >> "$LOGDIR/camera-bridge-runtime.txt" 2>&1 &
     BRIDGE_PID=$!
     echo "Started bridge pid=$BRIDGE_PID ($BRIDGE)"
 fi
 
-if ! wait_active "$LOGDIR/camera-bridge-runtime.txt" "$BRIDGE_PID" && [ "$BRIDGE" = "$BRIDGE_GPU" ]; then
+if [ "$INTEL_FRONT" != 1 ] && ! wait_active "$LOGDIR/camera-bridge-runtime.txt" "$BRIDGE_PID" && [ "$BRIDGE" = "$BRIDGE_GPU" ]; then
     echo "WARNING: GPU bridge did not reach streaming state; using the CPU converter"
     kill "$BRIDGE_PID" 2>/dev/null || true
     wait "$BRIDGE_PID" 2>/dev/null || true
@@ -505,8 +563,13 @@ if [ "$LC_REAR" = 1 ]; then
     fi
 fi
 REAR_BRIDGE=$REAR_BRIDGE_CPU
-if [ "$BRIDGE" = "$BRIDGE_GPU" ] && [ -x "$REAR_BRIDGE_GPU" ]; then
+# (FRONT_LOOP: the front's own bridge choice, also when the front runs on Intel's HAL)
+if { [ "$BRIDGE" = "$BRIDGE_GPU" ] || [ "${FRONT_LOOP:-}" = "$BRIDGE_GPU" ]; } && [ -x "$REAR_BRIDGE_GPU" ]; then
     REAR_BRIDGE=$REAR_BRIDGE_GPU
+fi
+REAR_LOOP=$REAR_BRIDGE
+if [ "${INTEL_REAR:-0}" = 1 ] && [ "$LC_REAR" = 1 ]; then
+    REAR_BRIDGE=$INTEL_HAL
 fi
 # --- end of rear bridge choice ---
 if [ "$REAR" = 1 ] || [ "$LC_REAR" = 1 ]; then
@@ -515,6 +578,18 @@ if [ "$REAR" = 1 ] || [ "$LC_REAR" = 1 ]; then
         > "$REAR_LOG" 2>&1 &
     REAR_PID_RUN=$!
     echo "Started rear bridge pid=$REAR_PID_RUN ($REAR_BRIDGE, output $REAR_OUT)"
+    if [ "$REAR_BRIDGE" = "${INTEL_HAL:-}" ] && ! wait_active "$REAR_LOG" "$REAR_PID_RUN"; then
+        echo "WARNING: rear Intel HAL camera did not start; rear on ipu6-loopback"
+        tail -n 5 "$REAR_LOG" 2>/dev/null
+        kill "$REAR_PID_RUN" 2>/dev/null || true
+        wait "$REAR_PID_RUN" 2>/dev/null || true
+        "$INTEL_HAL" --release-links ov8856
+        REAR_BRIDGE=$REAR_LOOP
+        "$REAR_BRIDGE" --sensor ov8856 --rotate "$REAR_ROTATION" /dev/media0 "$REAR_OUT" ${CAL:+"$CAL"} \
+            >> "$REAR_LOG" 2>&1 &
+        REAR_PID_RUN=$!
+        echo "Started rear bridge pid=$REAR_PID_RUN ($REAR_BRIDGE, output $REAR_OUT)"
+    fi
     if wait_active "$REAR_LOG" "$REAR_PID_RUN" &&
        { [ "$LC_REAR" = 1 ] || expose_uvc 65 "$REAR_DESC" "$REAR_FAKE" "$REAR_USB_VID" "$REAR_USB_PID"; }; then
         [ "$LC_REAR" = 1 ] || add_rear_facing || true
@@ -595,6 +670,12 @@ while [ -n "$BRIDGE_PID$REAR_PID_RUN" ]; do
             BRIDGE=$BRIDGE_CPU
             echo "$(date +%T) GPU bridge exited; restarts use the CPU converter"
         fi
+        if [ "$BRIDGE" = "${INTEL_HAL:-}" ] && [ "$FRONT_RESTARTS" -ge "$BRIDGE_RESTARTS" ]; then
+            "$INTEL_HAL" --release-links ov5675
+            BRIDGE=$BRIDGE_CPU
+            FRONT_RESTARTS=0
+            echo "$(date +%T) front Intel HAL camera out of restarts; front on ipu6-loopback (CPU) for this boot"
+        fi
         if [ "$status" = "$EXIT_IDLE_FAILED" ] && [ "$FRONT_IDLE_STOP" != 0 ]; then
             FRONT_IDLE_STOP=0
             start_front
@@ -619,6 +700,12 @@ while [ -n "$BRIDGE_PID$REAR_PID_RUN" ]; do
         if [ "$REAR_BRIDGE" = "$REAR_BRIDGE_GPU" ]; then
             REAR_BRIDGE=$REAR_BRIDGE_CPU
             echo "$(date +%T) rear GPU bridge exited; restarts use the CPU converter"
+        fi
+        if [ "$REAR_BRIDGE" = "${INTEL_HAL:-}" ] && [ "$REAR_RESTARTS" -ge "$BRIDGE_RESTARTS" ]; then
+            "$INTEL_HAL" --release-links ov8856
+            REAR_BRIDGE=$REAR_BRIDGE_CPU
+            REAR_RESTARTS=0
+            echo "$(date +%T) rear Intel HAL camera out of restarts; rear on ipu6-loopback (CPU) for this boot"
         fi
         if [ "$rear_status" = "$EXIT_IDLE_FAILED" ] && [ "$REAR_IDLE_STOP" != 0 ]; then
             REAR_IDLE_STOP=0

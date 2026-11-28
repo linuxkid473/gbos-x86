@@ -13,6 +13,7 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 struct gbos_crop {
 	unsigned int x, y, w, h;
@@ -115,6 +116,56 @@ static inline int gbos_yuyv_to_nv12(const uint8_t *src, unsigned int sw, unsigne
 			unsigned int i = 4 * x0[p], j = 4 * x1[p];
 			d[2 * p] = gbos_lerp2(a[i + 1], a[j + 1], b[i + 1], b[j + 1], fx[p], fy[r]);
 			d[2 * p + 1] = gbos_lerp2(a[i + 3], a[j + 3], b[i + 3], b[j + 3], fx[p], fy[r]);
+		}
+	}
+	free(t);
+	return 0;
+}
+
+/*
+ * src: sw x sh NV12 (luma rows `sstride` bytes apart, then sh / 2 interleaved UV rows at the same
+ * stride), the v2 frame channel's format. Same crop and scaling as gbos_yuyv_to_nv12; a crop that
+ * already has the stream's size is a plain row copy. Returns 0, or -1 without memory.
+ */
+static inline int gbos_nv12_to_nv12(const uint8_t *src, unsigned int sw, unsigned int sh,
+				    unsigned int sstride, uint8_t *y, uint8_t *uv, unsigned int stride,
+				    unsigned int dw, unsigned int dh)
+{
+	struct gbos_crop c = gbos_crop_for(sw, sh, dw, dh);
+	const uint8_t *suv = src + (size_t)sstride * sh;
+
+	if (c.w == dw && c.h == dh) {
+		for (unsigned int r = 0; r < dh; r++)
+			memcpy(y + (size_t)r * stride, src + (size_t)(c.y + r) * sstride + c.x, dw);
+		for (unsigned int r = 0; r < dh / 2; r++)
+			memcpy(uv + (size_t)r * stride, suv + (size_t)(c.y / 2 + r) * sstride + c.x, dw);
+		return 0;
+	}
+
+	unsigned int n = dw > dh ? dw : dh;
+	unsigned int *t = (unsigned int *)malloc(sizeof(unsigned int) * 6 * n);
+	if (!t)
+		return -1;
+	unsigned int *x0 = t, *x1 = t + n, *fx = t + 2 * n, *y0 = t + 3 * n, *y1 = t + 4 * n, *fy = t + 5 * n;
+
+	gbos_taps(dw, c.x, c.w, x0, x1, fx);
+	gbos_taps(dh, c.y, c.h, y0, y1, fy);
+	for (unsigned int r = 0; r < dh; r++) {
+		const uint8_t *a = src + (size_t)y0[r] * sstride, *b = src + (size_t)y1[r] * sstride;
+		uint8_t *d = y + (size_t)r * stride;
+		for (unsigned int x = 0; x < dw; x++)
+			d[x] = gbos_lerp2(a[x0[x]], a[x1[x]], b[x0[x]], b[x1[x]], fx[x], fy[r]);
+	}
+	/* Chroma grid: sw / 2 pairs per row, sh / 2 rows. */
+	gbos_taps(dw / 2, c.x / 2, c.w / 2, x0, x1, fx);
+	gbos_taps(dh / 2, c.y / 2, c.h / 2, y0, y1, fy);
+	for (unsigned int r = 0; r < dh / 2; r++) {
+		const uint8_t *a = suv + (size_t)y0[r] * sstride, *b = suv + (size_t)y1[r] * sstride;
+		uint8_t *d = uv + (size_t)r * stride;
+		for (unsigned int p = 0; p < dw / 2; p++) {
+			unsigned int i = 2 * x0[p], j = 2 * x1[p];
+			d[2 * p] = gbos_lerp2(a[i], a[j], b[i], b[j], fx[p], fy[r]);
+			d[2 * p + 1] = gbos_lerp2(a[i + 1], a[j + 1], b[i + 1], b[j + 1], fx[p], fy[r]);
 		}
 	}
 	free(t);

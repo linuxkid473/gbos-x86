@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  gbOS86: Intel IPU6 HAL sensor profile for the Latitude 7320 Detachable rear camera, an OV8856
+  (module 0BA801T3) bound by the upstream ov8856 driver, on CSI2 1 (sensor "ov8856 2-0036" in the
+  media graph, 3280x2464 SGRBG10 as the driver reports it). Output NV12 1920x1440 (4:3, what the
+  gbOS libcamera plugin's rear camera crops and scales from). Media configuration as ov5675-uf.xml
+  (upstream mediaCfg="1"); metadata from Intel's config/linux/ipu6ep/sensors/ov8856-uf.xml
+  (ipu6-camera-hal, Apache-2.0). The tuning ("ov8856.aiqb") and the graph settings
+  ("graph_settings_ov8856.xml", graph 100000, Windows' key 8007 adapted by make_config.py) come
+  from the Windows driver package at build time (never committed).
+  resetLinkRoute false: the HAL would otherwise disable every link in the media graph on open,
+  which fails (or cuts the other camera) while the front camera streams.
+-->
+<CameraSettings>
+    <Sensor name="ov8856-uf" description="OV8856 (ov8856 driver), Latitude 7320 rear.">
+        <MediaCtlConfig id="0" mediaCfg="1" ConfigMode="AUTO" outputWidth="3280" outputHeight="2464" format="V4L2_PIX_FMT_SGRBG10">
+            <format name="ov8856 $I2CBUS" pad="0" width="3280" height="2464" format="V4L2_MBUS_FMT_SGRBG10_1X10"/>
+            <format name="Intel IPU6 CSI2 $CSI_PORT" pad="0" width="3280" height="2464" format="V4L2_MBUS_FMT_SGRBG10_1X10"/>
+
+            <link srcName="ov8856 $I2CBUS" srcPad="0" sinkName="Intel IPU6 CSI2 $CSI_PORT" sinkPad="0" enable="true"/>
+            <link srcName="Intel IPU6 CSI2 $CSI_PORT" srcPad="1" sinkName="Intel IPU6 ISYS Capture $CAPTURE_ID" sinkPad="0" enable="true"/>
+
+            <videonode name="Intel IPU6 ISYS Capture $CAPTURE_ID" videoNodeType="VIDEO_GENERIC"/>
+            <videonode name="Intel IPU6 CSI2 $CSI_PORT" videoNodeType="VIDEO_ISYS_RECEIVER"/>
+            <videonode name="ov8856 $I2CBUS" videoNodeType="VIDEO_PIXEL_ARRAY"/>
+        </MediaCtlConfig>
+
+        <StaticMetadata>
+            <!-- format,widthxheight,field(none:0,alternate:7),mcId -->
+            <supportedStreamConfig value="V4L2_PIX_FMT_NV12,1920x1440,0,0,
+                                         V4L2_PIX_FMT_NV12,3264x2448,0,0,
+                                         V4L2_PIX_FMT_NV12,448x336,0,0"/>
+            <supportedFeatures value="MANUAL_EXPOSURE,
+                                      MANUAL_WHITE_BALANCE,
+                                      IMAGE_ENHANCEMENT,
+                                      NOISE_REDUCTION,
+                                      PER_FRAME_CONTROL,
+                                      SCENE_MODE"/>
+            <supportedAeExposureTimeRange value="AUTO,100,66666"/>
+            <supportedAeGainRange value="AUTO,0,60"/>
+            <fpsRange value="15,15,15,30,30,30"/>
+            <evRange value="-6,6"/>
+            <evStep value="1,3"/>
+            <supportedAeMode value="AUTO,MANUAL"/>
+            <supportedVideoStabilizationModes value="OFF"/>
+            <supportedSceneMode value="NORMAL"/>
+            <supportedAntibandingMode value="AUTO,50Hz,60Hz,OFF"/>
+            <supportedAwbMode value="AUTO,INCANDESCENT,FLUORESCENT,DAYLIGHT,FULL_OVERCAST,PARTLY_OVERCAST,SUNSET,VIDEO_CONFERENCE,MANUAL_CCT_RANGE,MANUAL_WHITE_POINT,MANUAL_GAIN,MANUAL_COLOR_TRANSFORM"/>
+            <!-- The module's DW9714 VCM ("dw9714 2-000c", instantiated by the ov8856 driver), which
+                 Windows' OV8856 driver drives too (DW9714_SetPos in ov8856.sys). -->
+            <supportedAfMode value="AUTO,MACRO,CONTINUOUS_VIDEO,CONTINUOUS_PICTURE,OFF"/>
+            <sensor.info.activeArraySize value="0,0,3280,2464"/>
+            <sensor.info.pixelArraySize value="3280x2464"/>
+            <sensor.info.physicalSize value="3.67,2.76"/>
+            <!-- 0:RGGB, 1:GRBG, 2:GBRG, 3:BGGR -->
+            <sensor.info.colorFilterArrangement value="1"/>
+            <lens.facing value="1"/>
+            <!-- Lens info as Intel's ipu6ep ov8856-uf.xml (same module family) -->
+            <lens.info.availableApertures value="2.0"/>
+            <lens.info.availableFocalLengths value="2.48"/>
+            <lens.info.hyperfocalDistance value="1.37"/>
+            <lens.info.minimumFocusDistance value="7.0"/>
+            <lens.info.focusDistanceCalibration value="1"/>
+        </StaticMetadata>
+
+        <supportedTuningConfig value="NORMAL,VIDEO,ov8856,STILL_CAPTURE,VIDEO,ov8856" />
+
+        <!-- The lard tags configuration. Every tag should be 4-characters. -->
+        <!-- <TuningMode, cmc tag, aiq tag, isp tag, others tag>  -->
+        <lardTags value="VIDEO,DFLT,DFLT,DFLT,DFLT"/>
+
+        <supportedISysSizes value="3280x2464"/>
+        <supportedISysFormat value="V4L2_PIX_FMT_SGRBG10"/>
+        <enableAIQ value="true"/>
+        <iSysRawFormat value="V4L2_PIX_FMT_SGRBG10"/>
+        <pSysFormat value="V4L2_PIX_FMT_NV12"/>
+        <initialSkipFrame value="0"/>
+        <exposureLag value="2"/>
+        <gainLag value="2"/>
+        <ltmGainLag value="1"/>
+        <yuvColorRangeMode value="full"/>
+        <graphSettingsFile value="graph_settings_ov8856.xml"/>
+        <graphSettingsType value="dispersed"/>
+        <enablePSysProcessor value="true"/>
+        <dvsType value="IMG_TRANS"/>
+        <enableAiqd value = "true"/>
+        <useCrlModule value = "false"/>
+        <maxRequestsInflight value="5"/>
+        <resetLinkRoute value="false"/>
+        <!-- "dw9714" + the sensor's I2C bus ("2") prefix-matches the media entity "dw9714 2-000c". -->
+        <lensName value="dw9714"/>
+        <lensHwType value="LENS_VCM_HW"/>
+    </Sensor>
+</CameraSettings>
