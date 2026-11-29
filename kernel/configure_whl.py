@@ -91,9 +91,16 @@ _y('PINCTRL_AMD', 'PINCTRL_INTEL', 'PINCTRL_SUNRISEPOINT', 'PINCTRL_ICELAKE', 'P
    'PINCTRL_METEORLAKE', 'PINCTRL_JASPERLAKE', 'PINCTRL_ELKHARTLAKE', 'PINCTRL_LAKEFIELD', 'PINCTRL_GEMINILAKE',
    'PINCTRL_BROXTON', 'PINCTRL_CEDARFORK', 'PINCTRL_EMMITSBURG', 'PINCTRL_LEWISBURG', 'PINCTRL_TIGERLAKE',
    'INTEL_PCH_THERMAL', 'SERIAL_8250_DW', 'SPI_PXA2XX', 'SPI_PXA2XX_PCI')
-_m('INTEL_ISH_HID', 'INTEL_ISH_HOST', 'HID_RMI', 'RMI4_CORE', 'RMI4_I2C', 'RMI4_SMB', 'RMI4_F11', 'RMI4_F12', 'RMI4_F30',
-   'MOUSE_PS2_SYNAPTICS', 'MOUSE_ELAN_I2C', 'MOUSE_SYNAPTICS_I2C', 'HID_SENSOR_HUB', 'I2C_I801', 'I2C_SMBUS',
+_m('INTEL_ISH_HID', 'INTEL_ISH_HOST', 'HID_RMI', 'RMI4_CORE', 'RMI4_I2C', 'RMI4_SMB',
+   'MOUSE_ELAN_I2C', 'MOUSE_SYNAPTICS_I2C', 'HID_SENSOR_HUB', 'I2C_I801', 'I2C_SMBUS',
    'HID_ALPS', 'HID_GOOGLE_HAMMER', 'INPUT_SPARSEKMAP')
+# PS/2 touchpad protocol extensions and RMI4 functions are bools built into psmouse / rmi4_core: =m is invalid for them (olddefconfig
+# warned "symbol value 'm' invalid"; Synaptics and F11/F12/F30 only came out as y through their Kconfig defaults). Elantech is off by
+# default: an Elan PS/2 pad then falls back to "PS/2 Logitech Wheel Mouse" (relative motion only, no two-finger scrolling, no
+# gestures), likely the ThinkPad X380 Yoga's (LEN2034; no synaptics: line in kmsg although MOUSE_PS2_SYNAPTICS=y). Pads that
+# offer SMBus host notify are then driven by elan_i2c over SMBus, which needs both *_SMBUS options (elantech.c warns otherwise).
+_y('MOUSE_PS2_SYNAPTICS', 'MOUSE_PS2_ELANTECH', 'MOUSE_PS2_ELANTECH_SMBUS', 'MOUSE_ELAN_I2C_SMBUS',
+   'RMI4_F11', 'RMI4_F12', 'RMI4_F30')
 # Accelerometer/gyro/ALS/hinge angle behind the Intel ISH sensor hub (2-in-1 auto-rotate): hid_sensor_hub loaded but no IIO sensor driver
 # was built (Latitude 5300 2-in-1 report: auto-rotate does not work).
 _y('IIO', 'IIO_BUFFER', 'IIO_TRIGGER', 'IIO_TRIGGERED_BUFFER', 'IIO_KFIFO_BUF')
@@ -186,7 +193,8 @@ REQUIRED = ['DRM_I915', 'TRIM_UNUSED_KSYMS', 'MODULE_SIG_PROTECT', 'ANDROID_BIND
             'KSU', 'VMD', 'IPU_BRIDGE', 'VIDEO_INTEL_IPU6', 'VIDEO_OV5675', 'VIDEO_OV8856', 'VIDEO_DW9714',
             'INTEL_SKL_INT3472', 'GPIO_TPS68470', 'REGULATOR_TPS68470', 'COMMON_CLK_TPS68470',
             'SND_SOC_AMD_RENOIR_MACH', 'SND_SOC_AMD_YC_MACH', 'SND_SOC_AMD_PS', 'SND_SOC_AMD_PS_MACH',
-            'SND_SOC_AMD_ACP_PCI', 'SND_AMD_ASOC_ACP70', 'SND_SOC_AMD_LEGACY_MACH', 'SERIAL_MULTI_INSTANTIATE']
+            'SND_SOC_AMD_ACP_PCI', 'SND_AMD_ASOC_ACP70', 'SND_SOC_AMD_LEGACY_MACH', 'SERIAL_MULTI_INSTANTIATE',
+            'MOUSE_PS2_ELANTECH', 'MOUSE_PS2_ELANTECH_SMBUS', 'MOUSE_ELAN_I2C_SMBUS']
 
 
 def parse(text):
