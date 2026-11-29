@@ -1,7 +1,8 @@
 #!/system/bin/sh
 # Tablet mode helper for convertibles, detachables and tablets (Latitude 7320 Detachable, ThinkPad X380 Yoga, ...).
 # hook.sh starts it (service gbos_tablet_mode) after boot_completed when gbos_tablet_capable finds one.
-#   tablet_mode.sh LOG ROTATION KEYBOARD
+#   tablet_mode.sh LOG ROTATION KEYBOARD [POINTER]
+#     POINTER=unbind (default): detach psmouse (PS/2 touchpad/TrackPoint) in tablet mode, rebind on attach; 0: leave it.
 #     ROTATION=1: keep "cmd window fixed-to-user-rotation disabled" applied. Google's
 #       DisplayRotation$LaptopController.refreshConfig (services.jar) resets it to "default" (= fixed on a PC) on every
 #       device-state callback outside tablet state: at boot (a race with a one-shot command, lost on boot-9 2026-11-18)
@@ -23,6 +24,7 @@
 TM_OUT=${1:-/postinstall/gbos/logs/tablet-mode.txt}
 TM_ROTATION=${2:-0}
 TM_KEYBOARD=${3:-ime}
+TM_POINTER=${4:-unbind}
 TM_STATE=${GBOS_TABLET_STATE_DIR:-/data/local/tmp/gbos-tablet}
 TM_RUN=${GBOS_TABLET_RUN_DIR:-/dev/gbos-tablet}
 TM_INPUT_DEVICES=${GBOS_INPUT_DEVICES:-/proc/bus/input/devices}
@@ -60,7 +62,8 @@ tm_tablet_device() { tm_switch_devices | awk '$2 ~ /tablet/ { print $1; exit }';
 tm_tablet_state() {
   _dev=${1:-$(tm_tablet_device)}
   [ -n "$_dev" ] || { echo unknown; return 0; }
-  _bits=$(getevent -qS "$_dev" 2>/dev/null | sed -n 's/^.*:[[:space:]]*\([0-9a-fA-F]\{1,8\}\)[[:space:]]*$/\1/p' | tail -n 1)
+  # With one device argument getevent prints the bits alone ("0008"); with several, "<device>: <bits>". Accept both.
+  _bits=$(getevent -qS "$_dev" 2>/dev/null | sed -n 's/^.*:[[:space:]]*//; s/^[[:space:]]*//; s/[[:space:]]*$//; /^[0-9a-fA-F]\{1,8\}$/p' | tail -n 1)
   [ -n "$_bits" ] || { echo unknown; return 0; }
   case $(printf '%s' "$_bits" | tail -c 1) in
     2|3|6|7|a|b|e|f|A|B|E|F) echo 1 ;;
@@ -87,6 +90,45 @@ tm_rotation_check() {
 
 tm_ime_get() { settings --user current get secure show_ime_with_hard_keyboard 2>/dev/null; }
 
+# Detach a serio driver (atkbd, psmouse) from every port it is bound to, and record the ports in $TM_STATE/$2 so the laptop
+# state (or the next start, after a reboot in tablet mode) can rebind them. $1 = driver, $2 = state file, $3 = log label.
+tm_serio_detach() {
+  for _p in "$TM_SYS"/bus/serio/devices/serio*; do
+    [ -e "$_p/drvctl" ] || continue
+    case $(readlink "$_p/driver" 2>/dev/null) in */"$1") ;; *) continue ;; esac
+    # serio compares with strncmp(buf, "none", count): a trailing newline makes the write fail (EINVAL).
+    printf manual > "$_p/bind_mode" 2>/dev/null
+    if printf none > "$_p/drvctl" 2>/dev/null; then
+      grep -qx "${_p##*/}" "$TM_STATE/$2" 2>/dev/null || echo "${_p##*/}" >> "$TM_STATE/$2"
+      tm_log "$3: tablet: $1 detached from ${_p##*/} ($(cat "$_p/description" 2>/dev/null))"
+    else
+      tm_log "$3: ERROR: cannot detach $1 from ${_p##*/}"
+    fi
+  done
+}
+
+tm_serio_rebind() { # $1 = driver, $2 = state file, $3 = log label
+  [ -f "$TM_STATE/$2" ] || return 0
+  _left=
+  for _n in $(cat "$TM_STATE/$2"); do
+    _p=$TM_SYS/bus/serio/devices/$_n
+    if [ -e "$_p/driver" ] || printf '%s' "$1" > "$_p/drvctl" 2>/dev/null; then
+      printf auto > "$_p/bind_mode" 2>/dev/null
+      tm_log "$3: laptop: $1 bound to $_n"
+    else
+      _left="$_left $_n"
+      tm_log "$3: ERROR: cannot bind $1 to $_n"
+    fi
+  done
+  if [ -n "$_left" ]; then echo $_left | tr ' ' '\n' > "$TM_STATE/$2"; else rm -f "$TM_STATE/$2"; fi
+}
+
+# POINTER=unbind: the PS/2 touchpad/TrackPoint (psmouse) keeps working with the keyboard folded back (ThinkPad X380 Yoga:
+# "PS/2 Logitech Wheel Mouse" on serio1) and Android keeps its mouse pointer on screen. Detach psmouse in tablet mode, rebind
+# in laptop mode. I2C/USB touchpads are not touched.
+tm_pointer_tablet() { [ "$TM_POINTER" = unbind ] && tm_serio_detach psmouse psmouse_ports pointer; return 0; }
+tm_pointer_laptop() { tm_serio_rebind psmouse psmouse_ports pointer; }
+
 tm_keyboard_tablet() {
   case "$TM_KEYBOARD" in
     ime)
@@ -99,20 +141,7 @@ tm_keyboard_tablet() {
         tm_log "keyboard: ERROR: settings put show_ime_with_hard_keyboard 1 failed"
       fi
       ;;
-    unbind)
-      for _p in "$TM_SYS"/bus/serio/devices/serio*; do
-        [ -e "$_p/drvctl" ] || continue
-        case $(readlink "$_p/driver" 2>/dev/null) in */atkbd) ;; *) continue ;; esac
-        # serio compares with strncmp(buf, "none", count): a trailing newline makes the write fail (EINVAL).
-        printf manual > "$_p/bind_mode" 2>/dev/null
-        if printf none > "$_p/drvctl" 2>/dev/null; then
-          grep -qx "${_p##*/}" "$TM_STATE/atkbd_ports" 2>/dev/null || echo "${_p##*/}" >> "$TM_STATE/atkbd_ports"
-          tm_log "keyboard: tablet: atkbd detached from ${_p##*/} ($(cat "$_p/description" 2>/dev/null))"
-        else
-          tm_log "keyboard: ERROR: cannot detach atkbd from ${_p##*/}"
-        fi
-      done
-      ;;
+    unbind) tm_serio_detach atkbd atkbd_ports keyboard ;;
   esac
 }
 
@@ -126,20 +155,7 @@ tm_keyboard_laptop() {
     esac && rm -f "$TM_STATE/ime_saved" &&
       tm_log "keyboard: laptop: show_ime_with_hard_keyboard restored to '${_v:-null}'"
   fi
-  if [ -f "$TM_STATE/atkbd_ports" ]; then
-    _left=
-    for _n in $(cat "$TM_STATE/atkbd_ports"); do
-      _p=$TM_SYS/bus/serio/devices/$_n
-      if [ -e "$_p/driver" ] || printf atkbd > "$_p/drvctl" 2>/dev/null; then
-        printf auto > "$_p/bind_mode" 2>/dev/null
-        tm_log "keyboard: laptop: atkbd bound to $_n"
-      else
-        _left="$_left $_n"
-        tm_log "keyboard: ERROR: cannot bind atkbd to $_n"
-      fi
-    done
-    if [ -n "$_left" ]; then echo $_left | tr ' ' '\n' > "$TM_STATE/atkbd_ports"; else rm -f "$TM_STATE/atkbd_ports"; fi
-  fi
+  tm_serio_rebind atkbd atkbd_ports keyboard
   return 0
 }
 
@@ -151,7 +167,7 @@ tm_apply_mode() {
   [ "$_st" = "$_last" ] && return 1
   echo "$_st" > "$TM_RUN/mode"
   tm_log "switch: SW_TABLET_MODE=$_st (was ${_last:-unset}, $1); device_state: $(tm_device_state)"
-  if [ "$_st" = 1 ]; then tm_keyboard_tablet; else tm_keyboard_laptop; fi
+  if [ "$_st" = 1 ]; then tm_keyboard_tablet; tm_pointer_tablet; else tm_keyboard_laptop; tm_pointer_laptop; fi
   return 0
 }
 
@@ -165,7 +181,11 @@ tm_after_event() {
 }
 
 tm_report() {
-  echo "tablet mode helper: $(date '+%Y-%m-%d %H:%M:%S %z') rotation=$TM_ROTATION keyboard=$TM_KEYBOARD"
+  echo "tablet mode helper: $(date '+%Y-%m-%d %H:%M:%S %z') rotation=$TM_ROTATION keyboard=$TM_KEYBOARD pointer=$TM_POINTER"
+  echo "== serio ports (port description driver)"
+  for _p in "$TM_SYS"/bus/serio/devices/serio*; do
+    [ -e "$_p" ] && echo "${_p##*/} $(cat "$_p/description" 2>/dev/null) driver=$(basename "$(readlink "$_p/driver" 2>/dev/null)" 2>/dev/null)"
+  done
   echo "== chassis_type=$(cat "$TM_SYS/class/dmi/id/chassis_type" 2>/dev/null) intel_hid enable_sw_tablet_mode=$(cat "$TM_SYS/module/intel_hid/parameters/enable_sw_tablet_mode" 2>/dev/null || echo '(intel_hid not loaded)')"
   echo "== switch devices (device kinds name)"; tm_switch_devices
   echo "== getevent -S (device: switch bits; SW_LID=1, SW_TABLET_MODE=2)"; getevent -qS 2>&1
@@ -193,6 +213,7 @@ tm_main() {
   else
     tm_log "switch: no SW_TABLET_MODE device (see the input capabilities in hwdetect.txt); keyboard handling off"
     tm_keyboard_laptop
+    tm_pointer_laptop
     # Nothing left to do without the rotation part: don't keep a loop running for nothing.
     [ "$TM_ROTATION" = 1 ] || { tm_log "rotation: off; helper stops"; exit 0; }
   fi

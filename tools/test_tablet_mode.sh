@@ -64,6 +64,17 @@ GETEVENT_BITS=0001
 GETEVENT_BITS=
 [ "$(tm_tablet_state /dev/input/event21)" = unknown ] || fail "empty getevent output not unknown"
 [ "$(tm_tablet_state '')" = unknown ] || fail "missing device not unknown"
+# Real getevent with one device argument prints the bits alone (ThinkPad X380 Yoga boot-10: "0008" = SW_RFKILL_ALL only).
+getevent() { [ "$1" = -qS ] && [ -n "$GETEVENT_BITS" ] && printf '%s\n' "$GETEVENT_BITS"; return 0; }
+GETEVENT_BITS=0008
+[ "$(tm_tablet_state /dev/input/event9)" = 0 ] || fail "bare bits 0008 not parsed as laptop"
+GETEVENT_BITS=000a
+[ "$(tm_tablet_state /dev/input/event9)" = 1 ] || fail "bare bits 000a not parsed as tablet"
+getevent() {
+  [ "$1" = -qS ] || return 1
+  [ -n "$GETEVENT_BITS" ] && printf '%s: %s\n' "$2" "$GETEVENT_BITS"
+  return 0
+}
 GBOS_INPUT_DEVICES=$T/none TM_INPUT_DEVICES=$T/none
 [ -z "$(tm_tablet_device)" ] || fail "device found without /proc/bus/input/devices"
 TM_INPUT_DEVICES=$T/devices GBOS_INPUT_DEVICES=$T/devices
@@ -139,6 +150,31 @@ GETEVENT_BITS=0000; tm_apply_mode attach
 [ "$(cat "$T/sys/bus/serio/devices/serio0/bind_mode")" = auto ] || fail "bind_mode not restored"
 [ ! -e "$T/state/atkbd_ports" ] || fail "port record not cleared"
 TM_KEYBOARD=ime
+
+# Pointer (unbind, the default): psmouse on serio1 detached in tablet mode, rebound on attach; atkbd stays.
+[ "$TM_POINTER" = unbind ] || fail "pointer default is not unbind: $TM_POINTER"
+S1=$T/sys/bus/serio/devices/serio1
+mkdir -p "$S1" "$T/sys/bus/serio/drivers/psmouse"
+ln -s ../../drivers/psmouse "$S1/driver"
+echo 'i8042 AUX port' > "$S1/description"; : > "$S1/drvctl"; : > "$S1/bind_mode"
+ln -s ../../drivers/atkbd "$T/sys/bus/serio/devices/serio0/driver"; : > "$T/sys/bus/serio/devices/serio0/drvctl"
+rm -f "$T/run/mode"; : > "$T/tablet-mode.txt"
+GETEVENT_BITS=0002; tm_apply_mode detach
+[ "$(cat "$S1/drvctl")" = none ] && [ "$(cat "$S1/bind_mode")" = manual ] || fail "psmouse not detached"
+[ "$(cat "$T/state/psmouse_ports")" = serio1 ] || fail "psmouse port not recorded"
+[ ! -s "$T/sys/bus/serio/devices/serio0/drvctl" ] || fail "atkbd touched with TM_KEYBOARD=ime"
+grep -q 'pointer: tablet: psmouse detached from serio1 (i8042 AUX port)' "$T/tablet-mode.txt" || fail "psmouse detach not logged"
+rm "$S1/driver"
+GETEVENT_BITS=0000; tm_apply_mode attach
+[ "$(cat "$S1/drvctl")" = psmouse ] && [ "$(cat "$S1/bind_mode")" = auto ] || fail "psmouse not rebound"
+[ ! -e "$T/state/psmouse_ports" ] || fail "psmouse port record not cleared"
+# POINTER=0 leaves it alone.
+TM_POINTER=0; ln -s ../../drivers/psmouse "$S1/driver"; : > "$S1/drvctl"; rm -f "$T/run/mode"
+GETEVENT_BITS=0002; tm_apply_mode detach
+[ ! -s "$S1/drvctl" ] && [ ! -e "$T/state/psmouse_ports" ] || fail "psmouse detached with POINTER=0"
+GETEVENT_BITS=0000; tm_apply_mode attach
+TM_POINTER=unbind
+rm -f "$S1/driver" "$T/sys/bus/serio/devices/serio0/driver"
 unset -f getevent cmd dumpsys settings timeout
 
 # No switch device and no rotation part: the helper logs it and stops instead of polling forever.
@@ -209,7 +245,7 @@ GBOS_SENSOR_ROTATION_POLICY_SELECTED=1
 gbos_tablet_mode_config
 [ "$GBOS_TABLET_MODE_START" = '    start gbos_tablet_mode' ] || fail "helper not started"
 case "$GBOS_TABLET_MODE_SERVICE" in
-  'service gbos_tablet_mode /system/bin/sh /postinstall/gbos/tablet_mode.sh /postinstall/gbos/logs/boot-7/tablet-mode.txt 1 ime'*'seclabel u:r:shell:s0'*oneshot*disabled) ;;
+  'service gbos_tablet_mode /system/bin/sh /postinstall/gbos/tablet_mode.sh /postinstall/gbos/logs/boot-7/tablet-mode.txt 1 ime unbind'*'seclabel u:r:shell:s0'*oneshot*disabled) ;;
   *) fail "unexpected service: $GBOS_TABLET_MODE_SERVICE" ;;
 esac
 [ -z "$GBOS_ROTATION_OVERRIDE_PROP" ] || fail "override prop set by default"
@@ -233,7 +269,12 @@ printf '20LH0024GE\n' > "$T/sys/class/dmi/id/product_name"
 printf '31\n' > "$T/sys/class/dmi/id/chassis_type"
 gbos_tablet_mode_config
 [ "$GBOS_TABLET_MODE_START" = '    start gbos_tablet_mode' ] || fail "helper not started on a convertible"
-case "$GBOS_TABLET_MODE_SERVICE" in *'tablet-mode.txt 0 ime'*) ;; *) fail "convertible: unexpected service: $GBOS_TABLET_MODE_SERVICE" ;; esac
+case "$GBOS_TABLET_MODE_SERVICE" in *'tablet-mode.txt 0 ime unbind'*) ;; *) fail "convertible: unexpected service: $GBOS_TABLET_MODE_SERVICE" ;; esac
+TABLET_POINTER=0; gbos_tablet_mode_config
+case "$GBOS_TABLET_MODE_SERVICE" in *'tablet-mode.txt 0 ime 0'*) ;; *) fail "TABLET_POINTER=0 ignored" ;; esac
+TABLET_POINTER=bogus; gbos_tablet_mode_config
+case "$GBOS_TABLET_MODE_SERVICE" in *'tablet-mode.txt 0 ime unbind'*) ;; *) fail "unknown TABLET_POINTER not defaulted" ;; esac
+unset TABLET_POINTER
 [ "$(gbos_tablet_capable "$T/sys")" = "chassis type 31" ] || fail "chassis type not named as the reason"
 # A plain notebook (chassis type 10) that still reports SW_TABLET_MODE (sw=a: SW_TABLET_MODE + SW_RFKILL_ALL).
 printf '10\n' > "$T/sys/class/dmi/id/chassis_type"
