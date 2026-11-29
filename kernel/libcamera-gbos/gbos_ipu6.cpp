@@ -42,6 +42,10 @@
  */
 
 #include <algorithm>
+#include <atomic>
+#include <dlfcn.h>
+#include <elf.h>
+#include <link.h>
 #include <cmath>
 #include <deque>
 #include <errno.h>
@@ -51,6 +55,7 @@
 #include <memory>
 #include <poll.h>
 #include <set>
+#include <sstream>
 #include <stdint.h>
 #include <string.h>
 #include <string>
@@ -112,8 +117,42 @@ private:
 };
 
 namespace libcamera {
+void gbosEvLog(bool warn, const std::string &msg);
+}
+#define GBOS_EV_LOG(warn, msg) do { std::ostringstream o_; o_ << msg; libcamera::gbosEvLog(warn, o_.str()); } while (0)
+#include "gbos_ev_hook.h"
+
+namespace libcamera {
 
 LOG_DEFINE_CATEGORY(GbosIpu6)
+
+void gbosEvLog(bool warn, const std::string &msg)
+{
+	if (warn)
+		LOG(GbosIpu6, Warning) << msg;
+	else
+		LOG(GbosIpu6, Info) << msg;
+}
+
+namespace {
+
+using namespace gbos_ev;
+
+/* The app's ANDROID_CONTROL_AE_EXPOSURE_COMPENSATION of a request made by Google's adapter. */
+bool requestEv(const Request *request, int32_t *ev)
+{
+	if (!gAddEntry || !request->cookie())
+		return false;
+	const CameraMetadata *settings = reinterpret_cast<const CameraMetadata *>(
+		reinterpret_cast<const uint8_t *>(request->cookie()) + kSettingsOffset);
+	camera_metadata_ro_entry e{};
+	if (!settings->getEntry(kTagAeExposureCompensation, &e) || e.count != 1 || !e.data.i32)
+		return false;
+	*ev = std::clamp(e.data.i32[0], kEvMin, kEvMax);
+	return true;
+}
+
+} /* namespace */
 
 namespace {
 
@@ -887,6 +926,8 @@ int PipelineHandlerGbosIpu6::start(Camera *camera, [[maybe_unused]] const Contro
 	data->running_ = true;
 	data->frames_ = data->dropped_ = 0;
 	data->stillCookie_ = 0;
+	if (data->caps_.v2)
+		gStreaming++;
 	tryConnect(data);
 	LOG(GbosIpu6, Info) << data->id_ << ": started"
 			    << (data->sock_ >= 0 ? "" : " (waiting for the bridge)");
@@ -897,6 +938,8 @@ void PipelineHandlerGbosIpu6::stopDevice(Camera *camera)
 {
 	GbosIpu6CameraData *data = cameraData(camera);
 
+	if (data->running_ && data->caps_.v2)
+		gStreaming--;
 	data->running_ = false;
 	if (data->retry_)
 		data->retry_->stop();
@@ -973,6 +1016,13 @@ int PipelineHandlerGbosIpu6::queueRequestDevice(Camera *camera, Request *request
 
 	if (data->caps_.v2) {
 		takeControls(data, request->controls());
+		int32_t ev;
+		if (requestEv(request, &ev)) {
+			if (ev != data->want_.ev)
+				LOG(GbosIpu6, Info) << data->id_ << ": exposure compensation " << ev << "/3 EV";
+			data->want_.ev = ev;
+			gLastEv = ev;
+		}
 		data->sendControls(false);
 	}
 	data->pending_.push_back(request);
@@ -995,6 +1045,9 @@ bool PipelineHandlerGbosIpu6::match([[maybe_unused]] DeviceEnumerator *enumerato
 		Caps caps = probe(info.id);
 		LOG(GbosIpu6, Info) << info.id << ": channel v" << (caps.v2 ? 2 : 1) << ", preview up to "
 				    << caps.maxPreview << ", still " << caps.maxStill << (caps.af ? ", AF" : "");
+		/* Before the camera's static metadata is built (on registration). */
+		if (caps.v2)
+			hookExposureCompensation();
 		auto data = std::make_unique<GbosIpu6CameraData>(this, info, caps);
 		std::set<Stream *> streams;
 		for (Stream &stream : data->streams_)
