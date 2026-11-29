@@ -193,6 +193,68 @@ tm_has_touchscreen || fail "touchscreen not found"
 rm -f "$S1/driver" "$T/sys/bus/serio/devices/serio0/driver"
 unset -f getevent cmd dumpsys settings timeout
 
+# Slate without SW_TABLET_MODE (Panasonic FZ-G2 boot-13): tablet = no keyboard besides the EC's i8042 one. EV_REP (bit 20) marks a keyboard.
+cat > "$T/devices-fzg2" <<'EOF'
+I: Bus=0011 Vendor=0001 Product=0001 Version=ab83
+N: Name="AT Translated Set 2 keyboard"
+P: Phys=isa0060/serio0/input0
+H: Handlers=sysrq kbd event3
+B: EV=120013
+
+I: Bus=0019 Vendor=0000 Product=0000 Version=0000
+N: Name="Panasonic Laptop Support"
+P: Phys=panasonic/hkey0
+H: Handlers=kbd event12
+B: EV=13
+
+I: Bus=0018 Vendor=056a Product=522f Version=0100
+N: Name="Wacom HID 522F Finger"
+P: Phys=i2c-WACF2200:00
+H: Handlers=event4
+B: PROP=2
+B: EV=1b
+EOF
+cat "$T/devices-fzg2" > "$T/devices-fzg2-usbkbd"
+cat >> "$T/devices-fzg2-usbkbd" <<'EOF'
+
+I: Bus=0003 Vendor=1c4f Product=0002 Version=0110
+N: Name="SIGMACHIP USB Keyboard"
+P: Phys=usb-0000:00:14.0-1/input0
+H: Handlers=sysrq kbd leds event5
+B: EV=120013
+
+I: Bus=0003 Vendor=1c4f Product=0002 Version=0110
+N: Name="SIGMACHIP USB Keyboard Consumer Control"
+P: Phys=usb-0000:00:14.0-1/input1
+H: Handlers=kbd event6
+B: EV=1f
+EOF
+TM_INPUT_DEVICES=$T/devices-fzg2
+[ "$(tm_keyboard_state)" = 1 ] || fail "EC keyboard alone not read as tablet"
+[ "$(tm_tablet_state keyboards)" = 1 ] || fail "tm_tablet_state keyboards: not tablet"
+[ -z "$(tm_tablet_device)" ] || fail "switch device found on the FZ-G2 list"
+TM_INPUT_DEVICES=$T/devices-fzg2-usbkbd
+[ "$(tm_keyboard_state)" = 0 ] || fail "USB keyboard not read as laptop"
+mkdir -p "$T/sys/class/dmi/id"
+echo 32 > "$T/sys/class/dmi/id/chassis_type"; tm_is_slate || fail "chassis 32 not a slate"
+echo 30 > "$T/sys/class/dmi/id/chassis_type"; tm_is_slate || fail "chassis 30 not a slate"
+echo 31 > "$T/sys/class/dmi/id/chassis_type"; if tm_is_slate; then fail "chassis 31 (convertible) taken for a slate"; fi
+echo 10 > "$T/sys/class/dmi/id/chassis_type"; if tm_is_slate; then fail "chassis 10 taken for a slate"; fi
+rm -f "$T/sys/class/dmi/id/chassis_type"
+getevent() { return 1; }; dumpsys() { :; }; timeout() { shift; "$@"; }
+settings() { [ "$1 $2" = "--user current" ] || return 1; shift 2
+  case "$1" in get) cat "$T/ime" 2>/dev/null || echo null ;; put) echo "$4" > "$T/ime" ;; delete) rm -f "$T/ime" ;; esac; }
+echo 0 > "$T/ime"; rm -f "$T/run/mode" "$T/state/ime_saved"; : > "$T/tablet-mode.txt"
+TM_DEV=keyboards TM_SRC=no-keyboard TM_KEYBOARD=ime TM_INPUT_DEVICES=$T/devices-fzg2
+tm_apply_mode start || fail "slate start state not applied"
+[ "$(cat "$T/ime")" = 1 ] || fail "slate without keyboard: show_ime_with_hard_keyboard not 1"
+grep -q 'switch: no-keyboard=1 (was unset, start)' "$T/tablet-mode.txt" || fail "slate state not logged: $(cat "$T/tablet-mode.txt")"
+TM_INPUT_DEVICES=$T/devices-fzg2-usbkbd
+tm_apply_mode poll || fail "keyboard plug-in not applied"
+[ "$(cat "$T/ime")" = 0 ] && [ ! -e "$T/state/ime_saved" ] || fail "keyboard plugged in: setting not restored"
+TM_INPUT_DEVICES=$T/devices TM_DEV= TM_SRC=; rm -f "$T/run/mode"
+unset -f getevent dumpsys timeout settings
+
 # No switch device and no rotation part: the helper logs it and stops instead of polling forever.
 grep -v 'Intel HID switches' "$T/devices" | sed '/^B: SW=2$/d' > "$T/devices-noswitch"
 : > "$T/tablet-mode.txt"; rm -f "$T/state/ime_saved" "$T/state/atkbd_ports"

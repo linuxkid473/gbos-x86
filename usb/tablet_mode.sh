@@ -58,10 +58,29 @@ tm_switch_devices() {
 
 tm_tablet_device() { tm_switch_devices | awk '$2 ~ /tablet/ { print $1; exit }'; }
 
+# A tablet or detachable by DMI (chassis type 30 Tablet, 32 Detachable). Convertibles (31) fold their keyboard away and report a switch.
+tm_is_slate() { case "$(cat "$TM_SYS/class/dmi/id/chassis_type" 2>/dev/null)" in 30|32) return 0 ;; esac; return 1; }
+
+# Tablet state of a slate without SW_TABLET_MODE (Panasonic FZ-G2): 1 when no keyboard is attached, 0 when one is. A keyboard is an
+# input device with autorepeat (EV_REP, bit 20 of "B: EV=") that is not on the i8042 port (Phys isa0060/...): the EC's "AT Translated
+# Set 2 keyboard" exists with nothing attached, and Android counts it as a hardware keyboard, so it hides the on-screen keyboard.
+# Buttons, consumer/system controls, pens and touch have no EV_REP.
+tm_keyboard_state() {
+  awk '
+    function flush() { if (ev != "" && phys !~ /^isa0060/ && length(ev) >= 6 && index("13579bdfBDF", substr(ev, length(ev) - 5, 1))) k = 1
+                       ev = ""; phys = "" }
+    /^I:/ { flush() }
+    /^P: Phys=/ { phys = substr($0, 9) }
+    /^B: EV=/ { ev = substr($0, 7); sub(/[ \t]+$/, "", ev) }
+    END { flush(); print (k ? 0 : 1) }
+  ' "$TM_INPUT_DEVICES" 2>/dev/null || echo unknown
+}
+
 # 1 (tablet), 0 (cover attached) or "unknown". getevent -qS prints "<device>: <hex switch bits>".
 tm_tablet_state() {
   _dev=${1:-$(tm_tablet_device)}
   [ -n "$_dev" ] || { echo unknown; return 0; }
+  [ "$_dev" = keyboards ] && { tm_keyboard_state; return 0; }
   # With one device argument getevent prints the bits alone ("0008"); with several, "<device>: <bits>". Accept both.
   _bits=$(getevent -qS "$_dev" 2>/dev/null | sed -n 's/^.*:[[:space:]]*//; s/^[[:space:]]*//; s/[[:space:]]*$//; /^[0-9a-fA-F]\{1,8\}$/p' | tail -n 1)
   [ -n "$_bits" ] || { echo unknown; return 0; }
@@ -180,7 +199,7 @@ tm_apply_mode() {
   _last=$(cat "$TM_RUN/mode" 2>/dev/null) || _last=
   [ "$_st" = "$_last" ] && return 1
   echo "$_st" > "$TM_RUN/mode"
-  tm_log "switch: SW_TABLET_MODE=$_st (was ${_last:-unset}, $1); device_state: $(tm_device_state)"
+  tm_log "switch: ${TM_SRC:-SW_TABLET_MODE}=$_st (was ${_last:-unset}, $1); device_state: $(tm_device_state)"
   if [ "$_st" = 1 ]; then tm_keyboard_tablet; tm_pointer_tablet; else tm_keyboard_laptop; tm_pointer_laptop; fi
   return 0
 }
@@ -222,6 +241,12 @@ tm_main() {
   mkdir -p "${TM_OUT%/*}" "$TM_STATE" "$TM_RUN" || exit 1
   tm_report >> "$TM_OUT" 2>&1
   TM_DEV=$(tm_tablet_device)
+  TM_SRC=SW_TABLET_MODE
+  if [ -z "$TM_DEV" ] && [ "$TM_KEYBOARD" != 0 ] && tm_is_slate; then
+    # No switch on a tablet/detachable: tablet mode = no keyboard attached. Nothing signals a plug-in, so poll (a /proc read).
+    TM_DEV=keyboards; TM_SRC=no-keyboard; TM_POLL=${GBOS_TABLET_KBD_POLL:-3}
+    tm_log "switch: no SW_TABLET_MODE device on chassis type $(cat "$TM_SYS/class/dmi/id/chassis_type" 2>/dev/null): tablet mode = no keyboard attached besides the EC's i8042 one (checked every ${TM_POLL} s)"
+  fi
   if [ -n "$TM_DEV" ]; then
     tm_apply_mode "start" || tm_log "switch: start state $(tm_tablet_state "$TM_DEV") on $TM_DEV"
   else
