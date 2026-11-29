@@ -363,7 +363,7 @@ static inline void goodix_close(struct goodix *s)
 	goodix_clear_cancel(s);
 }
 
-static inline int goodix_open(struct goodix *s)
+static inline int goodix_open_once(struct goodix *s)
 {
 	static const uint8_t zero = 0;
 	uint8_t config[GOODIX_CFG_SIZE];
@@ -416,7 +416,40 @@ static inline int goodix_open(struct goodix *s)
 		GOODIX_LOGI("Goodix 27c6:6384 firmware %.8s ready", s->fw_version);
 	return 0;
 fail:
+	/* the framework cancelled while an uncancellable command timed out: report the cancel (goodix_close clears it) */
+	if (r == -ETIMEDOUT && goodix_cancel_requested(s))
+		r = -ECANCELED;
 	goodix_close(s);
+	return r;
+}
+
+/*
+ * After the laptop wakes from s2idle, or after a few minutes idle, the 27c6:6384 firmware drops the first
+ * command it gets: d0:00 is never acknowledged (boot-43 21:55:40, boot-45 10:59:53 and 11:03:48: "command
+ * d0:00 acknowledgement receive failed: -110"). A reopen sent at once is dropped as well (boot-47 14:44:21),
+ * one sent half a second later answers at once (the framework's retry, boot-45 11:03:49 and boot-47 14:44:22).
+ * So wait GOODIX_WAKE_PAUSE_MS, then reopen once, and the unlock that woke the sensor still works instead of
+ * failing with ERR_HW_UNAVAILABLE. A cancel during the pause ends the open.
+ */
+#ifndef GOODIX_WAKE_PAUSE_MS
+#define GOODIX_WAKE_PAUSE_MS 600
+#endif
+static inline int goodix_open(struct goodix *s)
+{
+	int r = goodix_open_once(s);
+
+	if (r != -ETIMEDOUT)
+		return r;
+	GOODIX_LOGW("Goodix sensor did not answer (asleep after suspend or idle?); reopening it in %d ms",
+		    GOODIX_WAKE_PAUSE_MS);
+	for (int waited = 0; waited < GOODIX_WAKE_PAUSE_MS; waited += 100) {
+		if (goodix_cancel_requested(s))
+			return -ECANCELED;
+		usleep(100 * 1000);
+	}
+	r = goodix_open_once(s);
+	if (r == 0)
+		GOODIX_LOGI("Goodix sensor answered after the reopen");
 	return r;
 }
 

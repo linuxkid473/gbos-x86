@@ -84,6 +84,11 @@ static struct {
 	int ncmds;
 	int stale_sent;
 	bool ghost_dup;			/* a3 names a template that LIST does not return */
+	int asleep;			/* this many commands are swallowed with no reply (sensor waking up) */
+	bool swallowed;			/* the last command was swallowed: a read times out, no cancel */
+	int wake_ms;			/* waking up: every command is swallowed for this long after the first one */
+	long long waking_since;		/* monotonic ms of that first command, 0 = not yet */
+	bool cancel_on_swallow;		/* the framework cancels while a swallowed command waits */
 	char log[64][256];
 	int nlog;
 } sim;
@@ -330,12 +335,37 @@ static int sim_ioctl(int fd, unsigned long request, ...)
 			sim.stale_sent++;
 		}
 		sim.laten = 0;
+		if (sim.wake_ms > 0) {
+			struct timespec ts;
+			long long now;
+
+			clock_gettime(CLOCK_MONOTONIC, &ts);
+			now = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+			if (!sim.waking_since)
+				sim.waking_since = now;
+			if (now - sim.waking_since < sim.wake_ms) {
+				sim.swallowed = true;
+				return (int)bulk->len;
+			}
+		}
+		if (sim.asleep > 0) {
+			sim.asleep--;
+			sim.swallowed = true;
+			if (sim.cancel_on_swallow)
+				goodix_request_cancel(sim.dev);
+			return (int)bulk->len;
+		}
+		sim.swallowed = false;
 		respond(p.cmd0, p.cmd1, p.payload, p.payload_len);
 		if (sim.cancel_cmd == p.cmd0)
 			sim.cancel_cmd = -1;	/* once */
 		return (int)bulk->len;
 	}
 	assert(bulk->ep == GOODIX_EP_IN);
+	if (!sim.qn && sim.swallowed) {
+		errno = ETIMEDOUT;
+		return -1;
+	}
 	if (!sim.qn) {
 		/* nothing to send: the user cancels (the framework's cancel arrives while the HAL waits) */
 		goodix_request_cancel(sim.dev);
@@ -947,6 +977,59 @@ static void test_cancel_during_open(void)
 	goodix_close(&s);
 }
 
+/*
+ * Boot-45/47: after a wake from s2idle or a few idle minutes the firmware drops the first command (d0:00 never
+ * acknowledged, -110), and keeps dropping commands for a moment (boot-47: an immediate reopen failed too; the
+ * framework's retry 0.5 s later answered). The open pauses GOODIX_WAKE_PAUSE_MS, reopens once and succeeds; a
+ * sensor that stays silent longer still fails with -110, and the next open works.
+ */
+static void sim_open(struct goodix *s)
+{
+	sim_reset();
+	goodix_init(s);
+	snprintf(s->path, sizeof(s->path), "%s", node);
+	sim.dev = s;
+}
+
+static void test_open_after_wake(void)
+{
+	struct goodix s;
+	struct timespec t0, t1;
+	long ms;
+
+	sim_open(&s);			/* one dropped command */
+	sim.asleep = 1;
+	clock_gettime(CLOCK_MONOTONIC, &t0);
+	assert(goodix_open(&s) == 0 && s.fd >= 0);
+	clock_gettime(CLOCK_MONOTONIC, &t1);
+	ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+	assert(ms >= GOODIX_WAKE_PAUSE_MS - 20);
+	assert(logged("acknowledgement receive failed: -110") && logged("reopening it in 600 ms") &&
+	       logged("answered after the reopen"));
+	goodix_close(&s);
+
+	sim_open(&s);			/* boot-47: drops everything for 400 ms; an immediate reopen would fail */
+	sim.wake_ms = 400;
+	assert(goodix_open(&s) == 0);
+	assert(logged("answered after the reopen"));
+	goodix_close(&s);
+
+	sim_open(&s);			/* silent longer than the pause: -110, then a clean open */
+	sim.wake_ms = 1000;
+	assert(goodix_open(&s) == -ETIMEDOUT && s.fd < 0);
+	assert(!logged("answered after the reopen"));
+	sim.wake_ms = 0;
+	assert(goodix_open(&s) == 0);
+	goodix_close(&s);
+
+	sim_open(&s);			/* cancelled while the dropped command waits: a cancel, no pause, no reopen */
+	sim.asleep = 1;
+	sim.cancel_on_swallow = true;
+	assert(goodix_open(&s) == -ECANCELED && s.fd < 0);
+	assert(!logged("reopening it") && !goodix_cancel_requested(&s));
+	goodix_clear_cancel(&s);
+}
+
 /* boot-11 again: after the verified delete, the enrollment starts over instead of failing */
 static void test_boot11_restart(void)
 {
@@ -1045,6 +1128,7 @@ int main(void)
 	test_delete_collateral();
 	test_identify_touches();
 	test_cancel_during_open();
+	test_open_after_wake();
 	unlink(node);
 	puts("GOODIX_SIM_TEST_PASS");
 	return 0;

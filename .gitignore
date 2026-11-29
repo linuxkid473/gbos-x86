@@ -87,3 +87,6 @@ ov5678_lsc.txt
 # signed with the same key). Whether release builds are committed is the maintainer's call.
 /usb/gbos86-updater.apk
 /usb/gbos86-updater.apk.idsig
+
+# Claude Code session worktrees (local only)
+.claude/worktrees/

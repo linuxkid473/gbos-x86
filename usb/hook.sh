@@ -308,6 +308,66 @@ gbos_enable_latitude7320_brightness() {
 }
 gbos_enable_latitude7320_brightness
 
+# Settings > System > Software update > "gbOS86 updates": a static overlay of Google's Settings (usb/display/
+# gbos-updater-settings.apk, tools/build_settings_updater_overlay.sh) turns on the "additional system update" entry Settings
+# keeps for device makers and points it at the gbOS86 Updater. Only with the updater installed; SETTINGS_UPDATER=0 skips it.
+# /vendor/overlay is writable when the Latitude sensor step overlaid /vendor (above); otherwise a tmpfs takes its place with
+# Google's overlays bound back in (as /vendor/apex below). Runs after the sensor step: its overlayfs would hide this tmpfs.
+gbos_settings_updater_entry() {
+  _su_dir=${NEWROOT:-/new}/vendor/overlay
+  _su_apk=gbos-updater-settings.apk
+  _su_src=$G/display/$_su_apk
+  [ "${SETTINGS_UPDATER:-1}" = 0 ] && { log "hook: Settings updater entry disabled (SETTINGS_UPDATER=0)"; return 0; }
+  [ -s "$G/gbos86-updater.apk" ] && [ -s "$_su_src" ] || return 0
+  cmp -s "$_su_src" "$_su_dir/$_su_apk" && { log "hook: Settings updater entry in place"; return 0; }
+  if ! { cp "$_su_src" "$_su_dir/$_su_apk.part" 2>/dev/null && mv -f "$_su_dir/$_su_apk.part" "$_su_dir/$_su_apk"; }; then
+    rm -f "$_su_dir/$_su_apk.part" 2>/dev/null
+    if ! { mkdir -p /tmp/vovl && mount --bind "$_su_dir" /tmp/vovl && mount -t tmpfs -o mode=0755 tmpfs "$_su_dir"; }; then
+      log "hook: Settings updater entry NOT added (cannot make /vendor/overlay writable)"; return 1
+    fi
+    for _su_f in /tmp/vovl/*; do
+      [ -f "$_su_f" ] || continue
+      touch "$_su_dir/${_su_f##*/}" && mount --bind "$_su_f" "$_su_dir/${_su_f##*/}" \
+        || log "hook: Settings updater entry: could not keep Google's overlay ${_su_f##*/}"
+    done
+    cp "$_su_src" "$_su_dir/$_su_apk" || { log "hook: Settings updater entry NOT added (copy failed)"; return 1; }
+  fi
+  chmod 0644 "$_su_dir/$_su_apk"
+  log "hook: Settings updater entry added (Settings > System > Software update > gbOS86 updates; $_su_apk in /vendor/overlay)"
+}
+gbos_settings_updater_entry
+
+# Input devices Android should never open (gbos.cfg IGNORE_INPUT_DEVICES="name, name", exact names from
+# /proc/bus/input/devices). A wireless mouse's receiver often has a full keyboard interface ("2.4G Receiver" 3554:fc06
+# on the Latitude 7320 owner's mouse): Gboard then stays in its physical-keyboard mode and shows no on-screen keyboard,
+# whatever show_ime_with_hard_keyboard says (boots 28 and 32, 2026-11-27). Google's /vendor/etc/excluded-input-devices.xml
+# (InputManagerService reads it at start; Google lists "Power Button") gets a copy with the names added, bind-mounted
+# from /dev (initramfs /tmp is gone after switch_root).
+gbos_ignore_input_devices() {
+  [ -n "${IGNORE_INPUT_DEVICES:-}" ] || return 0
+  _ii_dst=${NEWROOT:-/new}/vendor/etc/excluded-input-devices.xml
+  _ii_dir=${GBOS_INPUT_IGNORE_DIR:-/dev/.gbos-input}
+  if [ ! -f "$_ii_dst" ] || ! grep -q '</devices>' "$_ii_dst"; then
+    log "hook: IGNORE_INPUT_DEVICES NOT applied (no $_ii_dst with <devices>)"; return 0
+  fi
+  mkdir -p "$_ii_dir" || { log "hook: IGNORE_INPUT_DEVICES NOT applied (cannot create $_ii_dir)"; return 0; }
+  _ii_new=$_ii_dir/excluded-input-devices.xml
+  _ii_list=
+  printf '%s\n' "$IGNORE_INPUT_DEVICES" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' > "$_ii_dir/names"
+  while IFS= read -r _ii_n; do
+    _ii_list="$_ii_list${_ii_list:+, }\"$(printf '%s' "$_ii_n" | sed 's/"/\\"/g')\""
+  done < "$_ii_dir/names"
+  sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g; s/.*/    <device name="&"\/>/' "$_ii_dir/names" > "$_ii_dir/entries"
+  awk -v f="$_ii_dir/entries" '/<\/devices>/ && !done { while ((getline l < f) > 0) print l; done = 1 } { print }' "$_ii_dst" > "$_ii_new"
+  chmod 0644 "$_ii_new"
+  if mount --bind "$_ii_new" "$_ii_dst"; then
+    log "hook: input devices ignored by Android: $_ii_list"
+  else
+    log "hook: IGNORE_INPUT_DEVICES NOT applied (bind mount failed)"
+  fi
+}
+gbos_ignore_input_devices
+
 gbos_sensor_ueventd
 
 # Google's vendor modules are built for Google's kernel and cannot be loaded by the gbOS86 kernel.
@@ -606,7 +666,8 @@ done
 [ -f $G/crossystem ] && mount --bind $G/crossystem /new/vendor/bin/crossystem && log "hook: crossystem faked"
 
 # Latitude 7320 Detachable tablet mode (usb/tablet_mode.sh, log logs/boot-N/tablet-mode.txt): on-screen keyboard when the
-# cover is detached (TABLET_KEYBOARD=ime|unbind|0) and, with the rotation trial selected, keeps
+# cover is detached (TABLET_KEYBOARD=ime|unbind|0), desktop mode while the cover is off and a USB/Bluetooth keyboard is
+# plugged in (TABLET_EXT_KEYBOARD=desktop|0) and, with the rotation trial selected, keeps
 # fixed-to-user-rotation disabled through Google's LaptopController resets. TABLET_MODE=0 turns the helper off.
 # ROTATION_OVERRIDE=1 additionally sets config.override_forced_orient (read only by DisplayRotation.configure in
 # services.jar: "default" then stops meaning fixed on a PC, for every display, external monitors included).
@@ -631,13 +692,17 @@ gbos_tablet_mode_config() {
     ime|unbind|0) _tm_kbd=${TABLET_KEYBOARD:-ime} ;;
     *) log "hook: TABLET_KEYBOARD=$TABLET_KEYBOARD unknown, using ime"; _tm_kbd=ime ;;
   esac
+  case "${TABLET_EXT_KEYBOARD:-desktop}" in
+    desktop|0) _tm_ext=${TABLET_EXT_KEYBOARD:-desktop} ;;
+    *) log "hook: TABLET_EXT_KEYBOARD=$TABLET_EXT_KEYBOARD unknown, using desktop"; _tm_ext=desktop ;;
+  esac
   _tm_rot=0
   [ "${GBOS_SENSOR_ROTATION_POLICY_SELECTED:-0}" = 1 ] && _tm_rot=1
   if [ "$_tm_rot" = 1 ] && [ "${ROTATION_OVERRIDE:-0}" = 1 ]; then
     GBOS_ROTATION_OVERRIDE_PROP="    setprop config.override_forced_orient true"
   fi
   GBOS_TABLET_MODE_START="    start gbos_tablet_mode"
-  GBOS_TABLET_MODE_SERVICE="service gbos_tablet_mode /system/bin/sh /postinstall/gbos/tablet_mode.sh /postinstall/gbos/logs/boot-$N/tablet-mode.txt $_tm_rot $_tm_kbd
+  GBOS_TABLET_MODE_SERVICE="service gbos_tablet_mode /system/bin/sh /postinstall/gbos/tablet_mode.sh /postinstall/gbos/logs/boot-$N/tablet-mode.txt $_tm_rot $_tm_kbd $_tm_ext
     user root
     group root input
     seclabel u:r:shell:s0
@@ -879,6 +944,12 @@ fi
   if [ "${GBOS_SENSOR_HAL_SELECTED:-0}" = 1 ] && [ -f "$G/sensor_trial_diag.sh" ]; then
     GBOS_SENSOR_TRIAL_START="    start gbos_sensor_trial"
   fi
+  # usb/sleepdiag.sh, log logs/boot-N/sleep.txt: what holds the system awake after a screen-off. SLEEP_DIAG=0 = off.
+  GBOS_SLEEPDIAG_START=
+  if [ "${SLEEP_DIAG:-1}" != 0 ] && [ -f "$G/sleepdiag.sh" ]; then
+    GBOS_SLEEPDIAG_START="    start gbos_sleepdiag"
+    log "hook: sleep diagnostics queued (sleep.txt)"
+  fi
   gbos_tablet_mode_config
   gbos_sysupdate_rc
   FPRC=
@@ -979,6 +1050,13 @@ service gbos_sensordiag /system/bin/sh /postinstall/gbos/sensordiag.sh /postinst
     oneshot
     disabled
 
+service gbos_sleepdiag /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstall/gbos/logs/boot-$N/sleep.txt
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
 service gbos_sensor_trial /system/bin/sh /postinstall/gbos/sensor_trial_diag.sh /postinstall/gbos/logs/boot-$N/sensor-trial.txt
     user root
     group root
@@ -1038,6 +1116,7 @@ $GBOS_KVM_TRACE_STOP
     start gbos_skip_setup
     start gbos_optimize
     start gbos_sensordiag
+$GBOS_SLEEPDIAG_START
 $GBOS_TABLET_MODE_START
 $GBOS_SYSUPDATE_START
 $GBOS_SENSOR_TRIAL_START

@@ -23,9 +23,30 @@
  *
  * Sizes: CameraX in Google's camera app takes only its video qualities when there are no encoder
  * profiles (SD 640x480, HD 1280x720, FHD 1920x1080; boot-17/18), and all three are listed.
+ *
+ * Frame channel v2 (2026-11-29, ipu6-channel.h; Intel's IPU6 HAL through ipu6hal_feeder): at
+ * registration each channel is probed for what its camera can do (largest preview, still size,
+ * focus motor, exposure and ISO ranges); a v1 bridge (ipu6-loopback) answers with its v1 hello and
+ * the camera keeps the v1 behaviour (YUYV 1920x1440, no controls). On a v2 channel the plugin
+ * - tells the bridge its streams (the preview aspect picks the bridge's output; a stream above the
+ *   largest preview is a still stream) and takes NV12 slots (no YUYV round trip);
+ * - serves a request with a still-stream buffer from a still capture (full sensor size: rear
+ *   3264x2448, front 2560x1920), asked for when the request reaches the head of the queue;
+ *   requests complete in order, so the preview waits for that one frame; without a still within
+ *   2.5 s the request is filled from the preview;
+ * - forwards the app's controls (AE mode/lock, manual exposure and ISO, EV, AWB mode/lock, AF mode,
+ *   trigger and region, frame rate) and reports the bridge's per-frame ISO, frame duration, AE/AF/AWB
+ *   states and focus distance. Google's adapter takes AF modes and a tap-to-focus region only from
+ *   a camera with a LensFocusDistance control (the rear), and fixes the EV range at 0 (no app sends
+ *   exposure compensation through it; ExposureValue is still forwarded for other clients).
  */
 
 #include <algorithm>
+#include <atomic>
+#include <dlfcn.h>
+#include <elf.h>
+#include <link.h>
+#include <cmath>
 #include <deque>
 #include <errno.h>
 #include <fstream>
@@ -34,6 +55,7 @@
 #include <memory>
 #include <poll.h>
 #include <set>
+#include <sstream>
 #include <stdint.h>
 #include <string.h>
 #include <string>
@@ -95,26 +117,138 @@ private:
 };
 
 namespace libcamera {
+void gbosEvLog(bool warn, const std::string &msg);
+}
+#define GBOS_EV_LOG(warn, msg) do { std::ostringstream o_; o_ << msg; libcamera::gbosEvLog(warn, o_.str()); } while (0)
+#include "gbos_ev_hook.h"
+
+namespace libcamera {
 
 LOG_DEFINE_CATEGORY(GbosIpu6)
+
+void gbosEvLog(bool warn, const std::string &msg)
+{
+	if (warn)
+		LOG(GbosIpu6, Warning) << msg;
+	else
+		LOG(GbosIpu6, Info) << msg;
+}
+
+namespace {
+
+using namespace gbos_ev;
+
+/* The app's ANDROID_CONTROL_AE_EXPOSURE_COMPENSATION of a request made by Google's adapter. */
+bool requestEv(const Request *request, int32_t *ev)
+{
+	if (!gAddEntry || !request->cookie())
+		return false;
+	const CameraMetadata *settings = reinterpret_cast<const CameraMetadata *>(
+		reinterpret_cast<const uint8_t *>(request->cookie()) + kSettingsOffset);
+	camera_metadata_ro_entry e{};
+	if (!settings->getEntry(kTagAeExposureCompensation, &e) || e.count != 1 || !e.data.i32)
+		return false;
+	*ev = std::clamp(e.data.i32[0], kEvMin, kEvMax);
+	return true;
+}
+
+} /* namespace */
 
 namespace {
 
 /* What the libcamera-mode bridge build delivers (installer/bin/1920x1440/): both sensors are 4:3. */
 const Size kMaxSize{ 1920, 1440 };
-/* Listed sizes (the HAL adds camera3Resolutions below the maximum and the maximum itself). */
+/* Listed sizes up to the preview maximum (the HAL adds camera3Resolutions below the maximum). */
 const Size kSizes[] = {
 	{ 640, 480 }, { 1280, 720 }, { 1280, 960 }, { 1440, 1080 }, { 1920, 1080 }, { 1920, 1440 },
 };
+/* Still-capture timeout before a still request is filled from the preview. */
+constexpr int kStillTimeoutMs = 2500;
 constexpr unsigned int kBufferCount = 4;
 constexpr int64_t kFrameDurationUs = 33333;
 /* Preview + YUV analysis + video + the HAL's internal still stream for JPEG. */
 constexpr unsigned int kMaxStreams = 4;
 
-bool sizeOk(const Size &s)
+bool sizeOk(const Size &s, const Size &max)
 {
 	return s.width >= 2 && s.height >= 2 && !(s.width & 1) && !(s.height & 1) &&
-	       s.width <= kMaxSize.width && s.height <= kMaxSize.height;
+	       s.width <= max.width && s.height <= max.height;
+}
+
+int abstractAddress(const std::string &id, struct sockaddr_un *a)
+{
+	*a = {};
+	a->sun_family = AF_UNIX;
+	int n = snprintf(a->sun_path + 1, sizeof(a->sun_path) - 1, "%s%s", IPU6_CHANNEL_PREFIX, id.c_str());
+	return (int)(offsetof(struct sockaddr_un, sun_path) + 1 + n);
+}
+
+/* What a camera can do, from the channel's probe (v1 bridges: these defaults). */
+struct Caps {
+	bool v2 = false;
+	Size maxPreview = kMaxSize;
+	Size maxStill;			/* 0x0: none */
+	bool af = false;
+	float minFocus = 0;
+	int32_t expMin = 100, expMax = 66666;
+	float isoMin = 100, isoMax = 1600;
+	uint32_t rotation = 0;
+};
+
+/* Asks the bridge for its capabilities (a v2 probe: no camera start). A v1 bridge sends its v1 hello. */
+Caps probe(const std::string &id)
+{
+	Caps c;
+	struct sockaddr_un a;
+	socklen_t len = abstractAddress(id, &a);
+	int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+	if (s < 0)
+		return c;
+	if (::connect(s, reinterpret_cast<sockaddr *>(&a), len)) {
+		close(s);
+		return c;
+	}
+	ipu6_channel_request r{};
+	r.magic = IPU6_CHANNEL_REQUEST_MAGIC;
+	r.version = IPU6_CHANNEL_VERSION_2;
+	r.flags = IPU6_CHANNEL_REQ_PROBE;
+	send(s, &r, sizeof(r), MSG_NOSIGNAL);
+	struct pollfd p = { s, POLLIN, 0 };
+	ipu6_channel_hello2 h{};
+	char control[CMSG_SPACE(sizeof(int))] = {};
+	struct iovec iov = { &h, sizeof(h) };
+	struct msghdr m = {};
+	m.msg_iov = &iov;
+	m.msg_iovlen = 1;
+	m.msg_control = control;
+	m.msg_controllen = sizeof(control);
+	ssize_t got = poll(&p, 1, 2000) == 1 ? recvmsg(s, &m, MSG_CMSG_CLOEXEC) : -1;
+	for (cmsghdr *cm = CMSG_FIRSTHDR(&m); got > 0 && cm; cm = CMSG_NXTHDR(&m, cm))
+		if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS) {
+			int fd;
+			memcpy(&fd, CMSG_DATA(cm), sizeof(int));
+			close(fd);
+		}
+	close(s);
+	if (got == (ssize_t)sizeof(h) && h.base.magic == IPU6_CHANNEL_MAGIC &&
+	    h.base.version == IPU6_CHANNEL_VERSION_2 && h.max_width >= 2 && h.max_height >= 2) {
+		c.v2 = true;
+		c.maxPreview = Size(h.max_width & ~1u, h.max_height & ~1u);
+		if (h.max_still_width > h.max_width || h.max_still_height > h.max_height)
+			c.maxStill = Size(h.max_still_width & ~1u, h.max_still_height & ~1u);
+		c.af = (h.caps & IPU6_CHANNEL_CAP_AF) && h.min_focus_dioptres > 0;
+		c.minFocus = h.min_focus_dioptres;
+		if (h.exposure_max_us > h.exposure_min_us && h.exposure_min_us > 0) {
+			c.expMin = h.exposure_min_us;
+			c.expMax = h.exposure_max_us;
+		}
+		if (h.iso_max > h.iso_min && h.iso_min > 0) {
+			c.isoMin = h.iso_min;
+			c.isoMax = h.iso_max;
+		}
+		c.rotation = h.rotation;
+	}
+	return c;
 }
 
 /* The bridge listens on "\0gbos-camera:<id>"; /proc/net/unix lists it as "@gbos-camera:<id>". */
@@ -153,25 +287,46 @@ const CameraInfo kCameras[] = {
 class GbosIpu6CameraData : public Camera::Private
 {
 public:
-	GbosIpu6CameraData(PipelineHandler *pipe, const CameraInfo &info)
-		: Camera::Private(pipe), id_(info.id), streams_(kMaxStreams)
+	GbosIpu6CameraData(PipelineHandler *pipe, const CameraInfo &info, const Caps &caps)
+		: Camera::Private(pipe), id_(info.id), caps_(caps), streams_(kMaxStreams)
 	{
+		max_ = caps.maxPreview;
+		if (caps.maxStill.width)
+			max_ = Size(std::max(max_.width, caps.maxStill.width), std::max(max_.height, caps.maxStill.height));
 		properties_.set(properties::Location, info.location);
-		properties_.set(properties::Rotation, 0);	/* as camera_hal.yaml; the rear bridge applies CAMERA_REAR_ROTATION */
+		properties_.set(properties::Rotation, 0);	/* as camera_hal.yaml; the bridge applies CAMERA_REAR_ROTATION */
 		properties_.set(properties::Model, info.model);
-		properties_.set(properties::PixelArraySize, kMaxSize);
-		properties_.set(properties::PixelArrayActiveAreas, { Rectangle(kMaxSize) });
+		properties_.set(properties::PixelArraySize, max_);
+		properties_.set(properties::PixelArrayActiveAreas, { Rectangle(max_) });
 
 		/*
 		 * As gbos_test.cpp: Google's HAL claims FULL (so MANUAL_SENSOR) for every libcamera
-		 * camera and needs an ExposureTime range; without AnalogueGain it reports a default
-		 * sensitivity range. Exposure stays automatic (the bridge's AE); manual values are
-		 * not applied yet.
+		 * camera and needs an ExposureTime range. A v1 bridge runs its own AE and takes no
+		 * controls; on a v2 channel the controls below reach the bridge (every control the
+		 * adapter sets must be listed, or the request's ControlList refuses it).
 		 */
 		ControlInfoMap::Map controls;
-		controls[&controls::FrameDurationLimits] =
+		controls[&controls::FrameDurationLimits] = caps.v2 ?
+			ControlInfo(int64_t(33333), int64_t(66666), int64_t(33333)) :
 			ControlInfo(kFrameDurationUs, kFrameDurationUs, kFrameDurationUs);
-		controls[&controls::ExposureTime] = ControlInfo(100, 66666, 33333);
+		controls[&controls::ExposureTime] = ControlInfo(caps.expMin, caps.expMax, 33333);
+		if (caps.v2) {
+			controls[&controls::AnalogueGain] = ControlInfo(caps.isoMin, caps.isoMax, caps.isoMin);
+			controls[&controls::FrameDuration] = ControlInfo(int64_t(33333), int64_t(66666), int64_t(33333));
+			controls[&controls::draft::AeMode] = ControlInfo(0, 1, 1);
+			controls[&controls::AeLocked] = ControlInfo(false, true, false);
+			controls[&controls::AwbLocked] = ControlInfo(false, true, false);
+			controls[&controls::AwbMode] = ControlInfo(uint8_t(0), uint8_t(8), uint8_t(1));
+			controls[&controls::ExposureValue] = ControlInfo(-2.0f, 2.0f, 0.0f);
+			controls[&controls::draft::AePrecaptureTrigger] = ControlInfo(0, 2, 0);
+			controls[&controls::AfMode] = ControlInfo(0, 4, caps.af ? 4 : 0);
+			controls[&controls::AfTrigger] = ControlInfo(0, 2, 0);
+			if (caps.af) {
+				/* max = the minimum focus distance in dioptres: the adapter then offers AF. */
+				controls[&controls::draft::LensFocusDistance] = ControlInfo(0.0f, caps.minFocus, 0.0f);
+				controls[&controls::AfWindows] = ControlInfo(Rectangle{}, Rectangle(max_), Rectangle{});
+			}
+		}
 		controlInfo_ = ControlInfoMap(std::move(controls), controls::controls);
 	}
 
@@ -182,28 +337,55 @@ public:
 
 	int connect();
 	void disconnect();
+	bool isStill(const Stream *stream) const;
+	void sendControls(bool all);
 
 	std::string id_;
+	Caps caps_;
+	Size max_;			/* largest listed size: the preview's, or the still's */
 	std::vector<Stream> streams_;
+	unsigned int nstreams_ = 0;
+	Size previewNeed_, stillNeed_;	/* configured: largest non-still stream, largest still stream */
 	bool running_ = false;
 
 	int sock_ = -1;
 	const uint8_t *map_ = nullptr;
 	size_t mapBytes_ = 0;
 	ipu6_channel_hello hello_{};
+	bool v2_ = false;		/* this connection */
+	ipu6_channel_hello2 hello2_{};
+
+	/* The app's controls as last seen, and as last sent to the bridge. */
+	ipu6_channel_control want_{}, sent_{};
+	uint32_t afTriggerId_ = 0;
+	bool pendingTrigger_ = false;
+
+	/* Still capture for the request at the head of the queue. */
+	uint32_t stillCookie_ = 0;	/* 0: none asked */
+	uint32_t nextCookie_ = 1;
+	std::unique_ptr<Timer> stillTimer_;
+	bool haveLast_ = false;
+	ipu6_channel_frame2 last_{};	/* latest preview frame (fallback source) */
+	uint8_t lastAfState_ = 0;
 	std::unique_ptr<EventNotifier> notifier_;
 	std::unique_ptr<Timer> retry_;
 	std::deque<Request *> pending_;
 	uint64_t frames_ = 0, dropped_ = 0;
 };
 
+/* A stream above the largest preview is served from still captures (v2 bridges with a still). */
+bool GbosIpu6CameraData::isStill(const Stream *stream) const
+{
+	const Size size = stream->configuration().size;
+	return v2_ && (hello2_.caps & IPU6_CHANNEL_CAP_STILL) &&
+	       (size.width > caps_.maxPreview.width || size.height > caps_.maxPreview.height);
+}
+
 /* Connect to the bridge and map its pictures. 0, or -errno (the caller retries). */
 int GbosIpu6CameraData::connect()
 {
-	struct sockaddr_un a = {};
-	a.sun_family = AF_UNIX;
-	int n = snprintf(a.sun_path + 1, sizeof(a.sun_path) - 1, "%s%s", IPU6_CHANNEL_PREFIX, id_.c_str());
-	socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + n;
+	struct sockaddr_un a;
+	socklen_t len = abstractAddress(id_, &a);
 
 	int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
 	if (s < 0)
@@ -213,15 +395,28 @@ int GbosIpu6CameraData::connect()
 		close(s);
 		return e;
 	}
+	/* v2: say what the streams need first (a v1 bridge reads and ignores it). */
+	if (caps_.v2) {
+		ipu6_channel_request r{};
+		r.magic = IPU6_CHANNEL_REQUEST_MAGIC;
+		r.version = IPU6_CHANNEL_VERSION_2;
+		r.flags = IPU6_CHANNEL_REQ_NV12;
+		r.width = previewNeed_.width;
+		r.height = previewNeed_.height;
+		r.still_width = stillNeed_.width;
+		r.still_height = stillNeed_.height;
+		send(s, &r, sizeof(r), MSG_NOSIGNAL);
+	}
 	/* The hello comes at once (the bridge accepts within a frame or a second when stopped). */
 	struct pollfd p = { s, POLLIN, 0 };
 	if (poll(&p, 1, 2000) != 1) {
 		close(s);
 		return -ETIMEDOUT;
 	}
-	ipu6_channel_hello h{};
+	ipu6_channel_hello2 h2{};
+	ipu6_channel_hello &h = h2.base;
 	char control[CMSG_SPACE(sizeof(int))] = {};
-	struct iovec iov = { &h, sizeof(h) };
+	struct iovec iov = { &h2, sizeof(h2) };
 	struct msghdr m = {};
 	m.msg_iov = &iov;
 	m.msg_iovlen = 1;
@@ -232,11 +427,18 @@ int GbosIpu6CameraData::connect()
 	for (cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
 		if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
 			memcpy(&memfd, CMSG_DATA(c), sizeof(int));
+	bool v2 = got == (ssize_t)sizeof(h2) && h.version == IPU6_CHANNEL_VERSION_2;
+	bool nv12 = v2 && h2.format == IPU6_CHANNEL_FMT_NV12;
 	uint64_t need = (uint64_t)h.header_bytes + (uint64_t)h.slots * h.slot_bytes;
-	if (got != (ssize_t)sizeof(h) || memfd < 0 || h.magic != IPU6_CHANNEL_MAGIC ||
-	    h.version != IPU6_CHANNEL_VERSION || h.slots != IPU6_CHANNEL_SLOTS ||
+	uint64_t picture = nv12 ? (uint64_t)h2.stride * h.height * 3 / 2 : (uint64_t)h.width * h.height * 2;
+	bool stillOk = !v2 || !(h2.caps & IPU6_CHANNEL_CAP_STILL) ||
+		(h2.still_width >= 2 && h2.still_height >= 2 && h2.still_stride >= h2.still_width &&
+		 h2.still_offset + (uint64_t)h2.still_stride * h2.still_height * 3 / 2 <= h.map_bytes);
+	if ((got != (ssize_t)sizeof(h) && !v2) || memfd < 0 || h.magic != IPU6_CHANNEL_MAGIC ||
+	    h.version != (v2 ? IPU6_CHANNEL_VERSION_2 : IPU6_CHANNEL_VERSION) || h.slots != IPU6_CHANNEL_SLOTS ||
 	    h.width < 2 || h.height < 2 || (h.width & 1) || h.header_bytes < sizeof(ipu6_channel_shared) ||
-	    h.slot_bytes < (uint64_t)h.width * h.height * 2 || need > h.map_bytes) {
+	    (v2 && h2.format != IPU6_CHANNEL_FMT_NV12 && h2.format != IPU6_CHANNEL_FMT_YUYV) ||
+	    (nv12 && h2.stride < h.width) || h.slot_bytes < picture || need > h.map_bytes || !stillOk) {
 		LOG(GbosIpu6, Error) << id_ << ": bad frame channel hello";
 		if (memfd >= 0)
 			close(memfd);
@@ -254,8 +456,53 @@ int GbosIpu6CameraData::connect()
 	map_ = static_cast<const uint8_t *>(map);
 	mapBytes_ = h.map_bytes;
 	hello_ = h;
-	LOG(GbosIpu6, Info) << id_ << ": frame channel connected, " << h.width << "x" << h.height << " YUYV";
+	v2_ = v2;
+	hello2_ = v2 ? h2 : ipu6_channel_hello2{};
+	stillCookie_ = 0;
+	haveLast_ = false;
+	LOG(GbosIpu6, Info) << id_ << ": frame channel connected (v" << (v2 ? 2 : 1) << "), " << h.width
+			    << "x" << h.height << (nv12 ? " NV12" : " YUYV")
+			    << (v2 && (h2.caps & IPU6_CHANNEL_CAP_STILL) ?
+				" + still " + std::to_string(h2.still_width) + "x" + std::to_string(h2.still_height) : "");
+	if (v2)
+		sendControls(true);
 	return 0;
+}
+
+/* The app's controls that changed since the last message (all: everything, after a connect). */
+void GbosIpu6CameraData::sendControls(bool all)
+{
+	if (sock_ < 0 || !v2_ || !(hello2_.caps & IPU6_CHANNEL_CAP_CONTROLS))
+		return;
+	ipu6_channel_control k = want_;
+	k.magic = IPU6_CHANNEL_CONTROL_MAGIC;
+	k.set = 0;
+	const ipu6_channel_control &w = want_, &o = sent_;
+	if (all || w.ae_mode != o.ae_mode || w.exposure_us != o.exposure_us || w.iso != o.iso)
+		k.set |= IPU6_CHANNEL_CTL_AE;
+	if (all || w.ae_lock != o.ae_lock)
+		k.set |= IPU6_CHANNEL_CTL_AE_LOCK;
+	if (all || w.awb_mode != o.awb_mode)
+		k.set |= IPU6_CHANNEL_CTL_AWB;
+	if (all || w.awb_lock != o.awb_lock)
+		k.set |= IPU6_CHANNEL_CTL_AWB_LOCK;
+	if (caps_.af && (all || w.af_mode != o.af_mode || w.focus_distance != o.focus_distance))
+		k.set |= IPU6_CHANNEL_CTL_AF_MODE;
+	if (caps_.af && (all || memcmp(w.region, o.region, sizeof(w.region))))
+		k.set |= IPU6_CHANNEL_CTL_AF_REGION;
+	if (all || w.ev != o.ev)
+		k.set |= IPU6_CHANNEL_CTL_EV;
+	if (all || w.frame_duration_min_us != o.frame_duration_min_us ||
+	    w.frame_duration_max_us != o.frame_duration_max_us)
+		k.set |= IPU6_CHANNEL_CTL_FPS;
+	if (pendingTrigger_ && caps_.af) {
+		k.set |= IPU6_CHANNEL_CTL_AF_TRIGGER;
+		pendingTrigger_ = false;
+	}
+	if (!k.set)
+		return;
+	if (send(sock_, &k, sizeof(k), MSG_DONTWAIT | MSG_NOSIGNAL) == (ssize_t)sizeof(k))
+		sent_ = want_;
 }
 
 void GbosIpu6CameraData::disconnect()
@@ -272,6 +519,13 @@ void GbosIpu6CameraData::disconnect()
 class GbosIpu6CameraConfiguration : public CameraConfiguration
 {
 public:
+	GbosIpu6CameraConfiguration(Size max)
+		: max_(max)
+	{
+	}
+
+	Size max_;
+
 	Status validate() override
 	{
 		if (config_.empty())
@@ -282,11 +536,11 @@ public:
 			status = Adjusted;
 		}
 		for (StreamConfiguration &cfg : config_) {
-			if (!sizeOk(cfg.size)) {
-				Size s = cfg.size.boundedTo(kMaxSize);
+			if (!sizeOk(cfg.size, max_)) {
+				Size s = cfg.size.boundedTo(max_);
 				s.width &= ~1u;
 				s.height &= ~1u;
-				cfg.size = sizeOk(s) ? s : kMaxSize;
+				cfg.size = sizeOk(s, max_) ? s : max_;
 				status = Adjusted;
 			}
 			/*
@@ -337,7 +591,10 @@ private:
 	void tryConnect(GbosIpu6CameraData *data);
 	void channelReadable(GbosIpu6CameraData *data);
 	void lostChannel(GbosIpu6CameraData *data, const char *why);
-	void completeFrame(GbosIpu6CameraData *data, Request *request, const ipu6_channel_frame &f);
+	void completeFrame(GbosIpu6CameraData *data, Request *request, const ipu6_channel_frame2 &f,
+			   bool still);
+	void stillTimeout(GbosIpu6CameraData *data);
+	void serveHead(GbosIpu6CameraData *data, const ipu6_channel_frame2 *f);
 
 	static bool created_;
 	std::unique_ptr<DmaHeap> dmaHeap_;
@@ -346,10 +603,10 @@ private:
 bool PipelineHandlerGbosIpu6::created_ = false;
 
 std::unique_ptr<CameraConfiguration>
-PipelineHandlerGbosIpu6::generateConfiguration([[maybe_unused]] Camera *camera,
-					       Span<const StreamRole> roles)
+PipelineHandlerGbosIpu6::generateConfiguration(Camera *camera, Span<const StreamRole> roles)
 {
-	auto config = std::make_unique<GbosIpu6CameraConfiguration>();
+	GbosIpu6CameraData *data = cameraData(camera);
+	auto config = std::make_unique<GbosIpu6CameraConfiguration>(data->max_);
 
 	for (const StreamRole role : roles) {
 		if (role == StreamRole::Raw) {
@@ -358,10 +615,17 @@ PipelineHandlerGbosIpu6::generateConfiguration([[maybe_unused]] Camera *camera,
 		}
 		std::map<PixelFormat, std::vector<SizeRange>> formats;
 		for (const Size &size : kSizes)
-			formats[formats::NV12].push_back(SizeRange(size));
+			if (sizeOk(size, data->caps_.maxPreview))
+				formats[formats::NV12].push_back(SizeRange(size));
+		if (data->caps_.maxStill.width) {
+			/* The full still and its 16:9 crop (photos in the app's 16:9 mode). */
+			const Size st = data->caps_.maxStill;
+			formats[formats::NV12].push_back(SizeRange(Size(st.width, (st.width * 9 / 16) & ~1u)));
+			formats[formats::NV12].push_back(SizeRange(st));
+		}
 		StreamConfiguration cfg{ StreamFormats(formats) };
 		cfg.pixelFormat = formats::NV12;
-		cfg.size = role == StreamRole::StillCapture ? kMaxSize :
+		cfg.size = role == StreamRole::StillCapture ? data->max_ :
 			   role == StreamRole::VideoRecording ? Size(1920, 1080) : Size(1280, 720);
 		cfg.bufferCount = kBufferCount;
 		config->addConfiguration(cfg);
@@ -375,10 +639,19 @@ int PipelineHandlerGbosIpu6::configure(Camera *camera, CameraConfiguration *conf
 {
 	GbosIpu6CameraData *data = cameraData(camera);
 
+	data->previewNeed_ = Size();
+	data->stillNeed_ = Size();
 	for (unsigned int i = 0; i < config->size(); i++) {
 		config->at(i).setStream(&data->streams_[i]);
-		LOG(GbosIpu6, Info) << data->id_ << ": stream " << i << " " << config->at(i).toString();
+		const Size s = config->at(i).size;
+		bool still = s.width > data->caps_.maxPreview.width || s.height > data->caps_.maxPreview.height;
+		Size &need = still ? data->stillNeed_ : data->previewNeed_;
+		if ((uint64_t)s.width * s.height > (uint64_t)need.width * need.height)
+			need = s;
+		LOG(GbosIpu6, Info) << data->id_ << ": stream " << i << " " << config->at(i).toString()
+				    << (still ? " (still)" : "");
 	}
+	data->nstreams_ = config->size();
 	return 0;
 }
 
@@ -426,7 +699,7 @@ void PipelineHandlerGbosIpu6::lostChannel(GbosIpu6CameraData *data, const char *
 void PipelineHandlerGbosIpu6::channelReadable(GbosIpu6CameraData *data)
 {
 	for (;;) {
-		ipu6_channel_frame f;
+		ipu6_channel_frame2 f{};
 		ssize_t n = recv(data->sock_, &f, sizeof(f), MSG_DONTWAIT);
 		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
 			return;
@@ -434,15 +707,89 @@ void PipelineHandlerGbosIpu6::channelReadable(GbosIpu6CameraData *data)
 			lostChannel(data, n == 0 ? "closed by the bridge" : "failed");
 			return;
 		}
-		if (n != (ssize_t)sizeof(f) || f.magic != IPU6_CHANNEL_MAGIC || f.slot >= data->hello_.slots)
+		if (n != (ssize_t)(data->v2_ ? sizeof(f) : sizeof(f.base)) || f.base.magic != IPU6_CHANNEL_MAGIC)
 			continue;
-		if (data->pending_.empty()) {
-			data->dropped_++;	/* no request queued: the app is behind; take the next frame */
+		if (f.flags & (IPU6_CHANNEL_FRAME_STILL | IPU6_CHANNEL_FRAME_STILL_FAILED)) {
+			if (!data->stillCookie_ || f.cookie != data->stillCookie_ || data->pending_.empty())
+				continue;	/* late answer to a request that already timed out */
+			if (data->stillTimer_)
+				data->stillTimer_->stop();
+			data->stillCookie_ = 0;
+			Request *request = data->pending_.front();
+			data->pending_.pop_front();
+			if (f.flags & IPU6_CHANNEL_FRAME_STILL) {
+				completeFrame(data, request, f, true);
+			} else {
+				LOG(GbosIpu6, Warning) << data->id_ << ": still failed in the bridge; from the preview";
+				completeFrame(data, request, data->last_, false);
+			}
 			continue;
 		}
-		Request *request = data->pending_.front();
-		data->pending_.pop_front();
-		completeFrame(data, request, f);
+		if (f.base.slot >= data->hello_.slots)
+			continue;
+		data->last_ = f;
+		data->haveLast_ = true;
+		serveHead(data, &f);
+	}
+}
+
+/* A request needs a still when one of its buffers is on a still stream. */
+static bool needsStill(GbosIpu6CameraData *data, Request *request)
+{
+	for (auto const &[stream, buffer] : request->buffers())
+		if (data->isStill(stream))
+			return true;
+	return false;
+}
+
+/* A preview frame arrived (or f null: re-check): complete the head request with it, or ask for its still. */
+void PipelineHandlerGbosIpu6::serveHead(GbosIpu6CameraData *data, const ipu6_channel_frame2 *f)
+{
+	if (data->pending_.empty()) {
+		if (f)
+			data->dropped_++;	/* no request queued: the app is behind; take the next frame */
+		return;
+	}
+	Request *request = data->pending_.front();
+	if (needsStill(data, request)) {
+		if (!data->stillCookie_) {
+			ipu6_channel_control k{};
+			k.magic = IPU6_CHANNEL_CONTROL_MAGIC;
+			k.set = IPU6_CHANNEL_CTL_STILL;
+			k.cookie = data->stillCookie_ = data->nextCookie_++;
+			if (!data->nextCookie_)
+				data->nextCookie_ = 1;
+			send(data->sock_, &k, sizeof(k), MSG_DONTWAIT | MSG_NOSIGNAL);
+			if (!data->stillTimer_) {
+				data->stillTimer_ = std::make_unique<Timer>();
+				data->stillTimer_->timeout.connect(this, [this, data] { stillTimeout(data); });
+			}
+			data->stillTimer_->start(std::chrono::milliseconds(kStillTimeoutMs));
+		}
+		return;	/* requests complete in order: the preview waits for this still */
+	}
+	if (!f)
+		return;
+	data->pending_.pop_front();
+	completeFrame(data, request, *f, false);
+}
+
+void PipelineHandlerGbosIpu6::stillTimeout(GbosIpu6CameraData *data)
+{
+	if (!data->stillCookie_ || data->pending_.empty())
+		return;
+	LOG(GbosIpu6, Warning) << data->id_ << ": no still within " << kStillTimeoutMs << " ms; from the preview";
+	data->stillCookie_ = 0;
+	Request *request = data->pending_.front();
+	data->pending_.pop_front();
+	if (data->haveLast_)
+		completeFrame(data, request, data->last_, false);
+	else {
+		for (auto const &[stream, buffer] : request->buffers()) {
+			buffer->_d()->cancel();
+			completeBuffer(request, buffer);
+		}
+		completeRequest(request);
 	}
 }
 
@@ -488,11 +835,18 @@ void dmabufSync(const FrameBuffer *buffer, uint64_t flags)
 } /* namespace */
 
 void PipelineHandlerGbosIpu6::completeFrame(GbosIpu6CameraData *data, Request *request,
-					    const ipu6_channel_frame &f)
+					    const ipu6_channel_frame2 &f2, bool still)
 {
+	const ipu6_channel_frame &f = f2.base;
 	const ipu6_channel_shared *sh = reinterpret_cast<const ipu6_channel_shared *>(data->map_);
-	const uint8_t *src = data->map_ + data->hello_.header_bytes + (size_t)f.slot * data->hello_.slot_bytes;
-	bool torn = __atomic_load_n(&sh->seq[f.slot], __ATOMIC_ACQUIRE) != f.seq;
+	const uint8_t *src = still ? data->map_ + data->hello2_.still_offset :
+		data->map_ + data->hello_.header_bytes + (size_t)f.slot * data->hello_.slot_bytes;
+	const uint64_t *seqp = still ? &sh->still_seq : &sh->seq[f.slot];
+	bool torn = __atomic_load_n(seqp, __ATOMIC_ACQUIRE) != f.seq;
+	const bool nv12 = still || (data->v2_ && data->hello2_.format == IPU6_CHANNEL_FMT_NV12);
+	const unsigned int sw = still ? data->hello2_.still_width : data->hello_.width;
+	const unsigned int sh_ = still ? data->hello2_.still_height : data->hello_.height;
+	const unsigned int sstride = still ? data->hello2_.still_stride : data->hello2_.stride;
 
 	for (auto const &[stream, buffer] : request->buffers()) {
 		const Size size = stream->configuration().size;
@@ -514,22 +868,48 @@ void PipelineHandlerGbosIpu6::completeFrame(GbosIpu6CameraData *data, Request *r
 					LOG(GbosIpu6, Error) << data->id_ << ": buffer too small for " << size
 							     << " at stride " << stride;
 				} else {
-					gbos_yuyv_to_nv12(src, data->hello_.width, data->hello_.height, y, uv,
-							  stride, size.width, size.height);
+					if (nv12)
+						gbos_nv12_to_nv12(src, sw, sh_, sstride, y, uv, stride,
+								  size.width, size.height);
+					else
+						gbos_yuyv_to_nv12(src, sw, sh_, y, uv, stride, size.width,
+								  size.height);
 				}
 			}
 		}
 		dmabufSync(buffer, DMA_BUF_SYNC_END);
 	}
 	/* A slot rewritten while we read it: the bridge lapped us (4 frames behind). Rare; keep it. */
-	if (torn || __atomic_load_n(&sh->seq[f.slot], __ATOMIC_ACQUIRE) != f.seq)
+	if (torn || __atomic_load_n(seqp, __ATOMIC_ACQUIRE) != f.seq)
 		LOG(GbosIpu6, Debug) << data->id_ << ": frame " << f.seq << " overwritten while copied";
+	if (still)
+		LOG(GbosIpu6, Info) << data->id_ << ": still " << sw << "x" << sh_ << " delivered";
 
+	/*
+	 * Google's adapter passes these through to Android as they are: AnalogueGain as the
+	 * sensitivity (ISO), FrameDuration in nanoseconds, AE/AF/AWB states in Android's values.
+	 */
 	ControlList metadata;
 	metadata.set(controls::SensorTimestamp, static_cast<int64_t>(f.timestamp_ns));
 	metadata.set(controls::ExposureTime, f.exposure_us);
-	metadata.set(controls::AnalogueGain, f.analogue_gain);
-	metadata.set(controls::FrameDuration, static_cast<int64_t>(f.frame_duration_us));
+	metadata.set(controls::AnalogueGain, data->v2_ && f2.iso > 0 ? (float)f2.iso : f.analogue_gain * 100.0f);
+	metadata.set(controls::FrameDuration, static_cast<int64_t>(f.frame_duration_us) * 1000);
+	if (data->v2_) {
+		metadata.set(controls::draft::AeState, f2.ae_state);
+		metadata.set(controls::draft::AwbState, f2.awb_state);
+		metadata.set(controls::AeLocked, data->want_.ae_lock != 0);
+		metadata.set(controls::AwbLocked, data->want_.awb_lock != 0);
+		if (data->caps_.af) {
+			metadata.set(controls::AfState, f2.af_state);
+			metadata.set(controls::AfMode, f2.af_mode);
+			metadata.set(controls::draft::LensFocusDistance, f2.focus_distance);
+			metadata.set(controls::draft::LensState,
+				     (f2.flags & IPU6_CHANNEL_FRAME_LENS_MOVING) ? 1 : 0);
+			if (f2.af_state != data->lastAfState_)
+				LOG(GbosIpu6, Debug) << data->id_ << ": AF state " << (int)f2.af_state;
+			data->lastAfState_ = f2.af_state;
+		}
+	}
 	metadataAvailable(request, metadata);
 	for (auto const &[stream, buffer] : request->buffers())
 		completeBuffer(request, buffer);
@@ -545,6 +925,9 @@ int PipelineHandlerGbosIpu6::start(Camera *camera, [[maybe_unused]] const Contro
 
 	data->running_ = true;
 	data->frames_ = data->dropped_ = 0;
+	data->stillCookie_ = 0;
+	if (data->caps_.v2)
+		gStreaming++;
 	tryConnect(data);
 	LOG(GbosIpu6, Info) << data->id_ << ": started"
 			    << (data->sock_ >= 0 ? "" : " (waiting for the bridge)");
@@ -555,9 +938,14 @@ void PipelineHandlerGbosIpu6::stopDevice(Camera *camera)
 {
 	GbosIpu6CameraData *data = cameraData(camera);
 
+	if (data->running_ && data->caps_.v2)
+		gStreaming--;
 	data->running_ = false;
 	if (data->retry_)
 		data->retry_->stop();
+	if (data->stillTimer_)
+		data->stillTimer_->stop();
+	data->stillCookie_ = 0;
 	data->disconnect();	/* the bridge goes idle */
 	while (!data->pending_.empty()) {
 		Request *request = data->pending_.front();
@@ -571,9 +959,73 @@ void PipelineHandlerGbosIpu6::stopDevice(Camera *camera)
 	LOG(GbosIpu6, Info) << data->id_ << ": stopped after " << data->frames_ << " frames";
 }
 
+/* The app's controls in a request, as the channel's control message (sent when they change). */
+static void takeControls(GbosIpu6CameraData *data, const ControlList &c)
+{
+	ipu6_channel_control &w = data->want_;
+	if (auto v = c.get(controls::draft::AeMode))
+		w.ae_mode = *v ? 1 : 0;
+	if (auto v = c.get(controls::ExposureTime))
+		w.exposure_us = *v;
+	if (auto v = c.get(controls::AnalogueGain))
+		w.iso = (int32_t)*v;
+	if (auto v = c.get(controls::AeLocked))
+		w.ae_lock = *v;
+	if (auto v = c.get(controls::AwbLocked))
+		w.awb_lock = *v;
+	if (auto v = c.get(controls::AwbMode))
+		w.awb_mode = *v;
+	if (auto v = c.get(controls::ExposureValue))
+		w.ev = (int32_t)std::lround(*v * 3);
+	if (auto v = c.get(controls::FrameDurationLimits)) {
+		w.frame_duration_min_us = (int32_t)(*v)[0];
+		w.frame_duration_max_us = (int32_t)(*v)[1];
+	}
+	if (auto v = c.get(controls::AfMode))
+		w.af_mode = (uint8_t)*v;
+	if (auto v = c.get(controls::draft::LensFocusDistance))
+		w.focus_distance = *v;
+	if (auto v = c.get(controls::AfWindows)) {
+		memset(w.region, 0, sizeof(w.region));
+		if (!v->empty()) {
+			const Rectangle &r = (*v)[0];
+			const Size m = data->max_;
+			auto norm = [](int64_t x, unsigned int len) {
+				return (uint16_t)std::clamp<int64_t>(x * 65535 / std::max(len, 1u), 0, 65535);
+			};
+			if (r.width && r.height && (r.width < m.width || r.height < m.height)) {
+				w.region[0] = norm(r.x, m.width);
+				w.region[1] = norm(r.y, m.height);
+				w.region[2] = norm((int64_t)r.x + r.width, m.width);
+				w.region[3] = norm((int64_t)r.y + r.height, m.height);
+			}
+		}
+	}
+	if (auto v = c.get(controls::AfTrigger)) {
+		if (*v == 1 || *v == 2) {
+			w.af_trigger = (uint8_t)*v;
+			w.af_trigger_id = ++data->afTriggerId_;
+			data->pendingTrigger_ = true;
+		}
+	}
+}
+
 int PipelineHandlerGbosIpu6::queueRequestDevice(Camera *camera, Request *request)
 {
-	cameraData(camera)->pending_.push_back(request);
+	GbosIpu6CameraData *data = cameraData(camera);
+
+	if (data->caps_.v2) {
+		takeControls(data, request->controls());
+		int32_t ev;
+		if (requestEv(request, &ev)) {
+			if (ev != data->want_.ev)
+				LOG(GbosIpu6, Info) << data->id_ << ": exposure compensation " << ev << "/3 EV";
+			data->want_.ev = ev;
+			gLastEv = ev;
+		}
+		data->sendControls(false);
+	}
+	data->pending_.push_back(request);
 	return 0;
 }
 
@@ -590,7 +1042,13 @@ bool PipelineHandlerGbosIpu6::match([[maybe_unused]] DeviceEnumerator *enumerato
 					    << "; camera not registered";
 			continue;
 		}
-		auto data = std::make_unique<GbosIpu6CameraData>(this, info);
+		Caps caps = probe(info.id);
+		LOG(GbosIpu6, Info) << info.id << ": channel v" << (caps.v2 ? 2 : 1) << ", preview up to "
+				    << caps.maxPreview << ", still " << caps.maxStill << (caps.af ? ", AF" : "");
+		/* Before the camera's static metadata is built (on registration). */
+		if (caps.v2)
+			hookExposureCompensation();
+		auto data = std::make_unique<GbosIpu6CameraData>(this, info, caps);
 		std::set<Stream *> streams;
 		for (Stream &stream : data->streams_)
 			streams.insert(&stream);

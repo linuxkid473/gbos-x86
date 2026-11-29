@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  gbOS86: Intel IPU6 HAL sensor profile for the Latitude 7320 Detachable front camera, an RGB-IR
+  OV5678 (module 0BF501T3) bound by the upstream ov5675 driver, on CSI2 6 (sensor "ov5675 1-0036"
+  in the media graph, 2592x1944 SGRBG10 as the driver reports it). Output NV12. Adapted from Intel's
+  config/linux/ipu6/sensors/ov01a1s-uf.xml (ipu6-camera-hal, Apache-2.0): only the upstream
+  media configuration (mediaCfg="1") is kept. The tuning ("ov5675.aiqb", Windows driver package)
+  and the graph settings ("graph_settings_ov5675.xml": Intel's Tiger Lake RGB-IR graph 100204 with
+  ov5678_bayer_settings.xml, wrapped in Windows' header and sensor modes) are put next to this file
+  at build time by tools/ipu6hal/make_config.py (never committed). Windows' own graph 100004 gave
+  garbled output in the Linux HAL (boots 35-37) and is no longer used.
+  resetLinkRoute false: the HAL would otherwise disable every link in the media graph on open,
+  which fails (or cuts the other camera) while the rear camera streams.
+-->
+<CameraSettings>
+    <Sensor name="ov5675-uf" description="OV5678 RGB-IR (ov5675 driver), Latitude 7320 front.">
+        <MediaCtlConfig id="0" mediaCfg="1" ConfigMode="AUTO" outputWidth="2592" outputHeight="1944" format="V4L2_PIX_FMT_SGRBG10">
+            <format name="ov5675 $I2CBUS" pad="0" width="2592" height="1944" format="V4L2_MBUS_FMT_SGRBG10_1X10"/>
+            <format name="Intel IPU6 CSI2 $CSI_PORT" pad="0" width="2592" height="1944" format="V4L2_MBUS_FMT_SGRBG10_1X10"/>
+
+            <link srcName="ov5675 $I2CBUS" srcPad="0" sinkName="Intel IPU6 CSI2 $CSI_PORT" sinkPad="0" enable="true"/>
+            <link srcName="Intel IPU6 CSI2 $CSI_PORT" srcPad="1" sinkName="Intel IPU6 ISYS Capture $CAPTURE_ID" sinkPad="0" enable="true"/>
+
+            <videonode name="Intel IPU6 ISYS Capture $CAPTURE_ID" videoNodeType="VIDEO_GENERIC"/>
+            <videonode name="Intel IPU6 CSI2 $CSI_PORT" videoNodeType="VIDEO_ISYS_RECEIVER"/>
+            <videonode name="ov5675 $I2CBUS" videoNodeType="VIDEO_PIXEL_ARRAY"/>
+        </MediaCtlConfig>
+
+        <StaticMetadata>
+            <!-- format,widthxheight,field(none:0,alternate:7),mcId -->
+            <!-- NV12 1920x1080: the only size ov5678_bayer_settings.xml has (boots 39-41). -->
+            <supportedStreamConfig value="V4L2_PIX_FMT_NV12,1920x1080,0,0,
+                                         V4L2_PIX_FMT_NV12,1920x1440,0,0,
+                                         V4L2_PIX_FMT_NV12,2560x1920,0,0"/>
+            <supportedFeatures value="MANUAL_EXPOSURE,
+                                      MANUAL_WHITE_BALANCE,
+                                      IMAGE_ENHANCEMENT,
+                                      NOISE_REDUCTION,
+                                      PER_FRAME_CONTROL,
+                                      SCENE_MODE"/>
+            <!-- Windows' automatic AE row (aiqb LAIQ record 261): up to 66.7 ms, analogue up to 15.5x -->
+            <supportedAeExposureTimeRange value="AUTO,10,66666"/>
+            <supportedAeGainRange value="AUTO,0,60"/>
+            <fpsRange value="15,15,15,30,30,30"/>
+            <evRange value="-6,6"/>
+            <evStep value="1,3"/>
+            <supportedAeMode value="AUTO,MANUAL"/>
+            <supportedVideoStabilizationModes value="OFF"/>
+            <supportedSceneMode value="NORMAL"/>
+            <supportedAntibandingMode value="AUTO,50Hz,60Hz,OFF"/>
+            <supportedAwbMode value="AUTO,INCANDESCENT,FLUORESCENT,DAYLIGHT,FULL_OVERCAST,PARTLY_OVERCAST,SUNSET,VIDEO_CONFERENCE,MANUAL_CCT_RANGE,MANUAL_WHITE_POINT,MANUAL_GAIN,MANUAL_COLOR_TRANSFORM"/>
+            <supportedAfMode value="OFF"/>
+        </StaticMetadata>
+
+        <supportedTuningConfig value="NORMAL,VIDEO,ov5675,STILL_CAPTURE,VIDEO,ov5675" />
+
+        <!-- The lard tags configuration. Every tag should be 4-characters. -->
+        <!-- <TuningMode, cmc tag, aiq tag, isp tag, others tag>  -->
+        <lardTags value="VIDEO,DFLT,DFLT,DFLT,DFLT"/>
+
+        <supportedISysSizes value="2592x1944"/>
+        <supportedISysFormat value="V4L2_PIX_FMT_SGRBG10"/>
+        <enableAIQ value="true"/>
+        <iSysRawFormat value="V4L2_PIX_FMT_SGRBG10"/>
+        <pSysFormat value="V4L2_PIX_FMT_NV12"/>
+        <initialSkipFrame value="0"/>
+        <exposureLag value="2"/>
+        <gainLag value="2"/>
+        <ltmGainLag value="1"/>
+        <yuvColorRangeMode value="full"/>
+        <graphSettingsFile value="graph_settings_ov5675.xml"/>
+        <graphSettingsType value="dispersed"/>
+        <enablePSysProcessor value="true"/>
+        <dvsType value="IMG_TRANS"/>
+        <enableAiqd value = "true"/>
+        <useCrlModule value = "false"/>
+        <maxRequestsInflight value="5"/>
+        <resetLinkRoute value="false"/>
+    </Sensor>
+</CameraSettings>
