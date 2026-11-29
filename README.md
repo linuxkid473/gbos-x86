@@ -36,6 +36,13 @@ You can also pass CLI arguments directly:
 ./build.sh --looper --data-size 64     # 64 GB sparse userdata (only ~6.5 GB on host disk)
 ```
 
+**Dell Latitude 7320 Detachable image:** `GBOS_MODEL=latitude-7320 ./build.sh --looper --data-size 64` (or
+`sh tools/make_gbos86_image.sh --model latitude-7320 ...`). It adds the camera bridge, fingerprint, the rotation sensor
+HAL, Intel's IPU6 camera HAL (`gbos/ipu6hal/`), the camera calibration and the 7320 camera settings. The proprietary
+parts are never in git and must be on the build computer: `build/ipu6hal-pack/` (`tools/ipu6hal/build_pack.sh`),
+`build/sensor-hal-inputs/out/` (`sensors/trogdor/image_payload.sh`) and `usb/camera/` (`tools/extract_aiqb_ccm.py`); the
+build stops and lists what is missing. Images built without `--model` contain none of it.
+
 Then flash the generated `.img` file from `dist/`:
 ```sh
 # Flash with balenaEtcher, Rufus, or dd:

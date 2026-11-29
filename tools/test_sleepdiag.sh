@@ -97,7 +97,7 @@ grep -q "screen on after 800 s off; kernel suspends meanwhile: 1" "$T/out" || fa
 # 3) wiring
 grep -q 'service gbos_sleepdiag /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstall/gbos/logs/boot-$N/sleep.txt' "$ROOT/usb/hook.sh" || fail "hook service"
 grep -q '^\$GBOS_SLEEPDIAG_START$' "$ROOT/usb/hook.sh" || fail "hook start line"
-grep -q 'SLEEP_DIAG:-1' "$ROOT/usb/hook.sh" || fail "SLEEP_DIAG switch"
+grep -q 'SLEEP_DIAG:-${DEBUG_LOGS:-0}}" = 1 ]' "$ROOT/usb/hook.sh" || fail "SLEEP_DIAG switch (default = DEBUG_LOGS)"
 for f in usb/install.sh tools/deploy_stick.sh tools/make_gbos86_image.sh tools/install_dualboot.sh; do
   grep -q 'sleepdiag.sh' "$ROOT/$f" || fail "sleepdiag.sh missing from $f"
 done
