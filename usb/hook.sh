@@ -940,6 +940,12 @@ fi
   if [ "${GBOS_SENSOR_HAL_SELECTED:-0}" = 1 ] && [ -f "$G/sensor_trial_diag.sh" ]; then
     GBOS_SENSOR_TRIAL_START="    start gbos_sensor_trial"
   fi
+  # usb/sleepdiag.sh, log logs/boot-N/sleep.txt: what holds the system awake after a screen-off. SLEEP_DIAG=0 = off.
+  GBOS_SLEEPDIAG_START=
+  if [ "${SLEEP_DIAG:-1}" != 0 ] && [ -f "$G/sleepdiag.sh" ]; then
+    GBOS_SLEEPDIAG_START="    start gbos_sleepdiag"
+    log "hook: sleep diagnostics queued (sleep.txt)"
+  fi
   gbos_tablet_mode_config
   gbos_sysupdate_rc
   FPRC=
@@ -1040,6 +1046,13 @@ service gbos_sensordiag /system/bin/sh /postinstall/gbos/sensordiag.sh /postinst
     oneshot
     disabled
 
+service gbos_sleepdiag /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstall/gbos/logs/boot-$N/sleep.txt
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
 service gbos_sensor_trial /system/bin/sh /postinstall/gbos/sensor_trial_diag.sh /postinstall/gbos/logs/boot-$N/sensor-trial.txt
     user root
     group root
@@ -1099,6 +1112,7 @@ $GBOS_KVM_TRACE_STOP
     start gbos_skip_setup
     start gbos_optimize
     start gbos_sensordiag
+$GBOS_SLEEPDIAG_START
 $GBOS_TABLET_MODE_START
 $GBOS_SYSUPDATE_START
 $GBOS_SENSOR_TRIAL_START
