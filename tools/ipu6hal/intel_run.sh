@@ -24,6 +24,13 @@ bind $G/ipu6hal/ipu6-camera-bridge.sh $G/installer/bin/ipu6-camera-bridge.sh
 bind $G/ipu6hal/gbos_ipu6.so $G/installer/lib/libcamera-pipeline/gbos_ipu6.so
 if [ $restart = 1 ] && [ -s $L/camera-bridge-setup.txt ]; then
 	echo "camera service already ran on other code: restarting it"
+	# The launcher keeps an existing plugin copy over /vendor/lib64/libcamera/pipeline: refresh it.
+	C=/data/local/tmp/gbos-libcamera-pipeline
+	if [ -f $C/gbos_ipu6.so ]; then
+		lbl=$(ls -Z $C/gbos_ipu6.so | awk '{print $1}')
+		cp $G/ipu6hal/gbos_ipu6.so $C/gbos_ipu6.so && chmod 644 $C/gbos_ipu6.so && chcon "$lbl" $C/gbos_ipu6.so
+		cmp -s $G/ipu6hal/gbos_ipu6.so $C/gbos_ipu6.so && echo "plugin copy refreshed ($lbl)"
+	fi
 	stop gbos_camera; sleep 3; start gbos_camera
 fi
 i=0
