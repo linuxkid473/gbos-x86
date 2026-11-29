@@ -8,7 +8,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # install.sh's lists, as it builds them (FILES, gbos_fp, DIRS and the optional folders), on a fake stick with everything.
 G=$T/gbos; mkdir -p "$G"
-for d in sensors camera thermal display apps; do mkdir -p "$G/$d"; done
+for d in sensors camera thermal display apps ipu6hal; do mkdir -p "$G/$d"; done
 : > "$G/gbos_fp"
 sed -n '/^FILES="/,/^for d in \$DIRS; do \[ -d/p' "$ROOT/usb/install.sh" | grep -v -e '^for d in \$DIRS' -e '^for f in \$FILES' > "$T/lists.sh"
 FILES=; DIRS=; . "$T/lists.sh"
@@ -16,6 +16,7 @@ FILES=; DIRS=; . "$T/lists.sh"
 # Items each tool gets elsewhere: super.img/super.layout are built separately by make_gbos86_image.sh and
 # install_dualboot.sh; deploy_stick.sh never copies the big items (super.img, bootdisk.img, firmware/) and replaces
 # modules/ by build id; sensors/ comes from the experimental sensor payload (image_payload.sh stage).
+# ipu6hal/ is never in usb/: make_gbos86_image.sh --model latitude-7320 builds it from the IPU6 HAL pack (build/ipu6hal-pack).
 skip() { case " $2 " in *" $1 "*) return 0;; esac; return 1; }
 fail=0
 check() { # tool, items it gets elsewhere
@@ -31,9 +32,9 @@ for i in $(grep -o '/postinstall/gbos/[A-Za-z0-9_.-]*' "$ROOT/usb/hook.sh" | sed
   [ "$i" = logs ] && continue
   case " $FILES $DIRS " in *" $i "*) ;; *) echo "FAIL: hook.sh uses /postinstall/gbos/$i but usb/install.sh does not copy it"; fail=1;; esac
 done
-check tools/make_gbos86_image.sh "super.img super.layout sensors"
+check tools/make_gbos86_image.sh "super.img super.layout sensors ipu6hal"
 check tools/install_dualboot.sh "super.img super.layout"
-check tools/deploy_stick.sh "super.img super.layout bootdisk.img firmware modules sensors"
+check tools/deploy_stick.sh "super.img super.layout bootdisk.img firmware modules sensors ipu6hal"
 # build.sh must build what the stick runs on the Latitude 7320: cameras on and the sensor sub-HAL from the prepared
 # inputs when present (usb/gbos.cfg keeps CAMERA_BRIDGE=0 on purpose), for the USB image and the dual-boot install.
 grep -q 'GBOS_IPU6_CAMERA_BRIDGE=${GBOS_IPU6_CAMERA_BRIDGE:-1}' "$ROOT/build.sh" || { echo "FAIL: build.sh does not turn the cameras on by default"; fail=1; }
