@@ -84,6 +84,8 @@ static struct {
 	int ncmds;
 	int stale_sent;
 	bool ghost_dup;			/* a3 names a template that LIST does not return */
+	int asleep;			/* this many commands are swallowed with no reply (sensor waking up) */
+	bool swallowed;			/* the last command was swallowed: a read times out, no cancel */
 	char log[64][256];
 	int nlog;
 } sim;
@@ -330,12 +332,22 @@ static int sim_ioctl(int fd, unsigned long request, ...)
 			sim.stale_sent++;
 		}
 		sim.laten = 0;
+		if (sim.asleep > 0) {
+			sim.asleep--;
+			sim.swallowed = true;
+			return (int)bulk->len;
+		}
+		sim.swallowed = false;
 		respond(p.cmd0, p.cmd1, p.payload, p.payload_len);
 		if (sim.cancel_cmd == p.cmd0)
 			sim.cancel_cmd = -1;	/* once */
 		return (int)bulk->len;
 	}
 	assert(bulk->ep == GOODIX_EP_IN);
+	if (!sim.qn && sim.swallowed) {
+		errno = ETIMEDOUT;
+		return -1;
+	}
 	if (!sim.qn) {
 		/* nothing to send: the user cancels (the framework's cancel arrives while the HAL waits) */
 		goodix_request_cancel(sim.dev);
@@ -947,6 +959,36 @@ static void test_cancel_during_open(void)
 	goodix_close(&s);
 }
 
+/*
+ * Boot-45: after a wake from s2idle or a few idle minutes the firmware drops the first command (d0:00 never
+ * acknowledged, -110). The open reopens once and succeeds; a sensor that stays silent still fails with -110.
+ */
+static void test_open_after_wake(void)
+{
+	struct goodix s;
+
+	sim_reset();
+	goodix_init(&s);
+	snprintf(s.path, sizeof(s.path), "%s", node);
+	sim.dev = &s;
+	sim.asleep = 1;
+	assert(goodix_open(&s) == 0 && s.fd >= 0);
+	assert(logged("acknowledgement receive failed: -110") && logged("reopening it once") &&
+	       logged("answered after the reopen"));
+	goodix_close(&s);
+
+	sim_reset();
+	goodix_init(&s);
+	snprintf(s.path, sizeof(s.path), "%s", node);
+	sim.dev = &s;
+	sim.asleep = 2;
+	assert(goodix_open(&s) == -ETIMEDOUT && s.fd < 0);
+	assert(!logged("answered after the reopen"));
+	sim.asleep = 0;
+	assert(goodix_open(&s) == 0);
+	goodix_close(&s);
+}
+
 /* boot-11 again: after the verified delete, the enrollment starts over instead of failing */
 static void test_boot11_restart(void)
 {
@@ -1045,6 +1087,7 @@ int main(void)
 	test_delete_collateral();
 	test_identify_touches();
 	test_cancel_during_open();
+	test_open_after_wake();
 	unlink(node);
 	puts("GOODIX_SIM_TEST_PASS");
 	return 0;
