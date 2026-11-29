@@ -126,7 +126,21 @@ tm_serio_rebind() { # $1 = driver, $2 = state file, $3 = log label
 # POINTER=unbind: the PS/2 touchpad/TrackPoint (psmouse) keeps working with the keyboard folded back (ThinkPad X380 Yoga:
 # "PS/2 Logitech Wheel Mouse" on serio1) and Android keeps its mouse pointer on screen. Detach psmouse in tablet mode, rebind
 # in laptop mode. I2C/USB touchpads are not touched.
-tm_pointer_tablet() { [ "$TM_POINTER" = unbind ] && tm_serio_detach psmouse psmouse_ports pointer; return 0; }
+# Never without a touchscreen: firmware that reports tablet mode by mistake would otherwise leave the machine without a pointer.
+# A touchscreen or pen sets INPUT_PROP_DIRECT, bit 1 of "B: PROP=" in /proc/bus/input/devices.
+tm_has_touchscreen() {
+  awk '/^B: PROP=/ { p = substr($0, 8); sub(/[ \t]+$/, "", p); n = split(p, w, " "); c = substr(w[n], length(w[n]), 1)
+                     if (index("2367abefABEF", c)) f = 1 }
+       END { exit !f }' "$TM_INPUT_DEVICES" 2>/dev/null
+}
+tm_pointer_tablet() {
+  [ "$TM_POINTER" = unbind ] || return 0
+  if ! tm_has_touchscreen; then
+    tm_log "pointer: tablet: no touchscreen (INPUT_PROP_DIRECT) found; psmouse left on"
+    return 0
+  fi
+  tm_serio_detach psmouse psmouse_ports pointer
+}
 tm_pointer_laptop() { tm_serio_rebind psmouse psmouse_ports pointer; }
 
 tm_keyboard_tablet() {

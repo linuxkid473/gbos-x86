@@ -631,7 +631,8 @@ fi
 # chassis type 30/31/32, or an input device with SW_TABLET_MODE (thinkpad_acpi "ThinkPad Extra Buttons" on the ThinkPad X380
 # Yoga, intel_hid/intel_vbtn switches). The EC keyboard stays an input device in tablet mode, so Android would hide the
 # on-screen keyboard (Googlebook's own DesktopDeviceStateProvider also reacts to SW_TABLET_MODE). TABLET_POINTER=unbind|0: detach
-# the PS/2 touchpad/TrackPoint (psmouse) in tablet mode, which Android leaves on, pointer included (default unbind).
+# the PS/2 touchpad/TrackPoint (psmouse) in tablet mode, which Android leaves on, pointer included (default unbind on a DMI
+# convertible, 0 on a notebook found only through its switch; never without a touchscreen).
 # With the Latitude rotation trial selected it also keeps fixed-to-user-rotation disabled through Google's
 # LaptopController resets. TABLET_MODE=0 turns the helper off.
 # ROTATION_OVERRIDE=1 additionally sets config.override_forced_orient (read only by DisplayRotation.configure in
@@ -669,9 +670,14 @@ gbos_tablet_mode_config() {
     ime|unbind|0) _tm_kbd=${TABLET_KEYBOARD:-ime} ;;
     *) log "hook: TABLET_KEYBOARD=$TABLET_KEYBOARD unknown, using ime"; _tm_kbd=ime ;;
   esac
-  case "${TABLET_POINTER:-unbind}" in
-    unbind|0) _tm_ptr=${TABLET_POINTER:-unbind} ;;
-    *) log "hook: TABLET_POINTER=$TABLET_POINTER unknown, using unbind"; _tm_ptr=unbind ;;
+  # Default: detach the PS/2 touchpad only on a machine that is a convertible by DMI (or the Latitude). A plain notebook found
+  # only through its SW_TABLET_MODE switch may have firmware that reports tablet mode by mistake; there it stays on unless
+  # TABLET_POINTER=unbind is set. tablet_mode.sh also never detaches it without a touchscreen.
+  case "$_tm_why" in SW_TABLET_MODE*) _tm_ptr_def=0 ;; *) _tm_ptr_def=unbind ;; esac
+  case "${TABLET_POINTER:-}" in
+    unbind|0) _tm_ptr=$TABLET_POINTER ;;
+    "") _tm_ptr=$_tm_ptr_def ;;
+    *) log "hook: TABLET_POINTER=$TABLET_POINTER unknown, using $_tm_ptr_def"; _tm_ptr=$_tm_ptr_def ;;
   esac
   _tm_rot=0
   [ "${GBOS_SENSOR_ROTATION_POLICY_SELECTED:-0}" = 1 ] && _tm_rot=1

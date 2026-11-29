@@ -30,6 +30,12 @@ H: Handlers=event21
 B: PROP=0
 B: EV=21
 B: SW=2
+
+I: Bus=0003 Vendor=056a Product=5150 Version=0110
+N: Name="Wacom Pen and multitouch sensor Finger"
+H: Handlers=event7
+B: PROP=2
+B: EV=1b
 EOF
 
 GBOS_TABLET_MODE_LIB=1
@@ -174,6 +180,16 @@ GETEVENT_BITS=0002; tm_apply_mode detach
 [ ! -s "$S1/drvctl" ] && [ ! -e "$T/state/psmouse_ports" ] || fail "psmouse detached with POINTER=0"
 GETEVENT_BITS=0000; tm_apply_mode attach
 TM_POINTER=unbind
+# No touchscreen (INPUT_PROP_DIRECT): never detach, even with POINTER=unbind (firmware reporting tablet mode by mistake).
+grep -v 'Wacom' "$T/devices" | sed '/^B: PROP=2$/d' > "$T/devices-notouch"
+TM_INPUT_DEVICES=$T/devices-notouch; rm -f "$T/run/mode"; : > "$T/tablet-mode.txt"
+if tm_has_touchscreen; then fail "touchscreen found without one"; fi
+GETEVENT_BITS=0002; tm_apply_mode detach
+[ ! -s "$S1/drvctl" ] && [ ! -e "$T/state/psmouse_ports" ] || fail "psmouse detached without a touchscreen"
+grep -q 'pointer: tablet: no touchscreen (INPUT_PROP_DIRECT) found; psmouse left on' "$T/tablet-mode.txt" || fail "no-touchscreen skip not logged"
+GETEVENT_BITS=0000; tm_apply_mode attach
+TM_INPUT_DEVICES=$T/devices
+tm_has_touchscreen || fail "touchscreen not found"
 rm -f "$S1/driver" "$T/sys/bus/serio/devices/serio0/driver"
 unset -f getevent cmd dumpsys settings timeout
 
@@ -283,6 +299,13 @@ echo 'ThinkPad Extra Buttons' > "$T/sys/class/input/input14/name"; echo a > "$T/
 echo 'Lid Switch' > "$T/sys/class/input/input2/name"; echo 1 > "$T/sys/class/input/input2/capabilities/sw"
 gbos_tablet_mode_config
 [ -n "$GBOS_TABLET_MODE_START" ] || fail "helper not started with a SW_TABLET_MODE device"
+# Found only through the switch: the touchpad stays on by default (firmware may report tablet mode by mistake).
+case "$GBOS_TABLET_MODE_SERVICE" in *'tablet-mode.txt 0 ime 0'*) ;; *) fail "switch-only notebook: pointer not off by default: $GBOS_TABLET_MODE_SERVICE" ;; esac
+TABLET_POINTER=unbind; gbos_tablet_mode_config
+case "$GBOS_TABLET_MODE_SERVICE" in *'tablet-mode.txt 0 ime unbind'*) ;; *) fail "switch-only notebook: TABLET_POINTER=unbind ignored" ;; esac
+TABLET_POINTER=bogus; gbos_tablet_mode_config
+case "$GBOS_TABLET_MODE_SERVICE" in *'tablet-mode.txt 0 ime 0'*) ;; *) fail "switch-only notebook: unknown TABLET_POINTER not defaulted to 0" ;; esac
+unset TABLET_POINTER
 [ "$(gbos_tablet_capable "$T/sys")" = "SW_TABLET_MODE on ThinkPad Extra Buttons" ] || fail "switch not named as the reason"
 # Multi-word bitmap: only the last word holds bit 1.
 echo '2 0' > "$T/sys/class/input/input14/capabilities/sw"
