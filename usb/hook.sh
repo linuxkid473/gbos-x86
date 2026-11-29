@@ -626,20 +626,35 @@ fi
 # Fake crossystem (no ChromeOS firmware on this laptop)
 [ -f $G/crossystem ] && mount --bind $G/crossystem /new/vendor/bin/crossystem && log "hook: crossystem faked"
 
-# Latitude 7320 Detachable tablet mode (usb/tablet_mode.sh, log logs/boot-N/tablet-mode.txt): on-screen keyboard when the
-# cover is detached (TABLET_KEYBOARD=ime|unbind|0) and, with the rotation trial selected, keeps
-# fixed-to-user-rotation disabled through Google's LaptopController resets. TABLET_MODE=0 turns the helper off.
+# Tablet mode (usb/tablet_mode.sh, log logs/boot-N/tablet-mode.txt): on-screen keyboard while the keyboard is folded away or
+# detached (TABLET_KEYBOARD=ime|unbind|0), on the Latitude 7320 Detachable and on any convertible, detachable or tablet: DMI
+# chassis type 30/31/32, or an input device with SW_TABLET_MODE (thinkpad_acpi "ThinkPad Extra Buttons" on the ThinkPad X380
+# Yoga, intel_hid/intel_vbtn switches). The EC keyboard stays an input device in tablet mode, so Android would hide the
+# on-screen keyboard. With the Latitude rotation trial selected it also keeps fixed-to-user-rotation disabled through Google's
+# LaptopController resets. TABLET_MODE=0 turns the helper off.
 # ROTATION_OVERRIDE=1 additionally sets config.override_forced_orient (read only by DisplayRotation.configure in
 # services.jar: "default" then stops meaning fixed on a PC, for every display, external monitors included).
+gbos_tablet_capable() { # $1 = sysfs root; prints why, returns 1 on a plain laptop or desktop
+  if [ "$(cat "$1/class/dmi/id/sys_vendor" 2>/dev/null)" = "Dell Inc." ] &&
+     [ "$(cat "$1/class/dmi/id/product_name" 2>/dev/null)" = "Latitude 7320 Detachable" ]; then
+    echo "Latitude 7320 Detachable"; return 0
+  fi
+  _tc=$(cat "$1/class/dmi/id/chassis_type" 2>/dev/null)
+  case "$_tc" in 30|31|32) echo "chassis type $_tc"; return 0 ;; esac
+  # capabilities/sw is a hex bitmap (words separated by spaces); SW_TABLET_MODE is bit 1 of the last word.
+  for _tf in "$1"/class/input/input*/capabilities/sw; do
+    [ -f "$_tf" ] || continue
+    _tw=$(cat "$_tf" 2>/dev/null); _tw=${_tw##* }
+    case "$_tw" in *[2367abefABEF]) echo "SW_TABLET_MODE on $(cat "${_tf%/capabilities/sw}/name" 2>/dev/null)"; return 0 ;; esac
+  done
+  return 1
+}
 gbos_tablet_mode_config() {
   GBOS_TABLET_MODE_START=
   GBOS_TABLET_MODE_SERVICE=
   GBOS_ROTATION_OVERRIDE_PROP=
   _tm_sys=${SYSFS:-/sys}
-  if [ "$(cat "$_tm_sys/class/dmi/id/sys_vendor" 2>/dev/null)" != "Dell Inc." ] ||
-     [ "$(cat "$_tm_sys/class/dmi/id/product_name" 2>/dev/null)" != "Latitude 7320 Detachable" ]; then
-    return 0
-  fi
+  _tm_why=$(gbos_tablet_capable "$_tm_sys") || return 0
   if [ "${TABLET_MODE:-1}" = 0 ]; then
     log "hook: tablet mode helper disabled (TABLET_MODE=0)"
     return 0
@@ -664,7 +679,7 @@ gbos_tablet_mode_config() {
     seclabel u:r:shell:s0
     oneshot
     disabled"
-  log "hook: tablet mode helper queued (rotation=$_tm_rot keyboard=$_tm_kbd override_forced_orient=${ROTATION_OVERRIDE:-0})"
+  log "hook: tablet mode helper queued ($_tm_why; rotation=$_tm_rot keyboard=$_tm_kbd override_forced_orient=${ROTATION_OVERRIDE:-0})"
 }
 
 # System updater (usb/sysupdate.sh, docs/system-update.md). Two optional parts of gbos.rc:

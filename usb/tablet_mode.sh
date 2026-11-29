@@ -1,18 +1,20 @@
 #!/system/bin/sh
-# Latitude 7320 Detachable: tablet mode helper. hook.sh starts it (service gbos_tablet_mode) after boot_completed,
-# only on that DMI identity.
+# Tablet mode helper for convertibles, detachables and tablets (Latitude 7320 Detachable, ThinkPad X380 Yoga, ...).
+# hook.sh starts it (service gbos_tablet_mode) after boot_completed when gbos_tablet_capable finds one.
 #   tablet_mode.sh LOG ROTATION KEYBOARD
 #     ROTATION=1: keep "cmd window fixed-to-user-rotation disabled" applied. Google's
 #       DisplayRotation$LaptopController.refreshConfig (services.jar) resets it to "default" (= fixed on a PC) on every
 #       device-state callback outside tablet state: at boot (a race with a one-shot command, lost on boot-9 2026-11-18)
 #       and after every lid or tablet-switch change. Each re-apply is logged.
 #     KEYBOARD=ime: in tablet mode set Settings.Secure show_ime_with_hard_keyboard=1 for the current user, and restore the
-#       previous value when the keyboard cover is attached again. The EC's i8042 "AT Translated Set 2 keyboard" exists
-#       with the cover off too, so Android always sees a hardware keyboard and hides the on-screen one.
+#       previous value when the keyboard cover is attached again (or the convertible is folded back). The EC's i8042 "AT
+#       Translated Set 2 keyboard" exists in tablet mode too, so Android always sees a hardware keyboard and hides the
+#       on-screen one.
 #     KEYBOARD=unbind: detach atkbd from its serio port in tablet mode instead, rebind on attach (that device then
 #       disappears; whatever else the EC reports through it, e.g. hardware buttons, goes with it).
 #     KEYBOARD=0: leave the keyboard alone.
-# Tablet state comes from SW_TABLET_MODE (intel_hid "Intel HID switches", enable_sw_tablet_mode=2 from hwdetect.sh).
+# Tablet state comes from SW_TABLET_MODE on any input device (intel_hid "Intel HID switches" with enable_sw_tablet_mode=2 from
+# hwdetect.sh on the Latitude, thinkpad_acpi "ThinkPad Extra Buttons" on ThinkPad Yogas, intel_vbtn).
 # Change detection: one "getevent -c 1" per switch device as a wake-up (getevent's stdout is block-buffered in a pipe,
 # so its event lines cannot be streamed), then the authoritative state from "getevent -qS"; a slow loop reconciles
 # anything missed between wake-ups. Without a switch device only the rotation part runs.
@@ -163,7 +165,7 @@ tm_after_event() {
 }
 
 tm_report() {
-  echo "Latitude 7320 tablet mode helper: $(date '+%Y-%m-%d %H:%M:%S %z') rotation=$TM_ROTATION keyboard=$TM_KEYBOARD"
+  echo "tablet mode helper: $(date '+%Y-%m-%d %H:%M:%S %z') rotation=$TM_ROTATION keyboard=$TM_KEYBOARD"
   echo "== chassis_type=$(cat "$TM_SYS/class/dmi/id/chassis_type" 2>/dev/null) intel_hid enable_sw_tablet_mode=$(cat "$TM_SYS/module/intel_hid/parameters/enable_sw_tablet_mode" 2>/dev/null || echo '(intel_hid not loaded)')"
   echo "== switch devices (device kinds name)"; tm_switch_devices
   echo "== getevent -S (device: switch bits; SW_LID=1, SW_TABLET_MODE=2)"; getevent -qS 2>&1
@@ -189,8 +191,10 @@ tm_main() {
   if [ -n "$TM_DEV" ]; then
     tm_apply_mode "start" || tm_log "switch: start state $(tm_tablet_state "$TM_DEV") on $TM_DEV"
   else
-    tm_log "switch: no SW_TABLET_MODE device (intel_hid switches missing: see hwdetect.txt); keyboard handling off"
+    tm_log "switch: no SW_TABLET_MODE device (see the input capabilities in hwdetect.txt); keyboard handling off"
     tm_keyboard_laptop
+    # Nothing left to do without the rotation part: don't keep a loop running for nothing.
+    [ "$TM_ROTATION" = 1 ] || { tm_log "rotation: off; helper stops"; exit 0; }
   fi
   tm_rotation_check "start"
   for _w in $(tm_switch_devices | awk '{ print $1 }'); do

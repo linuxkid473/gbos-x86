@@ -141,6 +141,19 @@ GETEVENT_BITS=0000; tm_apply_mode attach
 TM_KEYBOARD=ime
 unset -f getevent cmd dumpsys settings timeout
 
+# No switch device and no rotation part: the helper logs it and stops instead of polling forever.
+grep -v 'Intel HID switches' "$T/devices" | sed '/^B: SW=2$/d' > "$T/devices-noswitch"
+: > "$T/tablet-mode.txt"; rm -f "$T/state/ime_saved" "$T/state/atkbd_ports"
+# set +e: the helper runs without -e on the device; here getevent/dumpsys/cmd are missing and would end the subshell early.
+( set +e; TM_INPUT_DEVICES=$T/devices-noswitch TM_ROTATION=0; tm_main ) > /dev/null 2>&1 &
+_pid=$!; _n=0
+while kill -0 "$_pid" 2>/dev/null; do
+  _n=$((_n + 1)); [ "$_n" -le 50 ] || { kill "$_pid"; fail "helper kept running without a switch device"; }
+  sleep 0.1
+done
+grep -q 'switch: no SW_TABLET_MODE device' "$T/tablet-mode.txt" || fail "missing switch device not logged"
+grep -q 'rotation: off; helper stops' "$T/tablet-mode.txt" || fail "stop not logged: $(cat "$T/tablet-mode.txt")"
+
 # ---- usb/hwdetect.sh ------------------------------------------------------------------------------------------------
 log() { printf '%s\n' "$*" >> "$T/hwlog"; }
 . "$ROOT/usb/hwdetect.sh"
@@ -186,8 +199,9 @@ grep -q '^    gbos_report_input$' "$ROOT/usb/hwdetect.sh" || fail "gbos_hw_repor
 unset -f dmesg
 
 # ---- usb/hook.sh service wiring -------------------------------------------------------------------------------------
-sed -n '/^gbos_tablet_mode_config() {/,/^}/p' "$ROOT/usb/hook.sh" > "$T/hook-tablet.sh"
-[ -s "$T/hook-tablet.sh" ] || fail "gbos_tablet_mode_config missing"
+sed -n '/^gbos_tablet_capable() {/,/^}/p; /^gbos_tablet_mode_config() {/,/^}/p' "$ROOT/usb/hook.sh" > "$T/hook-tablet.sh"
+grep -q '^gbos_tablet_capable() {' "$T/hook-tablet.sh" || fail "gbos_tablet_capable missing"
+grep -q '^gbos_tablet_mode_config() {' "$T/hook-tablet.sh" || fail "gbos_tablet_mode_config missing"
 . "$T/hook-tablet.sh"
 SYSFS=$T/sys G=$T/gbos N=7
 mkdir -p "$G"; : > "$G/tablet_mode.sh"
@@ -212,9 +226,32 @@ TABLET_MODE=0
 gbos_tablet_mode_config
 [ -z "$GBOS_TABLET_MODE_START$GBOS_TABLET_MODE_SERVICE" ] || fail "TABLET_MODE=0 still starts the helper"
 unset TABLET_MODE
-printf 'Latitude 7320\n' > "$T/sys/class/dmi/id/product_name"
+[ "$(gbos_tablet_capable "$T/sys")" = "Latitude 7320 Detachable" ] || fail "Latitude not named as the reason"
+# ThinkPad X380 Yoga: a convertible (chassis type 31), thinkpad_acpi's tablet switch. Rotation stays off (no trial there).
+printf 'LENOVO\n' > "$T/sys/class/dmi/id/sys_vendor"
+printf '20LH0024GE\n' > "$T/sys/class/dmi/id/product_name"
+printf '31\n' > "$T/sys/class/dmi/id/chassis_type"
 gbos_tablet_mode_config
-[ -z "$GBOS_TABLET_MODE_START$GBOS_TABLET_MODE_SERVICE" ] || fail "helper started on another laptop"
+[ "$GBOS_TABLET_MODE_START" = '    start gbos_tablet_mode' ] || fail "helper not started on a convertible"
+case "$GBOS_TABLET_MODE_SERVICE" in *'tablet-mode.txt 0 ime'*) ;; *) fail "convertible: unexpected service: $GBOS_TABLET_MODE_SERVICE" ;; esac
+[ "$(gbos_tablet_capable "$T/sys")" = "chassis type 31" ] || fail "chassis type not named as the reason"
+# A plain notebook (chassis type 10) that still reports SW_TABLET_MODE (sw=a: SW_TABLET_MODE + SW_RFKILL_ALL).
+printf '10\n' > "$T/sys/class/dmi/id/chassis_type"
+rm -rf "$T/sys/class/input"; mkdir -p "$T/sys/class/input/input14/capabilities" "$T/sys/class/input/input2/capabilities"
+echo 'ThinkPad Extra Buttons' > "$T/sys/class/input/input14/name"; echo a > "$T/sys/class/input/input14/capabilities/sw"
+echo 'Lid Switch' > "$T/sys/class/input/input2/name"; echo 1 > "$T/sys/class/input/input2/capabilities/sw"
+gbos_tablet_mode_config
+[ -n "$GBOS_TABLET_MODE_START" ] || fail "helper not started with a SW_TABLET_MODE device"
+[ "$(gbos_tablet_capable "$T/sys")" = "SW_TABLET_MODE on ThinkPad Extra Buttons" ] || fail "switch not named as the reason"
+# Multi-word bitmap: only the last word holds bit 1.
+echo '2 0' > "$T/sys/class/input/input14/capabilities/sw"
+gbos_tablet_mode_config
+[ -z "$GBOS_TABLET_MODE_START$GBOS_TABLET_MODE_SERVICE" ] || fail "bit 1 of a higher word read as SW_TABLET_MODE"
+# A plain notebook with only a lid switch: no helper.
+rm -rf "$T/sys/class/input/input14"
+gbos_tablet_mode_config
+[ -z "$GBOS_TABLET_MODE_START$GBOS_TABLET_MODE_SERVICE" ] || fail "helper started on a plain laptop"
+if gbos_tablet_capable "$T/sys" > /dev/null; then fail "plain laptop reported as tablet-capable"; fi
 
 grep -q '^\$GBOS_TABLET_MODE_SERVICE$' "$ROOT/usb/hook.sh" || fail "service not in gbos.rc"
 grep -q '^\$GBOS_TABLET_MODE_START$' "$ROOT/usb/hook.sh" || fail "start not in gbos.rc"
