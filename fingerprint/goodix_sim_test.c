@@ -26,6 +26,8 @@ static void sim_log(const char *format, ...);
 #define GOODIX_LOGW(...) sim_log(__VA_ARGS__)
 #define GOODIX_LOGE(...) sim_log(__VA_ARGS__)
 static int sim_ioctl(int fd, unsigned long request, ...);
+static long long sim_slept_ns;		/* CLOCK_BOOTTIME - CLOCK_MONOTONIC as the HAL sees it */
+#define GOODIX_SLEPT_NS() sim_slept_ns
 #define ioctl sim_ioctl
 #include "goodix.h"
 #undef ioctl
@@ -89,6 +91,8 @@ static struct {
 	int wake_ms;			/* waking up: every command is swallowed for this long after the first one */
 	long long waking_since;		/* monotonic ms of that first command, 0 = not yet */
 	bool cancel_on_swallow;		/* the framework cancels while a swallowed command waits */
+	int sleep_in_wait;		/* this many finger waits see the system sleep: the armed capture is lost and the
+					 * woken sensor drops its first command (boot-49) */
 	char log[64][256];
 	int nlog;
 } sim;
@@ -363,6 +367,13 @@ static int sim_ioctl(int fd, unsigned long request, ...)
 	}
 	assert(bulk->ep == GOODIX_EP_IN);
 	if (!sim.qn && sim.swallowed) {
+		errno = ETIMEDOUT;
+		return -1;
+	}
+	if (!sim.qn && sim.sleep_in_wait > 0) {
+		sim.sleep_in_wait--;
+		sim_slept_ns += 30LL * 1000000000LL;	/* 30 s in s2idle */
+		sim.asleep = 1;
 		errno = ETIMEDOUT;
 		return -1;
 	}
@@ -1030,6 +1041,46 @@ static void test_open_after_wake(void)
 	goodix_clear_cancel(&s);
 }
 
+/*
+ * Boot-49: the lock screen armed a capture, the laptop slept 40 min, and after the wake the sensor reported nothing
+ * until the password cancelled it. The finger wait now sees the sleep (BOOTTIME ran ahead of MONOTONIC), ends with
+ * GOODIX_SLEPT, the sensor is reopened (its first command after the wake dropped: pause, reopen) and the next
+ * capture takes the touch.
+ */
+static void test_sleep_during_capture(void)
+{
+	static const char *const mine[] = { "GBOS-L-aaaaaaaa-u10-00000022" };
+	char matched[GOODIX_MAX_UID + 1];
+	struct goodix s;
+	int fail = 0;
+
+	sim_reset();
+	store("GBOS-L-aaaaaaaa-u10-00000022", 3);
+	sim.touches[0] = 3;
+	sim.ntouches = 1;
+	sim.next_touch = 1;		/* no touch yet: the capture waits */
+	open_dev(&s);
+	sim.sleep_in_wait = 1;
+	assert(goodix_identify(&s, mine, 1, NULL, matched, &fail) == GOODIX_SLEPT);
+	assert(logged("the system slept while the sensor waited for a finger") && s.need_reset);
+	assert(goodix_reopen_after_sleep(&s) == 0 && s.fd >= 0);
+	assert(logged("reopening it in 600 ms") && logged("answered after the reopen"));
+	sim.next_touch = 0;		/* the touch after the wake */
+	assert(goodix_identify(&s, mine, 1, NULL, matched, &fail) == GOODIX_OK);
+	assert(strcmp(matched, "GBOS-L-aaaaaaaa-u10-00000022") == 0);
+	goodix_close(&s);
+
+	/* no sleep: a wait that only times out keeps waiting (here the framework cancels it) */
+	sim_reset();
+	store("GBOS-L-aaaaaaaa-u10-00000022", 3);
+	sim.ntouches = 1;
+	sim.next_touch = 1;
+	open_dev(&s);
+	assert(goodix_identify(&s, mine, 1, NULL, matched, &fail) == -ECANCELED);
+	assert(!logged("the system slept"));
+	goodix_close(&s);
+}
+
 /* boot-11 again: after the verified delete, the enrollment starts over instead of failing */
 static void test_boot11_restart(void)
 {
@@ -1129,6 +1180,7 @@ int main(void)
 	test_identify_touches();
 	test_cancel_during_open();
 	test_open_after_wake();
+	test_sleep_during_capture();
 	unlink(node);
 	puts("GOODIX_SIM_TEST_PASS");
 	return 0;
