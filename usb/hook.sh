@@ -21,7 +21,7 @@ if [ ! -c /dev/null ]; then
 fi
 
 # Updater lab test (branch lab/updater-test only, never on main): the published test update changes this number
-log "hook: gbOS86 lab marker 37"
+log "hook: gbOS86 lab marker 38"
 
 # Reset one-shot MODE=live back to MODE=ask so subsequent boots prompt the user
 if [ -f "$G/gbos.cfg" ] && grep -q '^MODE=live' "$G/gbos.cfg" 2>/dev/null; then
@@ -968,6 +968,12 @@ fi
     GBOS_SLEEPDIAG_START="    start gbos_sleepdiag"
     log "hook: sleep diagnostics queued (sleep.txt)"
   fi
+  # usb/phonehub_fix.sh + phonehub-tool.jar, log logs/boot-N/phonehub-fix.txt: Phone Hub flags/settings in /data. PHONEHUB_FIX=0 = off.
+  GBOS_PHONEHUB_START=
+  if [ "${PHONEHUB_FIX:-1}" != 0 ] && [ -f "$G/phonehub_fix.sh" ] && [ -f "$G/phonehub-tool.jar" ]; then
+    GBOS_PHONEHUB_START="    start gbos_phonehub_fix"
+    log "hook: phone hub settings service queued (phonehub-fix.txt)"
+  fi
   gbos_tablet_mode_config
   gbos_sysupdate_rc
   gbos_apps_rc
@@ -1076,6 +1082,14 @@ service gbos_sleepdiag /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstal
     oneshot
     disabled
 
+# Phone Hub flags and settings in Android's /data (usb/phonehub_fix.sh), polls up to 30 min for a signed-in user.
+service gbos_phonehub_fix /system/bin/sh /postinstall/gbos/phonehub_fix.sh /postinstall/gbos /postinstall/gbos/logs/boot-$N/phonehub-fix.txt
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
 service gbos_sensor_trial /system/bin/sh /postinstall/gbos/sensor_trial_diag.sh /postinstall/gbos/logs/boot-$N/sensor-trial.txt
     user root
     group root
@@ -1141,6 +1155,7 @@ $GBOS_SLEEPDIAG_START
 $GBOS_TABLET_MODE_START
 $GBOS_SYSUPDATE_START
 $GBOS_APPS_START
+$GBOS_PHONEHUB_START
 $GBOS_SENSOR_TRIAL_START
     start gbos_cameradiag
 $GBOS_CAMERA_CAPTURE_START
