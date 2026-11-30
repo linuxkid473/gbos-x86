@@ -10,7 +10,7 @@ G=$T/gbos
 STICK_ONLY="a11y logs"
 # update: the system updater's state on the installed system (usb/sysupdate.sh), made at boot, never copied.
 RUNTIME="update"
-NEED="firmware patched audio installer kmod modules surface ksu sensors camera thermal display ipu6hal"
+NEED="firmware patched audio installer kmod modules surface ksu sensors camera thermal display ipu6hal apps"
 for d in $NEED $STICK_ONLY; do mkdir -p "$G/$d"; done
 # The DIRS assignments, as install.sh runs them.
 sed -n '/^DIRS="/,/^for d in \$DIRS; do \[ -d/p' "$ROOT/usb/install.sh" | grep -v -e "^for d in \$DIRS" -e "\$FILES" > "$T/dirs.sh"
@@ -20,8 +20,8 @@ for d in $NEED; do
   case " $DIRS " in *" $d "*) ;; *) echo "FAIL: install.sh does not copy gbos/$d/"; fail=1;; esac
 done
 # Optional folders must not be required: a stick without camera/ (no calibration extracted) still installs.
-rm -rf "$G/camera" "$G/sensors" "$G/ipu6hal"; DIRS=; . "$T/dirs.sh"
-case " $DIRS " in *" camera "*|*" sensors "*|*" ipu6hal "*) echo "FAIL: camera/, sensors/ or ipu6hal/ listed although absent"; fail=1;; esac
+rm -rf "$G/camera" "$G/sensors" "$G/ipu6hal" "$G/apps"; DIRS=; . "$T/dirs.sh"
+case " $DIRS " in *" camera "*|*" sensors "*|*" ipu6hal "*|*" apps "*) echo "FAIL: camera/, sensors/, ipu6hal/ or apps/ listed although absent"; fail=1;; esac
 # Every folder referenced as $G/<dir> or /postinstall/gbos/<dir> by the boot scripts is either copied or stick-only. A path
 # without a trailing slash counts too (ipu6-camera-bridge.sh's INTEL_DIR=/postinstall/gbos/ipu6hal was missed that way,
 # 2026-11-29); names install.sh copies as files (FILES) are left out.
