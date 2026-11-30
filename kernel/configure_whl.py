@@ -116,7 +116,9 @@ GENERIC['SERIAL_8250_RUNTIME_UARTS'] = '4'
 _y('VMD')
 # Laptop platform drivers (hotkeys, rfkill, fan/thermal, battery thresholds). The vendor menus gate the drivers.
 _y('X86_PLATFORM_DEVICES', 'X86_PLATFORM_DRIVERS_DELL', 'X86_PLATFORM_DRIVERS_HP', 'ACPI_VIDEO', 'RFKILL_INPUT')
-_m('INTEL_PMT_TELEMETRY', 'INTEL_PMT_CLASS')
+# INTEL_PMC_CORE (s2idle/S0ix residency and the substate blockers in debugfs) depends on INTEL_PMT_TELEMETRY, which depends on
+# INTEL_VSEC: with VSEC off all three were silently dropped (kernel #64 had no pmc_core; Latitude 7320 sleep work, 2026-11-29).
+_m('INTEL_VSEC', 'INTEL_PMT_TELEMETRY', 'INTEL_PMT_CLASS')
 _m('DELL_LAPTOP', 'DELL_WMI', 'DELL_SMBIOS', 'DELL_WMI_DESCRIPTOR', 'THINKPAD_ACPI', 'HP_WMI', 'IDEAPAD_LAPTOP',
    'ASUS_WMI', 'ASUS_NB_WMI', 'ACER_WMI', 'SAMSUNG_LAPTOP', 'MSI_WMI', 'TOSHIBA_ACPI', 'SONY_LAPTOP',
    'FUJITSU_LAPTOP', 'PANASONIC_LAPTOP', 'LG_LAPTOP', 'INTEL_HID_EVENT', 'INTEL_VBTN', 'INTEL_WMI_SBL_FW_UPDATE',
@@ -155,7 +157,8 @@ _m('SND_SOC_SOF_PCI', 'SND_SOC_SOF_ACPI', 'SND_SOC_SOF_INTEL_COMMON', 'SND_SOC_S
 # These must come out exactly as requested after olddefconfig.
 REQUIRED = ['DRM_I915', 'TRIM_UNUSED_KSYMS', 'MODULE_SIG_PROTECT', 'ANDROID_BINDER_IPC', 'BLK_DEV_NVME',
             'KSU', 'VMD', 'IPU_BRIDGE', 'VIDEO_INTEL_IPU6', 'VIDEO_OV5675', 'VIDEO_OV8856', 'VIDEO_DW9714',
-            'INTEL_SKL_INT3472', 'GPIO_TPS68470', 'REGULATOR_TPS68470', 'COMMON_CLK_TPS68470']
+            'INTEL_SKL_INT3472', 'GPIO_TPS68470', 'REGULATOR_TPS68470', 'COMMON_CLK_TPS68470',
+            'INTEL_VSEC', 'INTEL_PMT_TELEMETRY', 'INTEL_PMC_CORE']
 
 
 def parse(text):

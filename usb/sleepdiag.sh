@@ -8,7 +8,9 @@
 #   PowerManager's wake locks and suspend blockers (dumpsys power), the native wake locks held (dumpsys
 #   suspend_control_internal), the active kernel wakeup sources (/sys/class/wakeup), the running jobs (dumpsys
 #   jobscheduler: a job holds JobScheduler's wake lock until it finishes or times out, boot-43's 30 min) and the
-#   kernel's suspend statistics. Screen on again: how long it was off and how many kernel suspends happened.
+#   kernel's suspend statistics. Screen on again: how long it was off and how many kernel suspends happened, and how
+#   long the SoC was in S0ix meanwhile (ACPI LPIT system residency; pmc_core's SLP_S0 residency). Suspended without S0ix
+#   time = something kept the SoC out of its deepest state: then pmc_core's per-IP substate requirements are recorded.
 # Android's shell is mksh: no "|" inside ${...} patterns here.
 
 SD_OUT=${1:-/postinstall/gbos/logs/sleep.txt}
@@ -17,6 +19,7 @@ SD_POLL=${GBOS_SLEEP_POLL:-10}
 SD_FIRST=${GBOS_SLEEP_FIRST:-60}
 SD_EVERY=${GBOS_SLEEP_EVERY:-300}
 SD_MAX=${GBOS_SLEEP_MAX_DUMPS:-8}
+SD_DBG=${GBOS_DEBUGFS:-/sys/kernel/debug}
 SD_LOOPS=${GBOS_SLEEP_LOOPS:-0}		# tests: stop after this many polls (0 = never)
 
 sd_log() { echo "$(date '+%H:%M:%S') $*" >> "$SD_OUT"; }
@@ -31,6 +34,21 @@ sd_wakefulness() {
 sd_suspends() {
   _s=$(cat "$SD_SYS/power/suspend_stats/success" 2>/dev/null)
   echo "${_s:-0}"
+}
+
+# S0ix residency so far in microseconds: "LPIT SLP_S0" ("-" where the counter does not exist). LPIT comes from the ACPI
+# table (no driver needed); SLP_S0 from intel_pmc_core (kernel #65+), in debugfs (mounted here if it is not yet).
+sd_s0ix() {
+  [ -d "$SD_DBG/pmc_core" ] || [ "${GBOS_SLEEP_NO_MOUNT:-0}" = 1 ] || mount -t debugfs debugfs "$SD_DBG" 2>/dev/null
+  _l=$(cat "$SD_SYS/devices/system/cpu/cpuidle/low_power_idle_system_residency_us" 2>/dev/null)
+  _p=$(cat "$SD_DBG/pmc_core/slp_s0_residency_usec" 2>/dev/null)
+  echo "${_l:--} ${_p:--}"
+}
+
+# "+N ms" between two sd_s0ix values, or "n/a". awk: the microsecond counters pass 2^31 after 36 min, beyond
+# mksh's 32-bit arithmetic.
+sd_delta_ms() {
+  case "$1$2" in *-*) echo "n/a" ;; *) awk -v a="$1" -v b="$2" 'BEGIN { printf "+%d ms\n", (b - a) / 1000 }' ;; esac
 }
 
 # "name active_for_ms total_ms prevent_suspend_ms" for each wakeup source active now (active_since is non-zero).
@@ -81,10 +99,22 @@ while :; do
   [ -n "$sd_w" ] || sd_w=$sd_state
   sd_t=$(sd_now)
   if [ "$sd_w" != Awake ] && [ "$sd_state" = Awake ]; then
-    sd_off=$sd_t; sd_s0=$(sd_suspends); sd_next=$SD_FIRST; sd_dumps=0
+    sd_off=$sd_t; sd_s0=$(sd_suspends); sd_next=$SD_FIRST; sd_dumps=0; sd_r0=$(sd_s0ix)
     sd_log "screen off ($sd_w); kernel suspends so far: $sd_s0"
   elif [ "$sd_w" = Awake ] && [ "$sd_state" != Awake ]; then
-    sd_log "screen on after $((sd_t - sd_off)) s off; kernel suspends meanwhile: $(( $(sd_suspends) - sd_s0 ))"
+    sd_n=$(( $(sd_suspends) - sd_s0 ))
+    sd_log "screen on after $((sd_t - sd_off)) s off; kernel suspends meanwhile: $sd_n"
+    set -- ${sd_r0:-- -} $(sd_s0ix)
+    sd_lpit=$(sd_delta_ms "$1" "$3"); sd_slp=$(sd_delta_ms "$2" "$4")
+    sd_log "S0ix meanwhile: LPIT system residency $sd_lpit, pmc_core SLP_S0 $sd_slp"
+    if [ "$sd_n" -gt 0 ] && { [ "$sd_lpit" = "+0 ms" ] || [ "$sd_slp" = "+0 ms" ]; }; then
+      sd_log "suspended without reaching S0ix; pmc_core substate requirements (IP blocks not ready keep the SoC out):"
+      if [ -r "$SD_DBG/pmc_core/substate_requirements" ]; then
+        head -n 120 "$SD_DBG/pmc_core/substate_requirements" >> "$SD_OUT" 2>&1
+      else
+        echo "  (no $SD_DBG/pmc_core/substate_requirements)" >> "$SD_OUT"
+      fi
+    fi
   elif [ "$sd_w" != Awake ] && [ "$sd_dumps" -lt "$SD_MAX" ] && [ $((sd_t - sd_off)) -ge "$sd_next" ]; then
     if [ "$(sd_suspends)" = "$sd_s0" ]; then
       sd_dump "screen off $((sd_t - sd_off)) s, no kernel suspend yet"
