@@ -177,11 +177,28 @@ gbos_modopts() {
   log "hwdetect: configured modprobe options from MODOPTS"
 }
 
+# Module names whose "alias dmi*" pattern matches this machine's DMI modalias. Busybox modprobe cuts both the
+# modalias and the alias pattern at the first ".", so "dmi:bvnDellInc.:..." never matched and DMI-only drivers
+# (dell-laptop, dell-pc, samsung-laptop) never loaded (Latitude 7320, boot 47). Matched here as a glob instead.
+gbos_dmi_modules() {
+  _dmi=$(cat ${GBOS_SYSFS_ROOT:-/sys}/class/dmi/id/modalias 2>/dev/null)
+  [ -n "$_dmi" ] || return 0
+  awk -v s="$_dmi" '
+    $1 == "alias" && substr($2, 1, 3) == "dmi" {
+      p = ""
+      for (i = 1; i <= length($2); i++) {
+        c = substr($2, i, 1)
+        if (c == "*") p = p ".*"; else if (c ~ /[A-Za-z0-9:_ -]/) p = p c; else p = p "[" c "]"
+      }
+      if (s ~ ("^" p "$")) print $3
+    }' ${GBOS_MODALIAS:-/lib/modules/$(uname -r)/modules.alias} 2>/dev/null | sort -u
+}
+
 # One coldplug pass: all modaliases, de-duplicated, to a single modprobe (it reads modules.alias once).
 gbos_coldplug_pass() {
   gbos_load_tps68470_children || return 1
-  find /sys/devices -name modalias 2>/dev/null | xargs cat 2>/dev/null | sort -u \
-    | xargs modprobe -a -q 2>/dev/null
+  { find /sys/devices -name modalias 2>/dev/null | xargs cat 2>/dev/null | grep -v '^dmi:'; gbos_dmi_modules; } \
+    | sort -u | xargs modprobe -a -q 2>/dev/null
   gbos_load_ipu6_isys
 }
 

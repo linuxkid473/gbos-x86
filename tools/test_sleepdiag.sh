@@ -8,7 +8,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT HUP INT TERM
 fail() { echo "FAIL: $*" >&2; [ -f "$T/out" ] && sed 's/^/  | /' "$T/out" >&2; exit 1; }
 
-mkdir -p "$T/bin" "$T/sys/power/suspend_stats" "$T/sys/class/wakeup/wakeup0" "$T/sys/class/wakeup/wakeup1" "$T/tmp"
+mkdir -p "$T/bin" "$T/sys/power/suspend_stats" "$T/sys/devices/system/cpu/cpuidle" "$T/dbg/pmc_core" "$T/sys/class/wakeup/wakeup0" "$T/sys/class/wakeup/wakeup1" "$T/tmp"
 echo 0 > "$T/sys/power/suspend_stats/success"; echo 0 > "$T/sys/power/suspend_stats/fail"
 echo ec_dev > "$T/sys/class/wakeup/wakeup0/name"; echo 0 > "$T/sys/class/wakeup/wakeup0/active_since"
 echo eventpoll > "$T/sys/class/wakeup/wakeup1/name"; echo 4200 > "$T/sys/class/wakeup/wakeup1/active_since"
@@ -26,6 +26,8 @@ n=\$(cat "$T/poll")
 set -- \$(sed -n "\$((n + 1))p" "$T/timeline")
 echo "\$2 0.00" > "$T/uptime"
 [ -n "\${3:-}" ] && echo "\$3" > "$T/sys/power/suspend_stats/success"
+[ -n "\${4:-}" ] && echo "\$4" > "$T/sys/devices/system/cpu/cpuidle/low_power_idle_system_residency_us"
+[ -n "\${5:-}" ] && echo "\$5" > "$T/dbg/pmc_core/slp_s0_residency_usec"
 case "\$svc" in
   power)
     echo "POWER MANAGER (dumpsys power)"
@@ -51,7 +53,8 @@ chmod +x "$T/bin/sleep" "$T/bin/dumpsys"
 
 run() {
   echo 0 > "$T/poll"; : > "$T/out"; echo 0 > "$T/sys/power/suspend_stats/success"
-  PATH="$T/bin:$PATH" GBOS_SYSFS_ROOT="$T/sys" GBOS_PROC_UPTIME="$T/uptime" GBOS_SLEEP_TMP="$T/tmp" \
+  echo 0 > "$T/sys/devices/system/cpu/cpuidle/low_power_idle_system_residency_us"; echo 0 > "$T/dbg/pmc_core/slp_s0_residency_usec"
+  PATH="$T/bin:$PATH" GBOS_SYSFS_ROOT="$T/sys" GBOS_DEBUGFS="$T/dbg" GBOS_SLEEP_NO_MOUNT=1 GBOS_PROC_UPTIME="$T/uptime" GBOS_SLEEP_TMP="$T/tmp" \
     GBOS_SLEEP_FIRST=60 GBOS_SLEEP_EVERY=300 GBOS_SLEEP_MAX_DUMPS=2 GBOS_SLEEP_LOOPS=$(wc -l < "$T/timeline") \
     sh "$ROOT/usb/sleepdiag.sh" "$T/out"
 }
@@ -93,6 +96,35 @@ EOF
 run
 grep -q -- "----" "$T/out" && fail "recorded although the kernel suspended"
 grep -q "screen on after 800 s off; kernel suspends meanwhile: 1" "$T/out" || fail "suspend counted"
+grep -q "S0ix meanwhile: LPIT system residency +0 ms, pmc_core SLP_S0 +0 ms" "$T/out" || fail "no residency"
+grep -q "suspended without reaching S0ix" "$T/out" || fail "no-S0ix warning"
+grep -q "no $T/dbg/pmc_core/substate_requirements" "$T/out" || fail "missing requirements file noted"
+
+# 2b) suspended with S0ix (counters past 2^31 us: mksh's 32-bit arithmetic): residency reported, no warning
+printf 'Name\tLPM\nPMC0:SPI\tRequired\n' > "$T/dbg/pmc_core/substate_requirements"
+cat > "$T/timeline" <<'EOF2'
+Awake 90 0 2100000000 2100000000
+Dozing 100 0 2100000000 2100000000
+Dozing 170 1 2100000000 2100000000
+Awake 4000 1 5700000000 5600500000
+EOF2
+run
+grep -q "S0ix meanwhile: LPIT system residency +3600000 ms, pmc_core SLP_S0 +3500500 ms" "$T/out" || fail "residency deltas"
+grep -q "suspended without reaching S0ix" "$T/out" && fail "warning although S0ix was reached"
+
+# 2c) S0ix not reached, requirements recorded; no pmc_core counter = n/a
+rm -f "$T/dbg/pmc_core/slp_s0_residency_usec"
+cat > "$T/timeline" <<'EOF2'
+Awake 90 0 500
+Dozing 100 0 500
+Awake 900 2 500
+EOF2
+echo 0 > "$T/sys/devices/system/cpu/cpuidle/low_power_idle_system_residency_us"
+echo 0 > "$T/poll"; : > "$T/out"; echo 0 > "$T/sys/power/suspend_stats/success"
+PATH="$T/bin:$PATH" GBOS_SYSFS_ROOT="$T/sys" GBOS_DEBUGFS="$T/dbg" GBOS_SLEEP_NO_MOUNT=1 GBOS_PROC_UPTIME="$T/uptime" GBOS_SLEEP_TMP="$T/tmp" \
+  GBOS_SLEEP_LOOPS=3 sh "$ROOT/usb/sleepdiag.sh" "$T/out"
+grep -q "S0ix meanwhile: LPIT system residency +0 ms, pmc_core SLP_S0 n/a" "$T/out" || fail "n/a counter"
+grep -q "PMC0:SPI" "$T/out" || fail "substate requirements not recorded"
 
 # 3) wiring
 grep -q 'service gbos_sleepdiag /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstall/gbos/logs/boot-$N/sleep.txt' "$ROOT/usb/hook.sh" || fail "hook service"
