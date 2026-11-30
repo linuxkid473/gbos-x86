@@ -594,10 +594,10 @@ if [ -f $G/bootdisk.img ]; then
   log "hook: bootdisk on loop6 ($_bdi): $(ls /sys/class/block | grep loop6p | tr '\n' ' ')"
 fi
 
-# SKIP_SETUP in gbos.cfg: 1 masks the SetupWizard APK directories so Android skips initial setup and launches Desktop directly
-# (no Google account is added, so features that need one, such as phone pairing, stay off); 0 (the gbos.cfg default) runs Google's
+# SKIP_SETUP in gbos.cfg: 1 (the default) masks the SetupWizard APK directories so Android skips initial setup and launches Desktop directly
+# (no Google account is added, so features that need one, such as phone pairing, stay off); 0 runs Google's
 # SetupWizard. The masking was made unconditional in 9ab314c, which left SKIP_SETUP=0 without any effect; restored here.
-# A gbos.cfg without the line keeps the old behaviour (skip).
+# A gbos.cfg without the line keeps the old behaviour (skip), and gbos.cfg ships SKIP_SETUP=1.
 if [ "${SKIP_SETUP:-1}" != 0 ]; then
   mkdir -p /tmp/empty_suw
   for suw_dir in /new/product/priv-app/*SetupWizard* /new/system_ext/priv-app/*SetupWizard* /new/product/priv-app/*setupwizard* /new/system_ext/priv-app/*setupwizard*; do
