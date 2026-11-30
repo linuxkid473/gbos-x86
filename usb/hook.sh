@@ -753,6 +753,25 @@ on property:sys.gbos86.sysupdate=*
   fi
 }
 
+# Bundled third-party APKs (gbos/apps/*.apk, usb/apps_install.sh): install them with pm at boot_completed when the
+# folder holds any apk. Root init service (explicit seclabel; init refuses a service without one), oneshot/disabled,
+# started from the on property:sys.boot_completed=1 block below. No "$" in these .rc lines (init reads it as a property).
+gbos_apps_rc() {
+  GBOS_APPS_RC=; GBOS_APPS_START=
+  [ -f "$G/apps_install.sh" ] || return 0
+  set -- "$G/apps"/*.apk
+  [ -e "$1" ] || return 0
+  GBOS_APPS_RC="service gbos_apps_install /postinstall/busybox sh /postinstall/gbos/apps_install.sh /postinstall/gbos $N
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+"
+  GBOS_APPS_START="    start gbos_apps_install"
+  log "hook: bundled apps install service queued ($(ls "$G/apps"/*.apk 2>/dev/null | wc -l | tr -d ' ') apk)"
+}
+
 # Logcat to the stick: expose the USB volume inside Android at /postinstall, and overlay
 # /system/etc/init with a copy plus gbos.rc (a logcat service writing to this boot's log dir).
 # "vid:pid" (lower-case hex, as in Android's IDC file names) of every touchpad that is not on USB, from /proc/bus/input/devices.
@@ -948,6 +967,7 @@ fi
   fi
   gbos_tablet_mode_config
   gbos_sysupdate_rc
+  gbos_apps_rc
   FPRC=
   if [ "${FINGERPRINT:-1}" != 0 ]; then
     if [ -x "$G/gbos_fp" ]; then
@@ -1064,6 +1084,8 @@ $GBOS_TABLET_MODE_SERVICE
 
 $GBOS_SYSUPDATE_RC
 
+$GBOS_APPS_RC
+
 # Capture camera probe state as soon as Android finishes booting.
 service gbos_cameradiag /system/bin/sh -c ". /postinstall/gbos/hwdetect.sh; ( date; gbos_report_camera_bus_devices; gbos_report_camera_media_graph; gbos_report_camera_debug ) > /postinstall/gbos/logs/boot-$N/camera.txt 2>&1"
     user root
@@ -1115,6 +1137,7 @@ $GBOS_KVM_TRACE_STOP
 $GBOS_SLEEPDIAG_START
 $GBOS_TABLET_MODE_START
 $GBOS_SYSUPDATE_START
+$GBOS_APPS_START
 $GBOS_SENSOR_TRIAL_START
     start gbos_cameradiag
 $GBOS_CAMERA_CAPTURE_START
@@ -1278,6 +1301,12 @@ on early-init
     # /dev/ashmem, which needs the Rust ashmem driver. Force memfd (kernel/ashmem_shim answers
     # the ashmem ioctls on memfd).
     setprop sys.use_memfd true
+    # Google's product/etc/build.prop sets remote_provisioning.{tee,strongbox}.rkp_only=1: keystore2 then fails every key
+    # generation with an attestation challenge ("Trying to get IRPC name" / HARDWARE_TYPE_UNAVAILABLE: the RKP HAL is hidden
+    # with Trusty). With 0 it falls back to the KeyMint's own attestation key (km_compat's software one): attested keys
+    # generate, with a software-rooted chain that remote verifiers (e.g. the phone side of phone mirroring) still reject.
+    setprop remote_provisioning.tee.rkp_only 0
+    setprop remote_provisioning.strongbox.rkp_only 0
 on init && property:trusty.security_vm.enabled=1
     setprop desktop.security_vm.vm_image /system_ext/etc/vm/trusty_vm/desktop_trusty_ext_boot_signed.elf
     setprop trusty.security_vm.vm_cid 200

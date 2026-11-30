@@ -89,7 +89,7 @@ echo "== assembling files ($BUILD_TYPE mode)"
 cp "$U/out/BOOTX64.EFI" "$STAGE/efi/EFI/BOOT/BOOTX64.EFI"
 cp "$U/out/BOOTX64.EFI" "$STAGE/gbos/EFI/BOOT/BOOTX64.EFI"
 G="$STAGE/gbos/gbos"
-for f in hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh sleepdiag.sh mask_vendor_modules.sh install.sh apex_patch.sh gbos.cfg crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk Add-gbOS-to-Windows-BootMenu.bat; do
+for f in hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh sleepdiag.sh mask_vendor_modules.sh install.sh apex_patch.sh gbos.cfg crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk apps_install.sh Add-gbOS-to-Windows-BootMenu.bat; do
   [ -f "$U/$f" ] && cp "$U/$f" "$G/$f"
 done
 if [ -n "${GBOS_SENSOR_PAYLOAD:-}" ]; then
@@ -99,6 +99,8 @@ fi
 for d in firmware patched audio installer kmod modules surface ksu thermal display; do cp -R "$U/$d" "$G/$d"; done
 # Stage0 screen reader (Speakup + espeakup, usb/a11y/, filled by tools/fetch_a11y_tools.sh): only used when booting the stick.
 [ -d "$U/a11y/bin" ] && cp -R "$U/a11y" "$G/a11y"
+# Bundled third-party APKs (usb/apps/*.apk, installed by hook.sh at boot_completed): optional.
+if [ -d "$U/apps" ]; then cp -R "$U/apps" "$G/apps"; echo "   bundled apps included ($(ls "$U/apps"/*.apk 2>/dev/null | wc -l | tr -d ' ') apk)"; fi
 # Camera calibration (colour matrices and lens shading extracted from the Windows tuning files with
 # tools/extract_aiqb_ccm.py): proprietary, so never in git. Put it in usb/camera/ (gitignored) to include it;
 # without it both cameras work, with generic colour.
