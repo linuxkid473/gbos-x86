@@ -59,6 +59,7 @@ struct goodix {
 	uint8_t config[26];
 	char fw_version[9];
 	bool delete_blocked;	/* a delete removed some other template too: no more deletes while this process runs */
+	int64_t slept_ref;	/* goodix_slept_ns() when the sensor was opened */
 };
 
 struct goodix_usb_bulk {
@@ -91,6 +92,34 @@ static inline void goodix_clear_cancel(struct goodix *s)
 static inline bool goodix_cancel_requested(struct goodix *s)
 {
 	return __atomic_load_n(&s->cancel, __ATOMIC_ACQUIRE);
+}
+
+/*
+ * Boot-49: a capture armed on the lock screen before s2idle never reported anything after the wake (no touch event,
+ * the cancel's e0:00 not acknowledged); the sensor loses the armed capture in S0ix while the usbfs fd stays open
+ * (no USB disconnect). A system sleep shows as CLOCK_BOOTTIME running ahead of CLOCK_MONOTONIC, which stops while
+ * suspended: a finger wait that sees the gap grow by GOODIX_SLEPT_MIN_NS since the open ends with GOODIX_SLEPT, and
+ * the caller reopens the sensor (goodix_reopen_after_sleep) and arms the capture again.
+ */
+#define GOODIX_SLEPT (-116)		/* -ESTALE: the system slept since the sensor was opened */
+#ifndef GOODIX_SLEPT_MIN_NS
+#define GOODIX_SLEPT_MIN_NS 1000000000LL
+#endif
+#ifndef GOODIX_SLEPT_NS
+static inline int64_t goodix_slept_ns_now(void)
+{
+	struct timespec b, m;
+
+	if (clock_gettime(CLOCK_BOOTTIME, &b) < 0 || clock_gettime(CLOCK_MONOTONIC, &m) < 0)
+		return 0;
+	return ((int64_t)b.tv_sec - m.tv_sec) * 1000000000LL + (b.tv_nsec - m.tv_nsec);
+}
+#define GOODIX_SLEPT_NS() goodix_slept_ns_now()
+#endif
+
+static inline bool goodix_slept_since_open(struct goodix *s)
+{
+	return GOODIX_SLEPT_NS() - s->slept_ref >= GOODIX_SLEPT_MIN_NS;
 }
 
 static inline int goodix_bulk(struct goodix *s, unsigned int ep, void *data,
@@ -184,6 +213,11 @@ static inline int goodix_receive(struct goodix *s, struct goodix_packet *packet,
 				timeout = 1;
 		}
 		n = goodix_bulk(s, GOODIX_EP_IN, buffer, (unsigned int)buffer_size, timeout);
+		if (cancellable && n < 0 && goodix_slept_since_open(s)) {
+			s->need_reset = true;
+			GOODIX_LOGI("the system slept while the sensor waited for a finger (read %d): re-arming", n);
+			return GOODIX_SLEPT;
+		}
 		if (n == -ETIMEDOUT && cancellable)
 			continue;
 		if (n < 0) {
@@ -414,6 +448,7 @@ static inline int goodix_open_once(struct goodix *s)
 			    s->fw_version, (unsigned int)response.data[1]);
 	else
 		GOODIX_LOGI("Goodix 27c6:6384 firmware %.8s ready", s->fw_version);
+	s->slept_ref = GOODIX_SLEPT_NS();
 	return 0;
 fail:
 	/* the framework cancelled while an uncancellable command timed out: report the cancel (goodix_close clears it) */
@@ -451,6 +486,14 @@ static inline int goodix_open(struct goodix *s)
 	if (r == 0)
 		GOODIX_LOGI("Goodix sensor answered after the reopen");
 	return r;
+}
+
+/* After GOODIX_SLEPT: drop the dead capture, reopen (goodix_open pauses and retries if the woken sensor drops the
+ * first command) and let the caller arm a new capture. */
+static inline int goodix_reopen_after_sleep(struct goodix *s)
+{
+	goodix_close(s);
+	return goodix_open(s);
 }
 
 static inline void goodix_emit(const struct goodix_ev *ev, int kind, int value)
