@@ -594,13 +594,20 @@ if [ -f $G/bootdisk.img ]; then
   log "hook: bootdisk on loop6 ($_bdi): $(ls /sys/class/block | grep loop6p | tr '\n' ' ')"
 fi
 
-# Mask SetupWizard APK directories so Android skips initial setup and launches Desktop directly
-mkdir -p /tmp/empty_suw
-for suw_dir in /new/product/priv-app/*SetupWizard* /new/system_ext/priv-app/*SetupWizard* /new/product/priv-app/*setupwizard* /new/system_ext/priv-app/*setupwizard*; do
-  if [ -d "$suw_dir" ]; then
-    mount --bind /tmp/empty_suw "$suw_dir" && log "hook: masked $suw_dir with empty dir"
-  fi
-done
+# SKIP_SETUP in gbos.cfg: 1 masks the SetupWizard APK directories so Android skips initial setup and launches Desktop directly
+# (no Google account is added, so features that need one, such as phone pairing, stay off); 0 (the gbos.cfg default) runs Google's
+# SetupWizard. The masking was made unconditional in 9ab314c, which left SKIP_SETUP=0 without any effect; restored here.
+# A gbos.cfg without the line keeps the old behaviour (skip).
+if [ "${SKIP_SETUP:-1}" != 0 ]; then
+  mkdir -p /tmp/empty_suw
+  for suw_dir in /new/product/priv-app/*SetupWizard* /new/system_ext/priv-app/*SetupWizard* /new/product/priv-app/*setupwizard* /new/system_ext/priv-app/*setupwizard*; do
+    if [ -d "$suw_dir" ]; then
+      mount --bind /tmp/empty_suw "$suw_dir" && log "hook: masked $suw_dir with empty dir"
+    fi
+  done
+else
+  log "hook: SKIP_SETUP=0, Google's SetupWizard runs"
+fi
 
 # Fake crossystem (no ChromeOS firmware on this laptop)
 [ -f $G/crossystem ] && mount --bind $G/crossystem /new/vendor/bin/crossystem && log "hook: crossystem faked"
@@ -874,6 +881,8 @@ fi
   # The Trusty security VM never answers here (software KeyMint/Gatekeeper replace it) but spins one CPU core at 100%: stopped once
   # booted. TRUSTY_VM=1 in gbos.cfg keeps it running (for debugging).
   if [ "${TRUSTY_VM:-0}" = 1 ]; then TRUSTYSTOP="# gbos: Trusty VM kept (TRUSTY_VM=1)"; else TRUSTYSTOP="stop trusty_security_protected_vm_launcher"; fi
+  # gbos_skip_setup marks setup as done (user_setup_complete, device_provisioned, ro.setupwizard.mode=DISABLED): only with SKIP_SETUP=1.
+  if [ "${SKIP_SETUP:-1}" != 0 ]; then SKIPSETUP_START="    start gbos_skip_setup"; else SKIPSETUP_START="    # gbos: SetupWizard runs (SKIP_SETUP=0)"; fi
   # The Surface sleep guard is a daemon and must not be restarted on other laptops. The Latitude camera bridge is opt-in.
   if grep -qi 'Surface' /sys/class/dmi/id/product_name 2>/dev/null; then
     SURFACESTART="start gbos_camera
@@ -1089,7 +1098,7 @@ $GBOS_KVM_TRACE_STOP
     write /sys/devices/system/cpu/cpu2/cpufreq/scaling_governor performance
     write /sys/devices/system/cpu/cpu3/cpufreq/scaling_governor performance
     $TRUSTYSTOP
-    start gbos_skip_setup
+$SKIPSETUP_START
     start gbos_optimize
     start gbos_sensordiag
 $GBOS_TABLET_MODE_START
