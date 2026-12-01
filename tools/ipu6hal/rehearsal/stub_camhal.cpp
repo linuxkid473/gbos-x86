@@ -23,7 +23,7 @@ static bool g_enh_set;
 Parameters::Parameters() {}
 Parameters::~Parameters() {}
 int Parameters::getExposureTime(int64_t& e) const { e = 12345; return 0; }
-int Parameters::getSensitivityIso(int& i) const { i = 400; return 0; }
+int Parameters::getSensitivityIso(int& i) const { i = getenv("STUB_ISO") ? atoi(getenv("STUB_ISO")) : 400; return 0; }
 int Parameters::getFrameRate(float& f) const { f = 30.0f; return 0; }
 int Parameters::getAeState(camera_ae_state_t& s) const { s = seq - g_start < 5 ? AE_STATE_NOT_CONVERGED : AE_STATE_CONVERGED; return 0; }
 int Parameters::getAwbState(camera_awb_state_t& s) const { s = AWB_STATE_CONVERGED; return 0; }
