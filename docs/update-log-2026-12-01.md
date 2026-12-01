@@ -10,8 +10,8 @@ into the main version of gbOS86. Most of it helps that laptop, and some of it he
 - **Brightness slider** in the camera app: you can make a photo lighter or darker before taking it.
 - **Fewer coloured spots and less "grain"** in photos taken in a dim room.
 - **Skin and warm colours look right** again (they used to look a bit green indoors).
-- **Camera effects** (like background blur in video calls) now work without the special chip
-  this laptop doesn't have.
+- **Camera effects** (like background blur in video calls) are set up to work without the special
+  chip this laptop doesn't have (not tried on the laptop yet).
 
 ## Tablet and keyboard
 - **The on-screen keyboard appears again** when the keyboard is taken off.
@@ -54,3 +54,5 @@ into the main version of gbOS86. Most of it helps that laptop, and some of it he
 - Downloads can be resumed: a file that is already there and correct is not downloaded again.
 - Many of these changes were tested on the Latitude 7320. Others (Dell features on other Dells,
   USB-C, external-screen protection) are built and tested on the computer only, not yet on every laptop.
+
+Next: [the second update of the same day](update-log-2026-12-01-2.md).
