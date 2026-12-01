@@ -327,7 +327,41 @@ public:
 				controls[&controls::AfWindows] = ControlInfo(Rectangle{}, Rectangle(max_), Rectangle{});
 			}
 		}
+		acceptIgnoredControls(controls);
 		controlInfo_ = ControlInfoMap(std::move(controls), controls::controls);
+	}
+
+	/*
+	 * Google's Android adapter (camera_device.cpp) sets these on every request whenever
+	 * Android's request carries the key, declared or not, and libcamera logs each rejected
+	 * one as an error: 14 lines per frame, ~7,400 per boot on the Latitude 7320 (NVMe
+	 * boot-1), pushing real lines out of the rotated logs. Declared here and ignored
+	 * (takeControls reads only what the bridge takes), with values that keep what the
+	 * adapter advertises unchanged (camera_capabilities.cpp): ScalerCrop min = max = the
+	 * full frame (max digital zoom stays 1.0; the crop template becomes the full frame
+	 * instead of 0,0,0,0), and single-value lists for the four controls it turns into mode
+	 * lists (test pattern OFF, 3A AUTO, face detection OFF, noise reduction OFF: as when
+	 * undeclared). The others are not read by the capability code.
+	 */
+	void acceptIgnoredControls(ControlInfoMap::Map &controls)
+	{
+		auto one = [](ControlValue v) {
+			return ControlInfo(Span<const ControlValue>(&v, 1), v);
+		};
+		controls[&controls::ScalerCrop] = ControlInfo(Rectangle(max_), Rectangle(max_), Rectangle(max_));
+		controls[&controls::Mode3A] = one(ControlValue(static_cast<uint8_t>(controls::Mode3AAuto)));
+		controls[&controls::draft::TestPatternMode] = one(ControlValue(int32_t(controls::draft::TestPatternModeOff)));
+		controls[&controls::draft::FaceDetectMode] = one(ControlValue(int32_t(controls::draft::FaceDetectModeOff)));
+		controls[&controls::draft::NoiseReductionMode] = one(ControlValue(int32_t(controls::draft::NoiseReductionModeOff)));
+		controls[&controls::draft::AeAntiBandingMode] = ControlInfo(int32_t(0), int32_t(3), int32_t(3));
+		controls[&controls::draft::ColorCorrectionMode] = ControlInfo(int32_t(0), int32_t(2), int32_t(1));
+		controls[&controls::draft::ColorCorrectionGains] = ControlInfo(0.0f, 32.0f, 1.0f);
+		controls[&controls::ColourCorrectionMatrix] = ControlInfo(-16.0f, 16.0f, 0.0f);
+		controls[&controls::draft::TonemapMode] = ControlInfo(int32_t(0), int32_t(4), int32_t(1));
+		controls[&controls::draft::TonemapCurveRed] = ControlInfo(0.0f, 1.0f, 0.0f);
+		controls[&controls::draft::TonemapCurveGreen] = ControlInfo(0.0f, 1.0f, 0.0f);
+		controls[&controls::draft::TonemapCurveBlue] = ControlInfo(0.0f, 1.0f, 0.0f);
+		controls[&controls::draft::EdgeMode] = ControlInfo(int32_t(0), int32_t(3), int32_t(1));
 	}
 
 	~GbosIpu6CameraData()
