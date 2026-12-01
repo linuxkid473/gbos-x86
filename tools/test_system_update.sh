@@ -35,7 +35,7 @@ _l1=$(grep -n '^\[ \$FROM = nvme \] && MODE=boot$' "$ROOT/usb/stage0_init.sh" | 
 _l2=$(grep -n 'GBOS_SYSUPDATE_RAN' "$ROOT/usb/stage0_init.sh" | tail -n 1 | cut -d: -f1)
 _l3=$(grep -n '^if \[ "\$HWDETECT" != 0 \]' "$ROOT/usb/stage0_init.sh" | cut -d: -f1)
 check "stage0_init.sh fallback hook sits after FROM/MODE and before hwdetect" "[ -n '$_l1' ] && [ -n '$_l2' ] && [ -n '$_l3' ] && [ $_l1 -lt ${_l2:-0} ] && [ ${_l2:-0} -lt ${_l3:-0} ]"
-check "install.sh ships sysupdate.sh, sysupdate.pub and report.pub" "grep -q '^FILES=\".* sysupdate.sh sysupdate.pub report.pub\"' '$ROOT/usb/install.sh'"
+check "install.sh ships sysupdate.sh, sysupdate.pub and report.pub" "grep -Eq '^FILES=\".* sysupdate.sh sysupdate.pub report.pub( |\")' '$ROOT/usb/install.sh'"
 check "the repo's report.pub is the placeholder or a public key, never a private key" "! grep -q PRIVATE '$ROOT/usb/report.pub' && head -n 1 '$ROOT/usb/report.pub' | grep -qx 'gbos86-report-key 1'"
 for t in deploy_stick.sh make_gbos86_image.sh install_dualboot.sh; do check "tools/$t ships sysupdate.sh" "grep -q 'sysupdate.sh sysupdate.pub' '$ROOT/tools/$t'"; done
 check "the repo's sysupdate.pub is the placeholder or a public key, never a private key" "! grep -q PRIVATE '$ROOT/usb/sysupdate.pub'"
@@ -58,8 +58,15 @@ FP() { echo "Android/desktop_system/desktop:17/CL3B.TEST/$1:user/release-keys"; 
 mk_src() { # DIR BUILD TAG: a usb/-like source with install.sh's FILES/DIRS
   _s=$1/usb; rm -rf "$1"; mkdir -p "$_s/patched" "$_s/firmware/intel" "$_s/audio" "$_s/installer/bin" "$_s/kmod" "$_s/surface" "$_s/ksu" "$_s/out" "$1/lapis"
   cp "$ROOT/usb/install.sh" "$ROOT/usb/sysupdate.sh" "$ROOT/usb/early_patch.sh" "$ROOT/usb/hook.sh" "$_s/"
-  for f in stick_fat.sh optimize.sh aidiag.sh native_zygote.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh sleepdiag.sh mask_vendor_modules.sh apex_patch.sh; do echo "true # $3" > "$_s/$f"; done
-  for f in crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk; do echo "$f $3" > "$_s/$f"; done
+  # every other file and folder install.sh's FILES/DIRS name (read from it, so the fixture follows the real list): scripts are
+  # stubs that parse, the rest one-line placeholders; super.img/super.layout come from the tree (mk_tree).
+  for f in $(sed -n 's/^FILES="\(.*\)"$/\1/p' "$ROOT/usb/install.sh"); do
+    case $f in super.img|super.layout|install.sh|sysupdate.sh|early_patch.sh|hook.sh|sysupdate.pub|report.pub) continue;; esac
+    case $f in *.sh) echo "true # $3" > "$_s/$f";; *) echo "$f $3" > "$_s/$f";; esac
+  done
+  for d in $(sed -n 's/^DIRS="\(.*\)"$/\1/p' "$ROOT/usb/install.sh"); do
+    [ -d "$_s/$d" ] || { mkdir -p "$_s/$d"; echo "$d $3" > "$_s/$d/placeholder"; }
+  done
   cp "$PUB" "$_s/sysupdate.pub"; cp "$ROOT/usb/report.pub" "$_s/report.pub"
   printf '# gbOS86 patch manifest\n# build %s\n' "$(FP "$2")" > "$_s/patched/MANIFEST"
   echo "lib $3" > "$_s/patched/system.libz.so"
