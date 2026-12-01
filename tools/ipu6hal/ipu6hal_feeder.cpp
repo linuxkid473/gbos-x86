@@ -35,13 +35,17 @@
 // --release-links NAME does only that. The profiles set resetLinkRoute false, so the HAL never
 // touches the other camera's links.
 //
-//   ipu6hal_feeder [--idle-stop S] [--af continuous] [--enhance C,S] [--rotate 0|180]
+//   ipu6hal_feeder [--idle-stop S] [--af continuous] [--enhance C,S] [--lowlight LO,HI,EXTRA] [--rotate 0|180]
 //                  [--preview WxH[,WxH...]] [--still SPEC] [--settle N] [--active WxH] NAME [W H] CHANNEL
 //   ipu6hal_feeder --release-links NAME
 // --af continuous: continuous-video AF when the client sends no AF mode (v1 clients); also marks
 // the camera as having a focus motor. --active: the sensor's active array for AF regions when the
 // HAL's capability has none. --enhance C,S: the ISP's manual contrast and saturation
-// (-128..127, 0 = the tuning's own).
+// (-128..127, 0 = the tuning's own). --lowlight LO,HI,EXTRA: extra saturation in dim light, on top of
+// --enhance's: 0 at ISO LO and below, rising evenly to EXTRA at ISO HI and above. Intel's tuning fades
+// colour as the gain rises (Latitude 7320 front: chroma 8.5-9 at ISO 29, 3.2 at ISO 688 with the same
+// +20; HANDOFF 2026-12-01). Follows a smoothed ISO in steps of 5, at most once every 15 frames, so the
+// picture does not flicker; each change is logged.
 //
 // Prints "bridge active: ..." once it listens (the startup script waits for that line).
 //
@@ -106,6 +110,8 @@ static int g_rotate;
 static bool g_af_continuous;             // focus motor; continuous AF by default
 static bool g_enhance;
 static int g_contrast, g_saturation;
+static int g_ll_lo, g_ll_hi, g_ll_extra;  // --lowlight
+static int g_ll_applied;                  // extra saturation in effect now
 static int g_settle = 12;
 static camera_coordinate_system_t g_active = {0, 0, 0, 0};
 static float g_min_focus;
@@ -620,6 +626,25 @@ static camera_awb_mode_t hal_awb_mode(uint8_t android) {
 }
 
 // Every control in one Parameters: the HAL merges them, but AiqSetting resets an absent EV to 0.
+// --lowlight: the extra saturation for this smoothed ISO, in steps of 5. Returns true when it changed
+// (the caller then re-applies the parameters). At most one change every 15 frames.
+static bool lowlight_update(int iso, long frame) {
+    static float avg = 0;
+    static long last = -1000;
+    avg = avg > 0 ? avg * 0.9f + iso * 0.1f : iso;
+    float t = (avg - g_ll_lo) / (float)(g_ll_hi - g_ll_lo);
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    int want = (int)(t * g_ll_extra / 5.0f + 0.5f) * 5;
+    if (want > g_ll_extra) want = g_ll_extra;
+    if (want == g_ll_applied || (abs(want - g_ll_applied) < 5 && want != 0 && want != g_ll_extra) || frame - last < 15)
+        return false;
+    LOG("low light: ISO %d (smoothed %.0f) -> saturation %+d (%+d extra), frame %ld", iso, avg,
+        std::clamp(g_saturation + want, -128, 127), want, frame);
+    g_ll_applied = want;
+    last = frame;
+    return true;
+}
+
 static int apply_controls(void) {
     Parameters p;
     uint8_t af = g_ctl.af_mode != 255 ? g_ctl.af_mode : (g_af_continuous ? 3 : 0);
@@ -659,12 +684,12 @@ static int apply_controls(void) {
     if (g_enhance) {
         camera_image_enhancement_t e = {};
         e.contrast = g_contrast;
-        e.saturation = g_saturation;
+        e.saturation = std::clamp(g_saturation + g_ll_applied, -128, 127);
         p.setImageEnhancement(e);
     }
     int ret = camera_set_parameters(g_id, p);
     if (ret) LOG("set_parameters (AF mode %d, AE mode %d, contrast %d, saturation %d): %d", af, g_ctl.ae_mode,
-                 g_contrast, g_saturation, ret);
+                 g_contrast, g_saturation + g_ll_applied, ret);
     return ret;
 }
 
@@ -828,7 +853,16 @@ int main(int argc, char** argv) {
                 LOG("bad --enhance %s (want CONTRAST,SATURATION, each -128..127)", argv[a + 1]);
                 return 1;
             }
-            g_enhance = g_contrast || g_saturation;
+            g_enhance = g_contrast || g_saturation || g_ll_extra;
+            a += 2;
+        }
+        else if (argc > a + 1 && !strcmp(argv[a], "--lowlight")) {
+            if (sscanf(argv[a + 1], "%d,%d,%d", &g_ll_lo, &g_ll_hi, &g_ll_extra) != 3 || g_ll_lo < 0 ||
+                g_ll_hi <= g_ll_lo || g_ll_extra < 0 || g_ll_extra > 127) {
+                LOG("bad --lowlight %s (want LO,HI,EXTRA: ISO LO < HI, EXTRA 0..127)", argv[a + 1]);
+                return 1;
+            }
+            if (g_ll_extra) g_enhance = true;
             a += 2;
         }
         else break;
@@ -906,8 +940,10 @@ int main(int argc, char** argv) {
 
     Channel c;
     if (channel_open(c, chan)) return 1;
-    char enh[64] = "", sizes[96] = "";
+    char enh[128] = "", sizes[96] = "";
     if (g_enhance) snprintf(enh, sizeof(enh), ", contrast %+d, saturation %+d", g_contrast, g_saturation);
+    if (g_ll_extra) snprintf(enh + strlen(enh), sizeof(enh) - strlen(enh), ", low light up to %+d more (ISO %d-%d)",
+                             g_ll_extra, g_ll_lo, g_ll_hi);
     for (const Size& p : g_previews)
         snprintf(sizes + strlen(sizes), sizeof(sizes) - strlen(sizes), "%s%dx%d", sizes[0] ? "," : "", p.w, p.h);
     LOG("listening on @%s%s: camera %d (%s), preview %s, still %s, rotation %d, idle stop %d s, settle %d%s%s, active %dx%d",
@@ -986,6 +1022,7 @@ int main(int argc, char** argv) {
                 bool moving = false;
                 if (p.getExposureTime(exp) == 0 && exp > 0) f.base.exposure_us = (int32_t)exp;
                 if (p.getSensitivityIso(iso) == 0 && iso > 0) f.iso = iso, f.base.analogue_gain = iso / 100.0f;
+                if (g_ll_extra && iso > 0 && lowlight_update(iso, frames)) g_ctl.dirty = true;
                 if (p.getFrameRate(fps) == 0 && fps > 1) f.base.frame_duration_us = (int32_t)(1e6f / fps);
                 if (p.getAeState(ae) == 0) converged = ae == AE_STATE_CONVERGED;
                 if (converged) f.flags |= IPU6_CHANNEL_FRAME_AE_CONVERGED;

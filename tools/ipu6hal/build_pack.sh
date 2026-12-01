@@ -67,6 +67,10 @@ docker run --rm --network none -v "$I/out:/out" -v "$T:/tool:ro" -v "$ROOT/kerne
 	g++ $F -o /out/ipu6hal_feeder /tool/ipu6hal_feeder.cpp -L/out/prefix/lib -lcamhal -Wl,--allow-shlib-undefined
 	g++ $F -o /out/ipu6_capture_test /tool/ipu6_capture_test.cpp -L/out/prefix/lib -lcamhal -Wl,--allow-shlib-undefined'
 
+# 2b. The update-set copies (our own code only, never the tuning): usb/installer/ipu6hal/ holds the wrapper and the
+# feeder, which updates deliver; the launcher prefers them over the pack's (tools/test_ipu6hal_shipped.sh checks them).
+cp "$T/ipu6hal-camera.sh" "$I/out/ipu6hal_feeder" "$ROOT/usb/installer/ipu6hal/"
+
 # 3. The camera config (HAL config + our profiles + the Windows tuning and graph settings).
 echo "== camera config from $STORE"
 R=$MAIN/build/ipu6hal-root

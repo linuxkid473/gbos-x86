@@ -91,6 +91,11 @@ grep -q "contrast +40, saturation +20" front.log || fail "front log lacks the en
 grep -q "frame 60: luma p1 [0-9]* p50 [0-9]* p99 [0-9]*, chroma 77.3" front.log || fail "picture statistics at frame 60"
 ! grep -q "STUB enhancement" rear.log || fail "rear got an enhancement from a malformed value"
 grep -q "AF continuous" rear.log || fail "rear log lacks AF continuous"
+# Low light (default front 150,800,50; ISO 400 -> +20 extra on top of +20), none on the rear.
+grep -q "low light up to +50 more (ISO 150-800)" front.log || fail "front low-light default not passed"
+grep -q "low light: ISO 400 (smoothed 400) -> saturation +40 (+20 extra)" front.log || fail "front low-light step"
+grep -q "STUB enhancement contrast=40 saturation=40 sharpness=0" front.log || fail "front low-light saturation not applied"
+! grep -q "low light" rear.log || fail "rear got low light without a setting"
 grep -q "AF success, focus distance 2.50" rear.log || fail "rear AF state not logged"
 ! grep -q "AF local\|AF success" front.log || fail "front logged AF"
 # A HAL that refuses the still layout: stills off, preview still served, probe says no still.
@@ -100,6 +105,28 @@ i=0; while ! grep -q "^bridge active:" refuse.log && [ $i -lt 30 ]; do sleep 0.2
 ./client camera2 20 v2 1440 1080 2560 1920 | grep -q "^PASS" || fail "preview after a refused still layout"
 grep -q "REFUSED by the HAL" refuse.log || fail "refusal not logged"
 kill $XP; wait $XP 2>/dev/null || true
+for d in proc sys dev; do umount /data/local/tmp/ipu6root/$d; done
+rm -rf /data/local/tmp/ipu6root
+# Update-set copy: wrapper + feeder in installer/ipu6hal/, root.tgz and the PSYS driver from the pack (GBOS_IPU6HAL_PACK).
+S=/postinstall/gbos/installer/ipu6hal; mkdir -p $S; cp /tool/ipu6hal-camera.sh ipu6hal_feeder $S/
+printf "CAMERA_INTEL_ENHANCE_FRONT=40,20\nCAMERA_INTEL_LOWLIGHT_REAR=200,1000,30\n" > /work/gbos.cfg
+GBOS_IPU6HAL_PACK=$D sh $S/ipu6hal-camera.sh --prepare > sprep.log 2>&1 || { cat sprep.log; fail "shipped prepare"; }
+grep -q "feeder from $S (update set)" sprep.log || { cat sprep.log; fail "shipped feeder not copied into the root"; }
+cmp -s $S/ipu6hal_feeder /data/local/tmp/ipu6root/usr/bin/ipu6hal_feeder || fail "root feeder differs from the shipped one"
+# Bright scene: ISO 100, no extra saturation.
+STUB_ISO=100 STUB_CAMERA=ov5675-uf GBOS_IPU6HAL_PACK=$D sh $S/ipu6hal-camera.sh --idle-stop 2 /dev/media0 channel:camera3 > bright.log 2>&1 & BP=$!
+i=0; while ! grep -q "^bridge active:" bright.log && [ $i -lt 30 ]; do sleep 0.2; i=$((i + 1)); done
+./client camera3 40 | grep -q "^PASS" || fail "bright frames"
+! grep -q "low light:" bright.log || fail "extra saturation in bright light"
+grep -q "STUB enhancement contrast=40 saturation=20 " bright.log || fail "bright: base enhancement"
+kill $BP; wait $BP 2>/dev/null || true
+# Dark rear with its own setting: ISO 1600 -> the full +30 (no --enhance on the rear: base 0).
+STUB_ISO=1600 STUB_CAMERA=ov8856-uf GBOS_IPU6HAL_PACK=$D sh $S/ipu6hal-camera.sh --sensor ov8856 --idle-stop 2 /dev/media0 channel:camera4 > dark.log 2>&1 & DP=$!
+i=0; while ! grep -q "^bridge active:" dark.log && [ $i -lt 30 ]; do sleep 0.2; i=$((i + 1)); done
+./client camera4 40 | grep -q "^PASS" || fail "dark rear frames"
+grep -q "low light: ISO 1600 (smoothed 1600) -> saturation +30 (+30 extra)" dark.log || { cat dark.log | grep -v ^STUB; fail "dark rear low light"; }
+grep -q "STUB enhancement contrast=0 saturation=30 " dark.log || fail "dark rear saturation not applied"
+kill $DP; wait $DP 2>/dev/null || true
 for d in proc sys dev; do umount /data/local/tmp/ipu6root/$d; done
 echo "--- front"; grep -v "^STUB" front.log; echo "--- rear"; grep -v "^STUB" rear.log
 echo IPU6HAL_REHEARSAL_PASS
