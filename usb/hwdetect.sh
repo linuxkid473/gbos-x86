@@ -275,14 +275,85 @@ gbos_coldplug() {
 }
 
 # Give drivers time to finish probing and pull their firmware (Wi-Fi, Bluetooth, audio DSP).
+# --- device wait (tested by tools/test_wait_devices.sh) ---
+# Which device classes this machine really has, so gbos_wait_devices waits only for those. Until 2026-12-01 it waited until
+# Wi-Fi, Bluetooth AND sound had all appeared: a machine without one of them, or whose Wi-Fi card failed to start, lost the full
+# wait twice per boot (5 s in stage0, 15 s in hook.sh: 21 s on the Latitude 7320's NVMe boot-1, where iwlwifi's probe failed with
+# -110 after Windows' Fast Startup had left the card in a bad state). Prints the needed classes ("wifi bt sound", any subset).
+#   wifi   a PCI network controller of class 0x0280 that is bound to a driver, or not yet probed. A card whose probe failed (in dmesg)
+#          is not waited for (gbos_wifi_recover may get it back first). USB Wi-Fi is not waited for.
+#   bt     a USB interface of class e0/01/01 (Bluetooth HCI).
+#   sound  a PCI audio device (class 0x0401 or 0x0403).
+# GBOS_SYSFS_ROOT= and GBOS_DMESG_FILE= are only for tests.
+gbos_dmesg() { if [ -n "${GBOS_DMESG_FILE:-}" ]; then cat "$GBOS_DMESG_FILE"; else dmesg 2>/dev/null; fi; }
+# Number of failed probes of PCI device $1 in the kernel log.
+gbos_probe_failures() {
+  gbos_dmesg | grep -c -e "$1: probe with driver [^ ]* failed" -e "probe of $1 failed"
+}
+gbos_wait_needed() {
+  _wn_sys=${GBOS_SYSFS_ROOT:-/sys}; _wn=
+  for _wn_d in "$_wn_sys"/bus/pci/devices/*; do
+    case "$(cat "$_wn_d/class" 2>/dev/null)" in
+      0x0280*)
+        if [ -e "$_wn_d/driver" ] || [ "$(gbos_probe_failures "${_wn_d##*/}")" = 0 ]; then
+          case " $_wn " in *" wifi "*) ;; *) _wn="$_wn wifi";; esac
+        fi;;
+      0x0401*|0x0403*) case " $_wn " in *" sound "*) ;; *) _wn="$_wn sound";; esac;;
+    esac
+  done
+  for _wn_i in "$_wn_sys"/bus/usb/devices/*:*; do
+    [ "$(cat "$_wn_i/bInterfaceClass" 2>/dev/null)$(cat "$_wn_i/bInterfaceSubClass" 2>/dev/null)$(cat "$_wn_i/bInterfaceProtocol" 2>/dev/null)" = e00101 ] \
+      && { _wn="$_wn bt"; break; }
+  done
+  echo $_wn
+}
+# One recovery try per Wi-Fi card whose probe failed: a PCI function reset (when the device has one), then a new probe by any
+# matching driver. Reported to work for some cards left in a bad state by another OS; not confirmed for every one, hence one try
+# only, logged either way. The marker file keeps stage0's and hook.sh's waits from trying twice. GBOS_WIFI_RETRY_DIR= is for tests.
+gbos_wifi_recover() {
+  _wr_sys=${GBOS_SYSFS_ROOT:-/sys}; _wr_dir=${GBOS_WIFI_RETRY_DIR:-/tmp}
+  for _wr_d in "$_wr_sys"/bus/pci/devices/*; do
+    case "$(cat "$_wr_d/class" 2>/dev/null)" in 0x0280*) ;; *) continue;; esac
+    _wr_a=${_wr_d##*/}
+    [ -e "$_wr_d/driver" ] && continue
+    [ "$(gbos_probe_failures "$_wr_a")" -gt 0 ] || continue
+    [ -e "$_wr_dir/gbos-wifi-retried-$_wr_a" ] && continue
+    : > "$_wr_dir/gbos-wifi-retried-$_wr_a"
+    _wr_r=no
+    [ -e "$_wr_d/reset" ] && echo 1 > "$_wr_d/reset" 2>/dev/null && _wr_r=yes
+    sleep ${GBOS_WIFI_RESET_SETTLE:-1}
+    echo "$_wr_a" > "$_wr_sys/bus/pci/drivers_probe" 2>/dev/null
+    if [ -e "$_wr_d/driver" ]; then
+      log "hwdetect: Wi-Fi $_wr_a: probe had failed; reset=$_wr_r and a new probe: driver bound now"
+    else
+      log "hwdetect: Wi-Fi $_wr_a: probe had failed; reset=$_wr_r and a new probe failed too: no Wi-Fi this boot, not waited for (after Windows, turn off its Fast Startup)"
+    fi
+  done
+  return 0
+}
+# --- end device wait ---
+
 gbos_wait_devices() {
   i=0
+  gbos_wifi_recover
+  _wd_need=$(gbos_wait_needed)
+  log "hwdetect: waiting for: ${_wd_need:-nothing} (at most ${1:-15}s)"
   while [ $i -lt ${1:-15} ]; do
     w=$(ls /sys/class/net 2>/dev/null | grep -c '^wl')
     b=$(ls /sys/class/bluetooth 2>/dev/null | wc -l)
     s=$(grep -c '\[' /proc/asound/cards 2>/dev/null)
-    # Done when every class that exists on this machine has shown up, or nothing is loading any more.
-    if [ "$w" -gt 0 ] && [ "$b" -gt 0 ] && [ "$s" -gt 0 ]; then break; fi
+    # Done when every class this machine has (gbos_wait_needed) has shown up.
+    [ "$w" -eq 0 ] && gbos_wifi_recover
+    _wd_need=$(gbos_wait_needed)
+    _wd_left=
+    for _wd_c in $_wd_need; do
+      case $_wd_c in
+        wifi) [ "$w" -gt 0 ] || _wd_left="$_wd_left wifi";;
+        bt) [ "$b" -gt 0 ] || _wd_left="$_wd_left bt";;
+        sound) [ "$s" -gt 0 ] || _wd_left="$_wd_left sound";;
+      esac
+    done
+    [ -z "$_wd_left" ] && break
     [ "$w" -eq 0 ] && grep -q '^iwlwifi ' /proc/modules && gbos_load_opmodes
     # Peripherals created by the drivers loaded above (SoundWire codecs, Surface Aggregator children) appear after the first
     # coldplug: another pass every 2 s while waiting.
