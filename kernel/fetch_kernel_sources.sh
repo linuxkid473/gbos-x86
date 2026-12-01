@@ -6,7 +6,7 @@
 #   /build/inputs/KernelSU        KernelSU sources (tiann/KernelSU, tag v3.3.1)
 #
 # Everything is skipped when it is already there, so re-running is cheap.
-# Needs: docker (running), git, curl, tar. ~2.5 GB of downloads, ~7 GB in the volume.
+# Needs: docker (running), git, curl, tar, gzip. ~2.5 GB of downloads, ~7 GB in the volume.
 set -e
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)

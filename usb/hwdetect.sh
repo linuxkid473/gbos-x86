@@ -177,11 +177,48 @@ gbos_modopts() {
   log "hwdetect: configured modprobe options from MODOPTS"
 }
 
-# One coldplug pass: all modaliases, de-duplicated, to a single modprobe (it reads modules.alias once).
+# Module names whose "alias dmi*" pattern matches this machine's DMI modalias. Busybox modprobe cuts both the
+# modalias and the alias pattern at the first ".", so "dmi:bvnDellInc.:..." never matched and DMI-only drivers
+# (dell-laptop, dell-pc, samsung-laptop) never loaded (Latitude 7320, boot 47). Matched here as a glob instead.
+gbos_dmi_modules() {
+  _dmi=$(cat ${GBOS_SYSFS_ROOT:-/sys}/class/dmi/id/modalias 2>/dev/null)
+  [ -n "$_dmi" ] || return 0
+  awk -v s="$_dmi" '
+    $1 == "alias" && substr($2, 1, 3) == "dmi" {
+      p = ""
+      for (i = 1; i <= length($2); i++) {
+        c = substr($2, i, 1)
+        if (c == "*") p = p ".*"; else if (c ~ /[A-Za-z0-9:_ -]/) p = p c; else p = p "[" c "]"
+      }
+      if (s ~ ("^" p "$")) print $3
+    }' ${GBOS_MODALIAS:-/lib/modules/$(uname -r)/modules.alias} 2>/dev/null | sort -u
+}
+
+# --- long modaliases (tested by tools/test_power.sh) ---
+# Busybox modprobe also cuts every other modalias and alias pattern to 55 characters (MODULE_NAME_LEN - 1) before matching. The
+# CPU modalias is ~900 characters of feature numbers, so only aliases that stop at family/model matched (intel_rapl_common,
+# intel_pmc_core) and x86_pkg_temp_thermal (feature 01C6, the CPU package temperature) never loaded (Latitude 7320 boot 51; ported
+# from itakosu55/gbos-x86-dynabook cba560b). Match the whole string here, as udev/kmod do. DMI is left to gbos_dmi_modules above.
+# stdin: modaliases, one per line; prints the matching module names. MODALIASES_FILE= is only for tests.
+gbos_long_modaliases() {
+  _lm_al=${MODALIASES_FILE:-${GBOS_MODALIAS:-/lib/modules/$(uname -r)/modules.alias}}
+  grep -v '^dmi:' | awk 'length($0) > 55 || index($0, ".")' | while read -r _lm_ma; do
+    grep "^alias ${_lm_ma%%:*}" "$_lm_al" 2>/dev/null | while read -r _lm_x _lm_pat _lm_mod; do
+      case "$_lm_ma" in $_lm_pat) echo "$_lm_mod";; esac
+    done
+  done | sort -u
+}
+# --- end long modaliases ---
+
+# One coldplug pass: all modaliases, de-duplicated, to a single modprobe (it reads modules.alias once), then the modules only a
+# match on the whole of a long modalias finds, by name (-b: the MODOPTS blacklist still applies).
 gbos_coldplug_pass() {
   gbos_load_tps68470_children || return 1
-  find /sys/devices -name modalias 2>/dev/null | xargs cat 2>/dev/null | sort -u \
-    | xargs modprobe -a -q 2>/dev/null
+  _cp_ma=$(find /sys/devices -name modalias 2>/dev/null | xargs cat 2>/dev/null | sort -u)
+  { echo "$_cp_ma" | grep -v '^dmi:'; gbos_dmi_modules; } \
+    | sort -u | xargs modprobe -a -q 2>/dev/null
+  GBOS_LONG_MODS=$(echo "$_cp_ma" | gbos_long_modaliases)
+  if [ -n "$GBOS_LONG_MODS" ]; then modprobe -a -q -b $GBOS_LONG_MODS 2>/dev/null; fi
   gbos_load_ipu6_isys
 }
 
@@ -229,6 +266,12 @@ gbos_coldplug() {
     [ $now -eq $before ] && break
     before=$now; p=$((p+1))
   done
+  # gbos_hwdetect chains gbos_coldplug && gbos_wait_devices: this function must return 0.
+  if [ -n "${GBOS_LONG_MODS:-}" ]; then
+    log "hwdetect: long modaliases matched: $(for m in $GBOS_LONG_MODS; do
+      grep -q "^$m " /proc/modules && printf '%s ' "$m" || printf '%s(not loaded) ' "$m"; done)"
+  fi
+  return 0
 }
 
 # Marvell's mwifiex (88W8897: Surface Pro 4/5/6, Surface Book) names its station interface mlan0. Android's Wi-Fi stack only
