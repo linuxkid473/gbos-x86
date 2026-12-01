@@ -938,6 +938,9 @@ if [ -f /tmp/sysinit/gscutil.rc ]; then
 fi
   rm -f /tmp/sysinit/gscd.rc   # gscd needs Google's security chip (/dev/tpm0); it only crash-loops here
   rm -f /tmp/sysinit/timberslide.rc # timberslide needs ChromeOS EC (/dev/cros_ec); crash-loops on generic PCs
+  # check_tpm_clear asks Google's security chip (gscutil/gscd, removed above) whether the TPM was cleared: it always fails here
+  # ("HostGscdBusBinderInterfaceUnavailable", exit 76) after 5 s, every boot (Latitude 7320 boot 51), and the TPM is Windows' anyway.
+  rm -f /tmp/sysinit/check_tpm_clear.rc
   rm -f /tmp/sysinit/udsattestation.rc # udsattestation needs Titan C security chip; loops on generic PCs
   rm -f /tmp/sysinit/mmd.rc            # disable mmd & 24GB zram/8GB disk swap on pendrive
   # RESOLUTION in gbos.cfg: logical display size (e.g. 2400x1350) that SurfaceFlinger renders at and the
@@ -1604,6 +1607,27 @@ EOF
   mount --bind /tmp/effect_config_usb.json /new/vendor/etc/camera/effect_config_usb.json \
     && log "hook: USB camera: disabled Vulkan stream_manipulators in effect_config_usb.json (non-Intel GPU)"
 fi
+# --- camera effects accelerator (tested by tools/test_firmware_lockdown.sh) ---
+# Google's video-call effects (background blur, portrait relight, face retouch: VcEffects) run their LiteRT models on the NPU
+# ("*_litert_accelerator": "Npu"), which only Googlebooks (Intel Meteor Lake and newer, /dev/accel) have; the Latitude 7320's
+# camera HAL loads exactly that config (boot 51). Without an NPU the compile fails, SetEffect stalls and the camera HAL aborts on
+# every open while an effect stays on (alesimula/project-churro, Lenovo LOQ 15AHP9). Without an NPU, use LiteRT's CPU path (the
+# face detector's already). $1 = config file, $2 = output; returns 1 when nothing names the NPU.
+gbos_effects_on_cpu() {
+  grep -q '_litert_accelerator": *"Npu"' "$1" 2>/dev/null || return 1
+  sed -E 's/(_litert_accelerator": *)"Npu"/\1"Cpu"/g' "$1" > "$2"
+}
+# --- end camera effects accelerator ---
+if ls /dev/accel/accel* >/dev/null 2>&1; then
+  log "hook: camera effects: NPU present ($(ls /dev/accel | tr '\n' ' ')), Google's accelerator kept"
+else
+  for _ec in /new/vendor/etc/camera/effect_config*.json; do
+    [ -f "$_ec" ] || continue
+    _eo=/tmp/${_ec##*/}.cpu
+    gbos_effects_on_cpu "$_ec" "$_eo" && mount --bind "$_eo" "$_ec" \
+      && log "hook: camera effects: ${_ec##*/} on the CPU (no NPU): $(grep -c '"Cpu"' "$_eo") models"
+  done
+fi
 # Only one Trusty VM may own CID 200: drop the plain launcher's auto-start so the on-demand
 # (accessor-registering) launcher runs it, falling back to non-protected by itself.
 R=/new/system_ext/etc/init/desktop-trusty_security_vm_launcher.rc
@@ -1713,21 +1737,41 @@ gbos_vold_boot_disk() { # STICK DEV
   case $gv_sys in */usb*) echo "$2";; esac
   return 0
 }
+# $1 = fstab, $2 = 1 keeps vold's USB rule (the GBOS stick is hidden from it), $3 = 1 when the machine has a built-in eMMC disk.
+# Google's fstab also gives vold a second NVMe drive (nvme[1-9]: a Googlebook's expansion slot) and every MMC host (SD slot and
+# eMMC). On a PC those are internal disks (Windows, data), which vold would mount read-write or offer to format: the NVMe rule always
+# goes, the MMC one when an eMMC disk is present (SD card readers keep working on other machines). Idea from alesimula/project-churro.
 gbos_stage0_fstab_overlay() {
+  _fo_mmc='/^[^#]*mmc_host[^[:space:]]*[[:space:]].*voldmanaged=/d'
+  [ "${3:-0}" = 1 ] || _fo_mmc='/^#gbos-never-matches#/d'
   if [ "${2:-0}" = 1 ]; then
-    sed -e 's#^/dev/block/by-name/userdata[[:space:]][[:space:]]*#LABEL=gbos-data-mounted-by-stage0 #' "$1"
+    sed \
+      -e '/^[^#]*\/nvme\/nvme\[1-9\][^[:space:]]*[[:space:]].*voldmanaged=/d' \
+      -e "$_fo_mmc" \
+      -e 's#^/dev/block/by-name/userdata[[:space:]][[:space:]]*#LABEL=gbos-data-mounted-by-stage0 #' "$1"
   else
     sed \
       -e '/voldmanaged=usb/d' \
+      -e '/^[^#]*\/nvme\/nvme\[1-9\][^[:space:]]*[[:space:]].*voldmanaged=/d' \
+      -e "$_fo_mmc" \
       -e 's#^/dev/block/by-name/userdata[[:space:]][[:space:]]*#LABEL=gbos-data-mounted-by-stage0 #' "$1"
   fi
+}
+# 1 when a built-in eMMC disk is present (an MMC card of type "MMC"; SD cards say "SD"). SYS= is only for tests.
+gbos_has_emmc() {
+  for _he in "${SYS:-/sys}"/bus/mmc/devices/*/type; do
+    [ "$(cat "$_he" 2>/dev/null)" = MMC ] && { echo 1; return 0; }
+  done
+  echo 0
 }
 F=/new/vendor/etc/fstab.android-desktop
 VOLD_USB_OK=0
 VOLD_BOOT_DISK=$(gbos_vold_boot_disk "${STICK:-}" "${DEV:-}")
 if gbos_hide_boot_usb_from_vold "$VOLD_BOOT_DISK"; then VOLD_USB_OK=1; fi
 FSTAB_OVERLAY_OK=0
-if gbos_stage0_fstab_overlay "$F" "$VOLD_USB_OK" > /tmp/fstab.android-desktop; then
+GBOS_EMMC=$(gbos_has_emmc)
+if gbos_stage0_fstab_overlay "$F" "$VOLD_USB_OK" "$GBOS_EMMC" > /tmp/fstab.android-desktop; then
+  log "hook: vold: second-NVMe rule removed$([ "$GBOS_EMMC" = 1 ] && echo ', MMC rule removed (built-in eMMC disk present)' || echo ', MMC/SD rule kept (no eMMC disk)')"
   if grep -q '^LABEL=gbos-data-mounted-by-stage0 /data ' /tmp/fstab.android-desktop; then
     log "hook: duplicate userdata wait skipped (stage0 already mounted /data)"
   else
@@ -1879,6 +1923,54 @@ fi
 mount --bind /tmp/empty.rc /new/vendor/etc/init/hal_desktop_charge_control_default.rc 2>/dev/null && log "hook: charge_control disabled"
 mount --bind /tmp/empty.rc /new/vendor/etc/init/suspend_notification_service.rc 2>/dev/null && log "hook: suspend_notification disabled"
 mount --bind /tmp/empty.rc /new/vendor/etc/init/suspend_diagnostics.rc 2>/dev/null && log "hook: suspend_diagnostics disabled"
+# --- pstore release (tested by tools/test_firmware_lockdown.sh) ---
+# efi_pstore keeps every oops/panic record in the firmware's EFI variable store (NVRAM) until someone deletes it; nothing did,
+# so records piled up across crashes, and a full NVRAM upsets some firmware (no boot entries saved, settings lost). stage0 copies
+# them to logs/boot-N/pstore-prev; once each one is there with the same size, delete it from /sys/fs/pstore (= from NVRAM).
+# A record that was not copied stays. $1 = pstore dir, $2 = copy dir. Prints "kept deleted".
+gbos_pstore_release() {
+  _pr_k=0; _pr_d=0
+  for _pr_f in "$1"/*; do
+    [ -f "$_pr_f" ] || continue
+    if [ -f "$2/${_pr_f##*/}" ] && [ "$(wc -c < "$_pr_f")" = "$(wc -c < "$2/${_pr_f##*/}")" ] && rm -f "$_pr_f" 2>/dev/null \
+       && [ ! -e "$_pr_f" ]; then _pr_d=$((_pr_d + 1)); else _pr_k=$((_pr_k + 1)); fi
+  done
+  echo "$_pr_k $_pr_d"
+}
+# --- end pstore release ---
+if grep -q ' /sys/fs/pstore pstore ' /proc/mounts 2>/dev/null; then
+  read -r _pr_kept _pr_del <<EOF
+$(gbos_pstore_release /sys/fs/pstore "$L/pstore-prev")
+EOF
+  [ "$_pr_kept$_pr_del" = 00 ] || log "hook: pstore: $_pr_del crash record(s) copied to pstore-prev and deleted from EFI NVRAM, $_pr_kept kept"
+fi
+# --- firmware lockdown (tested by tools/test_firmware_lockdown.sh) ---
+# SAFETY: Googlebooks update their own firmware from Android without asking. fwupd starts at every boot ("on boot": the fwupd-binder
+# daemon plus fwupd_blocking_update) with the public LVFS remote enabled and ApprovalRequired=false: on a PC it can match and flash
+# the BIOS (UEFI capsule), NVMe SSD, dock and USB-hub firmware (Dell publishes Latitude firmware there). The 7320's boot 51 ran
+# fwupdmgr every boot, and the VPD executor ran flashrom against the laptop's SPI flash (it failed only because this kernel has no
+# /dev/mem and no SPI-flash driver). futility-executor is the coreboot updater HAL. Idea from alesimula/project-churro
+# (features/firmware-lockdown), deliberately without a switch to turn it back on. Kept: the VPD executor service itself
+# (system_server's DesktopRepairModeService waits for it and the watchdog would kill system_server); with vpd/flashrom unusable
+# every call fails, which system_server already catches. Every tool is bound to /dev/null: exec fails with EACCES.
+# $1 = new root. Prints one line per thing done.
+gbos_firmware_lockdown() {
+  _fl_n=0
+  for _fl_rc in fwupd futility-executor fwtool; do
+    [ -f "$1/vendor/etc/init/$_fl_rc.rc" ] && mount --bind /tmp/empty.rc "$1/vendor/etc/init/$_fl_rc.rc" \
+      && echo "service $_fl_rc.rc hidden"
+  done
+  _fl_x=$1/vendor/etc/vintf/manifest/vendor.google.desktop.futility-executor.xml
+  [ -f "$_fl_x" ] && echo '<manifest version="9.0" type="device"/>' > /tmp/futility-executor.xml \
+    && mount --bind /tmp/futility-executor.xml "$_fl_x" && echo "futility-executor VINTF declaration hidden"
+  for _fl_b in flashrom futility vpd fwtool elogtool fwupdmgr fwupd-binder fwupd_blocking_update fw-updater-wrapper; do
+    [ -f "$1/vendor/bin/$_fl_b" ] && mount --bind /dev/null "$1/vendor/bin/$_fl_b" && _fl_n=$((_fl_n + 1))
+  done
+  echo "$_fl_n firmware tools made unusable"
+}
+# --- end firmware lockdown ---
+: > /tmp/empty.rc
+gbos_firmware_lockdown /new | while read -r _fl_l; do log "hook: firmware lockdown: $_fl_l"; done
 log "hook: kvm: $(ls /sys/class/misc | grep -E 'kvm|vhost' | tr '\n' ' ')"
 
 # KVM trace -> kvmtrace.txt is opt-in; it can write tens of megabytes while Trusty starts.
