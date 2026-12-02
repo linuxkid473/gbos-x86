@@ -23,7 +23,8 @@ Good to know:
 
 - **Volume buttons:** they now work with the keyboard cover detached too. The laptop sends them through the cover
   keyboard's own device, which Google's system turns off in tablet mode; gbOS86 now gives them a device of their own
-  ("gbOS86 volume buttons"). To turn this off: `VOLUME_KEYS=0` in `gbos.cfg`. Not yet tested on the laptop.
+  ("gbOS86 volume buttons"). One click is one step; holding a button keeps changing the volume. To turn this off:
+  `VOLUME_KEYS=0` in `gbos.cfg`.
 - **Power button:** one press now turns the screen off (tested on the laptop). Before, the first press only locked the screen (Google's laptop
   behaviour) and a second press was needed. To get Google's behaviour back: **Boot options > Power button > Lock first**,
   or `POWER_BUTTON=lock` in `gbos.cfg`. On other laptops nothing changes unless you choose **Turn the screen off**.
