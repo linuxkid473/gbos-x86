@@ -149,6 +149,7 @@ _m('IPU_BRIDGE', 'VIDEO_INTEL_IPU6', 'VIDEO_OV5675', 'VIDEO_OV8856', 'VIDEO_DW97
 _m('SND_HDA_CODEC_CIRRUS', 'SND_HDA_CODEC_CS420X', 'SND_HDA_CODEC_CS421X', 'SND_HDA_CODEC_CS8409', 'SND_HDA_CODEC_CONEXANT',
    'SND_HDA_CODEC_SIGMATEL', 'SND_HDA_CODEC_VIA', 'SND_HDA_CODEC_ANALOG', 'SND_HDA_CODEC_CMEDIA', 'SND_HDA_CODEC_SI3054',
    'SND_HDA_CODEC_SENARYTECH', 'SND_HDA_CODEC_CA0132', 'SND_HDA_SCODEC_CS35L41_I2C', 'SND_HDA_SCODEC_CS35L41_SPI', 'SND_HDA_SCODEC_CS35L56_I2C',
+   'SND_HDA_SCODEC_TAS2781_I2C', 'SND_HDA_SCODEC_COMPONENT')
 # The Cirrus amps (CS35L41: ACPI CSC3551, CS35L56: CSC3556) sit two or four to one ACPI node; serial-multi-instantiate creates their
 # I2C clients, and only then can the cs35l41/cs35l56-hda drivers above bind. Without it the speakers stay silent (issue 39: Lenovo 83KG,
 # "Found 2 CSC3556 on i2c", then ueventd "Unable to find a module for acpi:CSC3556").
