@@ -61,6 +61,17 @@ printf '%s\n' "$RC" | grep -q 'service gbos_fp /postinstall/gbos/gbos_fp' &&
 
 [ -z "$(run_service 0)" ] && ok "FINGERPRINT=0 opt-out" || bad "fingerprint opt-out"
 
+# usb/ror_clear.sh rides with the HAL: started at boot_completed as root, only when the script is on the volume.
+: > "$W/gbos/ror_clear.sh"
+RC=$(run_service default)
+printf '%s\n' "$RC" | grep -q '^service gbos_ror_clear /system/bin/sh /postinstall/gbos/ror_clear.sh /postinstall/gbos/logs/boot-7/ror.txt$' &&
+  printf '%s\n' "$RC" | grep -q '^on property:sys.boot_completed=1$' &&
+  printf '%s\n' "$RC" | grep -q '^ *start gbos_ror_clear$' &&
+  printf '%s\n' "$RC" | grep -A1 'service gbos_ror_clear' | grep -q 'user root' \
+  && ok "resume-on-reboot clearer queued with the HAL" || bad "resume-on-reboot clearer service"
+rm -f "$W/gbos/ror_clear.sh"
+! run_service default | grep -q gbos_ror_clear && ok "no clearer service without ror_clear.sh" || bad "clearer service without its script"
+
 RC=$(run_service default)
 printf '%s\n' "$RC" | grep -q '^service gbos_fp /postinstall/gbos/gbos_fp.* --log /postinstall/gbos/logs/boot-7/fingerprint.txt$' &&
   ! printf '%s\n' "$RC" | grep -q 'gbos_fp_log' &&
