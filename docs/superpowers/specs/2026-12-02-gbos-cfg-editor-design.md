@@ -181,3 +181,21 @@ the code, not only the comment).
   changed scripts.
 - `CHANGELOG.md` entry; `docs/system-update.md` (new requests); a short "How to make an option show in the app" note in
   `usb/gbos.cfg`'s header and the README.
+
+## Restoring after the stick's menu 1 (agreed 2026-12-02)
+
+The maintainer: menu 1 may keep replacing the laptop's `gbos.cfg` with the stick's, but there must be a way to restore the saved
+values. Approaches: (1) menu 1 keeps the laptop's file and the app offers its values back; (2) the app keeps its own record of every
+save and restores from that (misses hand edits, and needs a second file written on every save); (3) menu 1 merges the values itself
+(more logic in the installer, and no way to say no). Chosen: (1), the least code on the boot path.
+
+- `install.sh` `write_installed_cfg` builds the new file as `gbos.cfg.part`. When the laptop has a `gbos.cfg` that differs from it, it
+  is copied to `gbos.cfg.before-update` first; then `.part` is renamed over `gbos.cfg`. A second Update with the same stick finds the two
+  equal and keeps the copy. A Reinstall formats GBOSSYS, so nothing is offered after it.
+- `cfg-read` adds `saved KEY=value` for each tagged option the copy sets to a value the tags allow, `saved_bad KEY` otherwise. Untagged
+  lines in the copy are never restored.
+- The app shows a "Restore your boot options?" card above the options when any saved value differs from the one used now, listing
+  each (label, saved value, current value) and the ones no longer allowed. **Restore** sends `cfg-restore`, **Keep current** sends
+  `cfg-restore-dismiss`; neither carries input from the app.
+- `sysupdate.sh cfg-restore [--dismiss]` re-reads the copy, writes the allowed values through `cfg-write` (same checks, `.bak`, same
+  rename), then renames the copy to `gbos.cfg.before-update.done`, so the offer goes away. Nothing is renamed when the write fails.

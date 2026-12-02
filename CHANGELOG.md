@@ -33,8 +33,9 @@ Good to know:
   The previous file is kept as `gbos/gbos.cfg.bak`.
 - A setting you typed by hand that is not in the app's list (for example `ZRAM=60%`) shows as **Custom** and is kept
   unless you change it.
-- **Updating with the USB stick (menu 1) replaces the laptop's `gbos.cfg` with the stick's.** Settings you made in the
-  app are then gone. Set them again in the app, or put them in the stick's `gbos.cfg` too.
+- **Updating with the USB stick (menu 1) replaces the laptop's `gbos.cfg` with the stick's.** It keeps the laptop's
+  previous file as `gbos/gbos.cfg.before-update`. The next time you open Boot options, the app lists your previous
+  values and asks **Restore your boot options?** Tap **Restore** (then restart), or **Keep current** to use the stick's.
 - Editing `gbos.cfg` by hand still works as before.
 
 ---

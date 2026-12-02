@@ -67,6 +67,18 @@ public class CfgOptionsTest {
                 && CfgOptions.check(d, "Surface Laptop 7") == null && CfgOptions.check(d, "") == null && CfgOptions.check(d, "auto") == null);
         for (String bad : new String[] {"$(id)", "`id`", "a;b", "a\"b", "~/x", repeat('0', 101), "-bad", repeat('A', 41)})
             check("check refuses " + (bad.length() > 20 ? bad.length() + " characters" : bad), CfgOptions.check(d, bad) != null);
+        CfgOptions.Parsed s = CfgOptions.parse(fx + "saved ZRAM=75%\nsaved CPU_PERFORMANCE=0\nsaved DEVICE_MODEL=My PC\nsaved_bad FOO\n");
+        check("saved and saved_bad lines", "75%".equals(s.saved.get("ZRAM")) && s.saved.size() == 3 && s.savedBad.size() == 1
+                && "FOO".equals(s.savedBad.get(0)) && p.saved.isEmpty() && p.savedBad.isEmpty());
+        Map<String, String> rs = CfgOptions.restorable(s);
+        check("restorable: only the saved values that differ from what is used now, in option order",
+                rs.size() == 2 && "75%".equals(rs.get("ZRAM")) && "My PC".equals(rs.get("DEVICE_MODEL")) && !rs.containsKey("CPU_PERFORMANCE")
+                && "ZRAM".equals(rs.keySet().iterator().next()));
+        check("restorable: a saved key that is not an option is ignored",
+                CfgOptions.restorable(CfgOptions.parse(fx + "saved NOPE=1\n")).isEmpty());
+        check("display: a choice shows its label, a switch On/Off, a text its value, empty as (empty)",
+                "Most".equals(CfgOptions.display(z, "75%")) && "On".equals(CfgOptions.display(c, "1")) && "Off".equals(CfgOptions.display(c, "0"))
+                && "My PC".equals(CfgOptions.display(d, "My PC")) && "(empty)".equals(CfgOptions.display(d, "")));
         check("check refuses 60% for ZRAM", CfgOptions.check(z, "60%") != null);
         check("check refuses 2 for a switch", CfgOptions.check(c, "2") != null);
 

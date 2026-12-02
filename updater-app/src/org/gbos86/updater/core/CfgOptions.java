@@ -3,6 +3,7 @@ package org.gbos86.updater.core;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,9 +36,13 @@ public final class CfgOptions {
         public final List<String> skipped = new ArrayList<>();
         /** The values gbos.cfg sets (a key it does not set is absent). */
         public final Map<String, String> current = new HashMap<>();
+        /** The values menu 1 kept in gbos.cfg.before-update ("saved KEY=value"), and the keys whose saved value is no longer allowed. */
+        public final Map<String, String> saved = new HashMap<>();
+        public final List<String> savedBad = new ArrayList<>();
     }
 
-    /** The cfg-read (or cfg-write) answer: source=, dmi_product=, #@ lines, "cur KEY=value" lines; other lines are ignored. */
+    /** The cfg-read (or cfg-write) answer: source=, dmi_product=, #@ lines, "cur KEY=value", "saved KEY=value", "saved_bad KEY" lines;
+     *  other lines are ignored. */
     public static Parsed parse(String body) {
         Parsed p = new Parsed();
         Set<String> seen = new HashSet<>();
@@ -53,6 +58,12 @@ public final class CfgOptions {
                 if (eq > 4) p.current.put(line.substring(4, eq), line.substring(eq + 1));
                 continue;
             }
+            if (line.startsWith("saved ")) {
+                int eq = line.indexOf('=');
+                if (eq > 6) p.saved.put(line.substring(6, eq), line.substring(eq + 1));
+                continue;
+            }
+            if (line.startsWith("saved_bad ")) { p.savedBad.add(line.substring(10)); continue; }
             if (!line.startsWith("#@")) continue;
             String t = line.substring(2), n = t, a = "";
             int sp = t.indexOf(' ');
@@ -158,6 +169,26 @@ public final class CfgOptions {
     public static String value(Parsed p, Option o) {
         String c = p.current.get(o.key);
         return c != null ? c : o.def;
+    }
+
+    /** What cfg-restore would change: KEY -> saved value for each option whose saved value differs from the one used now, in option order. */
+    public static Map<String, String> restorable(Parsed p) {
+        Map<String, String> r = new LinkedHashMap<>();
+        for (Option o : p.options) {
+            String s = p.saved.get(o.key);
+            if (s != null && !s.equals(value(p, o))) r.put(o.key, s);
+        }
+        return r;
+    }
+
+    /** A value as the screen names it: a choice's label, On/Off for a switch, else the value itself ("(empty)" when empty). */
+    public static String display(Option o, String v) {
+        if (o.type.equals("switch")) {
+            if (v.equals(o.on)) return "On";
+            if (v.equals(o.off)) return "Off";
+        }
+        for (String[] x : o.values) if (x[0].equals(v)) return x[1];
+        return v.isEmpty() ? "(empty)" : v;
     }
 
     /** The cfg-write request file: one KEY=value line per change. */

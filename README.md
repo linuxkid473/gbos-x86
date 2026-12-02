@@ -450,7 +450,8 @@ Display size, reset it to Default.
 On an installed system the gbOS86 Updater app's **Settings > Experimental > Boot options** changes the `gbos.cfg` options meant for
 users (compressed memory, display scaling, device name, touchpad, Latitude 7320 tablet mode, ...) with plain switches and lists; they
 apply at the next start. Only options with `#@` tag lines in `usb/gbos.cfg` appear there, and the root service writes only the values
-those tags allow ([`docs/system-update.md`](docs/system-update.md), "The app"). Editing `gbos.cfg` by hand still works.
+those tags allow ([`docs/system-update.md`](docs/system-update.md), "The app"). Editing `gbos.cfg` by hand still works. The stick's
+menu 1 replaces the laptop's `gbos.cfg` but keeps the old one as `gbos.cfg.before-update`; the app then offers to restore its values.
 
 ## Building from scratch
 

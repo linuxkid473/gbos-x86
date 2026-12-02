@@ -156,6 +156,54 @@ if [ "$(id -u)" != 0 ]; then
 fi
 check "failmsg: other output keeps its last 3 lines" "[ \"\$(printf 'a\nb\nc\nd\n' | su_cfg_failmsg)\" = \"\$(printf 'b\nc\nd')\" ]"
 
+# ------------------------------------------------------------------------------------------------ menu 1 keeps the laptop's gbos.cfg
+# install.sh write_installed_cfg replaces the laptop's gbos.cfg with the stick's; the previous one becomes gbos.cfg.before-update.
+say() { :; }
+eval "$(sed -n '/^write_installed_cfg() {/,/^}/p' "$ROOT/usb/install.sh")"
+MS=$T/stickg; MN=$T/nsys; rm -rf "$MS" "$MN"; mkdir -p "$MS" "$MN"
+printf '%s\n' 'MODE=live' 'ACTION=update' 'ZRAM=0' 'DENSITY=auto' > "$MS/gbos.cfg"
+printf '%s\n' 'MODE=boot' 'ZRAM=75%' 'DENSITY=240' > "$MN/gbos.cfg"; cp "$MN/gbos.cfg" "$T/laptop"
+G=$MS write_installed_cfg "$MN"
+check "menu 1: gbos.cfg is the stick's without MODE=/ACTION=, plus MODE=boot" \
+  "[ \"\$(tr '\n' '|' < '$MN/gbos.cfg')\" = 'ZRAM=0|DENSITY=auto|MODE=boot|' ] && [ ! -e '$MN/gbos.cfg.part' ]"
+check "menu 1: the laptop's previous gbos.cfg is kept as gbos.cfg.before-update" "cmp -s '$T/laptop' '$MN/gbos.cfg.before-update'"
+G=$MS write_installed_cfg "$MN"
+check "menu 1 again with the same stick: gbos.cfg.before-update still holds the laptop's values" "cmp -s '$T/laptop' '$MN/gbos.cfg.before-update'"
+rm -f "$MN"/*; G=$MS write_installed_cfg "$MN"
+check "install (no gbos.cfg yet): no gbos.cfg.before-update" "[ -f '$MN/gbos.cfg' ] && [ ! -e '$MN/gbos.cfg.before-update' ]"
+
+# ------------------------------------------------------------------------------------------------ restoring the saved values
+G=$T/g
+saved_fixture() {
+  fixture
+  printf '%s\n' 'MODE=live' 'ZRAM=75%' 'CPU_PERFORMANCE=2' 'DEVICE_MODEL="My PC"' 'BROKEN=x' > "$G/gbos.cfg.before-update"
+}
+saved_fixture; SU cfg-read --gbos "$G" > "$T/r" 2>&1
+check "cfg-read: saved KEY=value for each tagged key gbos.cfg.before-update sets to an allowed value" \
+  "grep -qx 'saved ZRAM=75%' '$T/r' && grep -qx 'saved DEVICE_MODEL=My PC' '$T/r' && [ \$(grep -c '^saved ' '$T/r') = 2 ]"
+check "cfg-read: saved_bad KEY for a saved value the tags no longer allow" "grep -qx 'saved_bad CPU_PERFORMANCE' '$T/r' && [ \$(grep -c '^saved_bad ' '$T/r') = 1 ]"
+fixture
+check "cfg-read: no saved lines without gbos.cfg.before-update" "! SU cfg-read --gbos '$G' | grep -q '^saved'"
+saved_fixture; cp "$G/gbos.cfg" "$T/orig"; SU cfg-restore --gbos "$G" > "$T/w" 2>&1; _r=$?
+check "cfg-restore: sets the saved values, leaves the refused one" \
+  "[ $_r = 0 ] && \"$BB\" sh -c '. \"\$1\"; [ \"\$ZRAM\" = 75% ] && [ \"\$DEVICE_MODEL\" = \"My PC\" ] && [ \"\$CPU_PERFORMANCE\" = 0 ] && [ \"\$MODE\" = boot ]' sh '$G/gbos.cfg'"
+check "cfg-restore: gbos.cfg.bak is the previous file, the saved file set aside as .done" \
+  "cmp -s '$T/orig' '$G/gbos.cfg.bak' && [ ! -e '$G/gbos.cfg.before-update' ] && [ -f '$G/gbos.cfg.before-update.done' ]"
+check "cfg-restore: answers with cfg-read's output, without saved lines" \
+  "grep -qx 'cur ZRAM=75%' '$T/w' && ! grep -q '^saved' '$T/w' && [ \$(grep -c '^#@option ZRAM' '$T/w') = 1 ]"
+saved_fixture; cp "$G/gbos.cfg" "$T/orig"; SU cfg-restore --dismiss --gbos "$G" > "$T/w" 2>&1; _r=$?
+check "cfg-restore --dismiss: gbos.cfg unchanged, the saved file set aside" \
+  "[ $_r = 0 ] && cmp -s '$T/orig' '$G/gbos.cfg' && [ ! -e '$G/gbos.cfg.before-update' ] && [ -f '$G/gbos.cfg.before-update.done' ] && grep -qx 'source=gbos.cfg.default' '$T/w'"
+fixture; SU cfg-restore --gbos "$G" > "$T/w" 2>&1; _r=$?
+check "cfg-restore: refused when there is nothing saved" "[ $_r = 1 ] && grep -q '^refused' '$T/w'"
+saved_fixture; printf '%s\n' 'CPU_PERFORMANCE=2' > "$G/gbos.cfg.before-update"; cp "$G/gbos.cfg" "$T/orig"; SU cfg-restore --gbos "$G" > "$T/w" 2>&1; _r=$?
+check "cfg-restore: nothing allowed to restore -> gbos.cfg untouched, the file set aside" \
+  "[ $_r = 0 ] && cmp -s '$T/orig' '$G/gbos.cfg' && [ ! -e '$G/gbos.cfg.bak' ] && [ -f '$G/gbos.cfg.before-update.done' ]"
+if [ "$(id -u)" != 0 ]; then
+  saved_fixture; cp "$G/gbos.cfg" "$T/orig"; chmod a-w "$G"; SU cfg-restore --gbos "$G" > "$T/w" 2>&1; _r=$?; chmod u+w "$G"
+  check "cfg-restore: refuses when G is not writable, keeps the saved file" "[ $_r != 0 ] && cmp -s '$T/orig' '$G/gbos.cfg' && [ -f '$G/gbos.cfg.before-update' ]"
+fi
+
 # ------------------------------------------------------------------------------------------------ the tags in usb/gbos.cfg
 fixture; rm "$G/gbos.cfg.default"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg.default"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg"
 SU cfg-read --gbos "$G" > "$T/real" 2>&1
@@ -203,5 +251,7 @@ else
 fi
 check "request: cfg-read and cfg-write are request actions, the changes file owner-checked" \
   "grep -q '^    cfg-read)' '$ROOT/usb/sysupdate.sh' && grep -q '^    cfg-write)' '$ROOT/usb/sysupdate.sh' && grep -q 'stat -c %u \"\$_ccf\")\" = \"\$_uid\"' '$ROOT/usb/sysupdate.sh'"
+check "request: cfg-restore and cfg-restore-dismiss are request actions, run with GBOSSYS writable" \
+  "grep -q '^    cfg-restore|cfg-restore-dismiss)' '$ROOT/usb/sysupdate.sh' && grep -q '^case \"\$_cmd\" in .*|cfg-restore)' '$ROOT/usb/sysupdate.sh' && grep -q 'restore.*app request\\|cfg-restore' '$ROOT/updater-app/src/org/gbos86/updater/BootOptions.java'"
 
 [ $FAILS = 0 ] && echo CFG_EDITOR_TEST_PASS || { echo "$FAILS check(s) failed"; exit 1; }
