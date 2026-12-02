@@ -118,6 +118,49 @@ gbos_tablet_switch_opts() {
   log "hwdetect: intel_hid enable_sw_tablet_mode=${TABLET_SWITCH:-2} (Latitude 7320 Detachable, chassis_type $(cat "$sys/class/dmi/id/chassis_type" 2>/dev/null))" >&2
 }
 
+# Latitude 7320 Detachable side buttons: the firmware sends them to Intel HID (\_SB.HIDD) as 5-button-array notifies
+# (volume 0xC6/0xC7, power 0xCE/0xCF; DSDT NEVT/BTNV, HANDOFF.md 2026-12-02). intel_hid only makes its "Intel HID 5 button
+# array" input when HEBC reports the array or the DMI is in its own list; neither here, so the volume notifies were dropped
+# silently. enable_5_button_array=1 forces the array (intel_hid then also enables the firmware's buttons with BTNE, as
+# Windows' Intel HID Event Filter does). Read-only parameter: in modprobe.d before coldplug. BUTTON_ARRAY=0 (gbos.cfg) or a
+# MODOPTS "intel_hid.enable_5_button_array=" leaves it out. Prints the modprobe.d line (if any).
+gbos_button_array_opts() {
+  sys=${GBOS_SYSFS_ROOT:-/sys}
+  [ "$(cat "$sys/class/dmi/id/sys_vendor" 2>/dev/null)" = "Dell Inc." ] || return 0
+  [ "$(cat "$sys/class/dmi/id/product_name" 2>/dev/null)" = "Latitude 7320 Detachable" ] || return 0
+  case " $MODOPTS " in *" intel_hid.enable_5_button_array="*) log "hwdetect: intel_hid button array from MODOPTS" >&2; return 0 ;; esac
+  [ "${BUTTON_ARRAY:-1}" = 0 ] && { log "hwdetect: BUTTON_ARRAY=0: intel_hid button array left to the firmware" >&2; return 0; }
+  echo "options intel_hid enable_5_button_array=1"
+  log "hwdetect: intel_hid enable_5_button_array=1 (Latitude 7320 Detachable side buttons)" >&2
+}
+
+# Button key log for logs/boot-N/keys.txt (gbos.rc service gbos_keylog): what the power, volume and other hardware buttons send.
+# Logs every event of the button devices (Intel HID, Dell WMI hotkeys, ACPI power/sleep buttons, gpio-keys: none of them carries
+# typed text) and, from any other device, only KEY_POWER / KEY_VOLUMEUP / KEY_VOLUMEDOWN / KEY_MUTE. Never other keys.
+# $1 = output file, $2 = most event lines kept (default 600).
+gbos_keylog() {
+  _kl_out=$1; _kl_max=${2:-600}; _kl_nodes=
+  {
+    echo "button key log $(date '+%F %T %z' 2>/dev/null); devices:"
+    for _kl_e in ${GBOS_SYSFS_ROOT:-/sys}/class/input/event*; do
+      _kl_n=$(cat "$_kl_e/device/name" 2>/dev/null)
+      echo "/dev/input/${_kl_e##*/} $_kl_n"
+      case "$_kl_n" in *"Intel HID"*|"Dell WMI hotkeys"|"Power Button"|"Sleep Button"|*gpio-keys*|*[Bb]utton*) _kl_nodes="$_kl_nodes /dev/input/${_kl_e##*/}:" ;; esac
+    done
+    echo "button devices (all events logged):${_kl_nodes:- none}"
+    echo "== events"
+  } > "$_kl_out"
+  _kl_awk=awk; [ -x /postinstall/busybox ] && _kl_awk="/postinstall/busybox awk"
+  ${GBOS_GETEVENT:-getevent} -lt 2>/dev/null | $_kl_awk -v max="$_kl_max" -v nodes="$_kl_nodes " '
+    / SYN_REPORT / { next }
+    {
+      dev = ""; if (match($0, /\/dev\/input\/event[0-9]+:/)) dev = substr($0, RSTART, RLENGTH)
+      if (!(dev != "" && index(nodes, " " dev " ")) && $0 !~ /KEY_(POWER|VOLUMEUP|VOLUMEDOWN|MUTE)( |$)/) next
+      print; fflush()
+      if (++n >= max) { print "(stopped after " max " lines)"; exit }
+    }' >> "$_kl_out"
+}
+
 # Latitude 7320 Detachable: the BIOS enables SoundWire link 2 and declares an RT1308 amp there that is not fitted (Windows
 # enumerates only RT711 link 0, RT1316 link 1, RT714 link 3; the mono topology does not use link 2). Started empty, link 2 logs
 # "Bus clash for control word" x11 and, 3 s later, "Clock stop failed -110" before the driver powers it down anyway.
@@ -146,6 +189,7 @@ gbos_modopts() {
   : > /etc/modprobe.d/gbos.conf
   # Before MODOPTS, so a MODOPTS option for the same module comes later and wins.
   gbos_tablet_switch_opts >> /etc/modprobe.d/gbos.conf
+  gbos_button_array_opts >> /etc/modprobe.d/gbos.conf
   gbos_sdw_link_opts >> /etc/modprobe.d/gbos.conf
 
   # Backward compatibility: map legacy XE_PARAMS to options xe ...
@@ -631,7 +675,8 @@ gbos_report_input() {
   sys=${GBOS_SYSFS_ROOT:-/sys}
   echo "== tablet switch: chassis_type=$(cat "$sys/class/dmi/id/chassis_type" 2>/dev/null)" \
        "intel_hid enable_sw_tablet_mode=$(cat "$sys/module/intel_hid/parameters/enable_sw_tablet_mode" 2>/dev/null || echo '(intel_hid not loaded)')" \
-       "intel_vbtn=$(grep -q '^intel_vbtn ' "${GBOS_PROC_MODULES:-/proc/modules}" 2>/dev/null && echo loaded || echo 'not loaded')"
+       "intel_vbtn=$(grep -q '^intel_vbtn ' "${GBOS_PROC_MODULES:-/proc/modules}" 2>/dev/null && echo loaded || echo 'not loaded')" \
+       "intel_hid enable_5_button_array=$(cat "$sys/module/intel_hid/parameters/enable_5_button_array" 2>/dev/null || echo '-')"
   echo "modprobe.d: $(grep -h intel_hid /etc/modprobe.d/*.conf 2>/dev/null | tr '\n' ';')"
   echo "ACPI: $(ls "$sys/bus/acpi/devices" 2>/dev/null | grep -E '^(INTC1051|INTC1070|INTC1078|INT33D6|INT33D5|PNP0C0D|PNP0C60)' | tr '\n' ' ')"
   echo "== input capabilities (input name: ev sw)"

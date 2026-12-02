@@ -707,6 +707,27 @@ for _e in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
   echo performance > "$_e" 2>/dev/null || true
 done
 
+# --- power button ---
+# POWER_BUTTON in gbos.cfg: what a short press of the power button does while the screen is on. Google's desktop policy
+# (config_shortPressOnPowerBehavior=6 in /product/overlay/FrameworkDesktopOverlay.apk) locks on the first press and turns the
+# screen off only on the second (Latitude 7320 boot 11, 2026-12-02). PhoneWindowManager reads Settings.Global
+# power_button_short_press before that resource, so no overlay is needed: 1 = go to sleep at once.
+#   sleep  screen off on the first press          lock  Google's behaviour (the setting is removed)
+#   auto   (default) sleep on the Latitude 7320 Detachable (a tablet: one press should turn it off), Google's elsewhere (untouched)
+# Prints the settings command for the gbos_powerbtn service, or nothing.
+gbos_power_button_cmd() { # $1 = POWER_BUTTON, $2 = sysfs root (tests)
+  _pb=$1
+  if [ "$_pb" = auto ]; then
+    [ "$(cat "${2:-/sys}/class/dmi/id/product_name" 2>/dev/null)" = "Latitude 7320 Detachable" ] && _pb=sleep || return 0
+  fi
+  case "$_pb" in
+    sleep) echo "settings put global power_button_short_press 1" ;;
+    lock) echo "settings delete global power_button_short_press" ;;
+    *) log "hook: POWER_BUTTON=$_pb ignored (auto, sleep or lock)" ;;
+  esac
+}
+# --- end power button ---
+
 # --- charge limit ---
 # CHARGE_LIMIT in gbos.cfg (idea from mateusseiboth/android_device_pc_x86_64, power/ChargeLimit.cpp): stop charging at N % (50-100)
 # through the kernel's charge_control_end_threshold (dell-laptop, thinkpad_acpi, asus-wmi, huawei-wmi, lg-laptop, system76, msi-ec...),
@@ -1184,6 +1205,17 @@ fi
     GBOS_SLEEPDIAG_START="    start gbos_sleepdiag"
     log "hook: sleep diagnostics queued (sleep.txt)"
   fi
+  # Button key log (gbos_keylog in hwdetect.sh, logs/boot-N/keys.txt): button devices and power/volume/mute keys only. KEY_LOG=0 = off.
+  GBOS_KEYLOG_START=
+  if [ "${KEY_LOG:-1}" != 0 ] && [ -f "$G/hwdetect.sh" ]; then
+    GBOS_KEYLOG_START="    start gbos_keylog"
+  fi
+  GBOS_POWERBTN_CMD=$(gbos_power_button_cmd "${POWER_BUTTON:-auto}")
+  GBOS_POWERBTN_START=
+  if [ -n "$GBOS_POWERBTN_CMD" ]; then
+    GBOS_POWERBTN_START="    start gbos_powerbtn"
+    log "hook: power button: $GBOS_POWERBTN_CMD (POWER_BUTTON=${POWER_BUTTON:-auto})"
+  fi
   # usb/phonehub_fix.sh + phonehub-tool.jar, log logs/boot-N/phonehub-fix.txt: Phone Hub flags/settings in /data. PHONEHUB_FIX=0 = off.
   GBOS_PHONEHUB_START=
   if [ "${PHONEHUB_FIX:-1}" != 0 ] && [ -f "$G/phonehub_fix.sh" ] && [ -f "$G/phonehub-tool.jar" ]; then
@@ -1367,6 +1399,8 @@ $SKIPSETUP_START
     start gbos_powerdiag
     start gbos_sensordiag
 $GBOS_SLEEPDIAG_START
+$GBOS_KEYLOG_START
+$GBOS_POWERBTN_START
 $GBOS_TABLET_MODE_START
 $GBOS_SYSUPDATE_START
 $GBOS_APPS_START
@@ -1511,6 +1545,23 @@ service gbos_sleep_guard /system/bin/sh /postinstall/gbos/surface/sleep-guard.sh
 # from the first desktop on, without having to find the setting. Done once per /data (marker file), so turning TalkBack off in Settings
 # sticks; in live mode /data is tmpfs, so it is switched on every boot. No shell variables here: init reads $ in an .rc line as a property.
 service gbos_talkback /system/bin/sh -c "[ '$ACCESSIBILITY' = talkback ] || exit 0; [ -e /data/local/tmp/.gbos_talkback ] && exit 0; sleep 3; settings put --user 0 secure enabled_accessibility_services com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService; settings put --user 0 secure accessibility_enabled 1; settings put --user 10 secure enabled_accessibility_services com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService; settings put --user 10 secure accessibility_enabled 1; touch /data/local/tmp/.gbos_talkback"
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
+# Button key log, logs/boot-N/keys.txt (gbos_keylog in hwdetect.sh): events of the button devices and the power/volume/mute keys
+# of any device, never other keys. Stops after 600 lines.
+service gbos_keylog /system/bin/sh -c ". /postinstall/gbos/hwdetect.sh; gbos_keylog /postinstall/gbos/logs/boot-$N/keys.txt"
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
+# Power button short press (POWER_BUTTON in gbos.cfg, gbos_power_button_cmd): Settings.Global power_button_short_press.
+service gbos_powerbtn /system/bin/sh -c "sleep 5; $GBOS_POWERBTN_CMD"
     user root
     group root
     seclabel u:r:shell:s0
