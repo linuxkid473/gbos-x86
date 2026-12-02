@@ -78,14 +78,14 @@ human comments stay as they are.
   e.g. `DENSITY=auto` is set in the template but absent means Google's 260.
 - `#@device PRODUCT NAME`: show only when `/sys/class/dmi/id/product_name` equals this exactly (`Latitude 7320 Detachable`).
   Omitted = every laptop.
-- A block ends at the next `#@option` or at the first line not starting with `#`.
+- Only `#@` lines count; a block ends at the next `#@option` or at the end of the file.
 - Malformed blocks are skipped (and listed in the root service's answer as `cfg_skipped=KEY reason`). One bad block never hides
   the others.
 
 ## Value safety (root side, always, whatever the tags say)
 
-- Every value must match the hard charset `[A-Za-z0-9._+,@=~/ %:-]` (max 100), so no `"`, `$`, backtick, `\`, `;`, `&`, `|`,
-  `<`, `>`, `(`, `)`, `*`, `?`, `!`, `#`, `'` or newline. This is the backstop against a bad tag.
+- Every value must match the hard charset `[A-Za-z0-9._+,/ %:-]` (max 100), so no `"`, `$`, backtick, `\`, `;`, `&`, `|`,
+  `<`, `>`, `(`, `)`, `*`, `?`, `!`, `#`, `'`, `~`, `@`, `=` or newline. This is the backstop against a bad tag.
 - `switch` and `choice`: the value must be one of the listed values. `text`: the whole value must match `#@pattern` (use only
   regex syntax that means the same in POSIX ERE (`grep -E`) and Java: classes, `?*+{m,n}`, `|`, `()`) and `#@max`.
 - Only keys tagged in the shipped `gbos.cfg.default` can be written (untagged or unknown keys are refused).
