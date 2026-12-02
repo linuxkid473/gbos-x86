@@ -13,6 +13,12 @@
  * which never counts as a hardware keyboard for the on-screen keyboard. With the cover attached, each press still
  * arrives once.
  *
+ * Taps: the EC reports every click as a key held ~488 ms (make, then break or typematic after its repeat delay), and
+ * Android's own key repeat starts after 400 ms, so each click moved the volume two steps (laptop, update 48). With
+ * tap=1 (default) a press is sent as an instant press+release, the source's release is dropped, and while the key is
+ * held every repeat_every-th source repeat (value 2, ~49 ms apart on the EC) is sent as another tap. Android never sees
+ * a held key, so it never adds repeats of its own.
+ *
  * The filter runs under the source device's event lock with interrupts off; the events are queued and sent from a
  * work item, so two input devices' event locks are never nested.
  */
@@ -30,7 +36,16 @@ static char *match = "AT Translated Set 2 keyboard";
 module_param(match, charp, 0444);
 MODULE_PARM_DESC(match, "name of the input device whose volume keys are moved (exact match)");
 
+static bool tap = true;
+module_param(tap, bool, 0644);
+MODULE_PARM_DESC(tap, "send presses as instant taps (default on); off = pass press, repeat and release through");
+
+static unsigned int repeat_every = 3;
+module_param(repeat_every, uint, 0644);
+MODULE_PARM_DESC(repeat_every, "with tap: one tap per this many source repeats while a key is held (0 = none)");
+
 static const unsigned int vk_keys[] = { KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP };
+static unsigned int vk_repeats[ARRAY_SIZE(vk_keys)]; /* source repeats since the press, per key */
 
 static struct input_dev *vk_dev;
 static DEFINE_SPINLOCK(vk_lock);
@@ -47,25 +62,44 @@ static void vk_work_fn(struct work_struct *work)
 }
 static DECLARE_WORK(vk_work, vk_work_fn);
 
-static bool vk_is_volume_key(unsigned int code)
+static int vk_index(unsigned int code)
 {
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(vk_keys); i++)
 		if (vk_keys[i] == code)
-			return true;
-	return false;
+			return i;
+	return -1;
 }
 
-static bool vk_filter(struct input_handle *handle, unsigned int type, unsigned int code, int value)
+static void vk_queue(unsigned int code, int value)
 {
-	u32 ev;
+	u32 ev = (code << 8) | value;
 
-	if (type != EV_KEY || !vk_is_volume_key(code) || value < 0 || value > 2)
-		return false;
-	ev = (code << 8) | value;
 	if (kfifo_in_spinlocked(&vk_fifo, &ev, 1, &vk_lock))
 		schedule_work(&vk_work);
+}
+
+/* Runs under the source device's event lock: one source event at a time per device (vk_repeats is per key). */
+static bool vk_filter(struct input_handle *handle, unsigned int type, unsigned int code, int value)
+{
+	int i;
+
+	if (type != EV_KEY || value < 0 || value > 2)
+		return false;
+	i = vk_index(code);
+	if (i < 0)
+		return false;
+	if (!tap) {
+		vk_queue(code, value);
+	} else if (value == 1) {
+		vk_repeats[i] = 0;
+		vk_queue(code, 1);
+		vk_queue(code, 0);
+	} else if (value == 2 && repeat_every && ++vk_repeats[i] % repeat_every == 0) {
+		vk_queue(code, 1);
+		vk_queue(code, 0);
+	}
 	return true; /* never delivered on the keyboard itself */
 }
 
