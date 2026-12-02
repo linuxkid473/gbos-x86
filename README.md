@@ -163,7 +163,7 @@ changing anything.
 
 ## Tested laptops
 
-Reports from people who booted the stick (updated 2026-11-27). A row says what was reported, not what the newest build can do. The same list is on
+Reports from people who booted the stick (updated 2026-12-02). A row says what was reported, not what the newest build can do. The same list is on
 [gbos86.com/hardware](https://gbos86.com/hardware); the source of truth is [`website/laptops.py`](website/laptops.py).
 
 | Laptop | CPU | Result | Works | Does not work / notes |
@@ -186,6 +186,7 @@ Reports from people who booted the stick (updated 2026-11-27). A row says what w
 | Microsoft Surface Pro 5 (1807 LTE) | Core i5-7300U | **Works** | Display, touchscreen, Wi-Fi, Bluetooth, Type Cover, sound, battery, sleep, hardware video decoding | Cameras (IPU3, no driver yet). Needs kernel #66+ (Surface patches, #71); pen and LTE not tested |
 | Lenovo ThinkBook 15 G2 ARE | Ryzen 5 4500U | **Works** | Desktop (AMD, RADV build), Wi-Fi, Bluetooth, sound, touchpad (live) | Needs RADV: with SwiftShader SystemUI stops responding. Sleep, camera not tested. AMD is experimental |
 | Microsoft Surface Laptop 3 (Intel) | Core i5-1035G7 | **Works** | Display, touchscreen, Wi-Fi, Bluetooth, sound, keyboard, touchpad, battery, camera (live) | Touchscreen needs the Ice Lake `mei_me` id (#89, kernel #68+). Sleep, pen not tested |
+| Microsoft Surface Pro 6 (1796) | Core i5-8250U, 8 GB | **Works** | Install to NVMe, display (2736x1824), touchscreen + stylus (`iptsd`), Wi-Fi, Bluetooth, Type Cover, sound, front (`OV5693`) and rear (`OV8865` + AF) cameras at 1080p, sleep guard | Windows Hello IR camera (`OV7251`, ignored). Needs IPU3 kernel build + `tools/build_surface_tools.sh` |
 | Dell Latitude 3380 | Core i5-7200U, 8 GB | Partly | Wi-Fi, sound, touchpad, keyboard, brightness, display, webcam (installed) | Bluetooth (Qualcomm 0cf3:e007: firmware loads, `hci0` up, cause unknown; needs `logcat.txt`). Kernel #42 |
 | HP OmniBook 7 | Core Ultra 5 225U, 16 GB | Partly | Touchpad, keyboard, brightness, display | Wi-Fi (Intel BE201). Sound, webcam, Bluetooth not tested |
 | HP Pavilion Power 15 | Core i7-7700HQ + GTX 1050, 16 GB | Partly | Wi-Fi, Bluetooth, touchpad, brightness, display, webcam | Speakers (fixed in the next update: audio config picked the NVIDIA HDMI card); dock/DisplayLink and the NVIDIA GPU have no driver |
@@ -237,7 +238,7 @@ The kernel (#31) builds drivers for most Intel-era laptops as **modules**, and b
 | Hotkeys, fans, rfkill | Dell, HP, ThinkPad, IdeaPad, Asus, Acer, Samsung, MSI, Sony, Fujitsu, LG, Intel HID/VBTN |
 | Other | SD card readers (Realtek, SDHCI), USB webcams (UVC), Ethernet (r8169, e1000e, igc, USB r8152 and friends) |
 
-**Honest limits.** Forty machines have been booted (below); anything not on that list is built and wired but untested on
+**Honest limits.** Forty-one machines have been booted (below); anything not on that list is built and wired but untested on
 hardware. Sound on SOF machines needs the codec's mixer controls to match the generated config (best effort);
 suspend/resume, fingerprint readers, IPU6 cameras and NVIDIA/AMD discrete GPUs are not covered. Build the payload with
 `tools/fetch_firmware.sh` (firmware, not committed) and `kernel/isa_emu_patch/build_generic*.sh` (modules, not committed).

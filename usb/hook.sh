@@ -1513,6 +1513,23 @@ EOF
   mount --bind /tmp/effect_config_usb.json /new/vendor/etc/camera/effect_config_usb.json \
     && log "hook: USB camera: disabled Vulkan stream_manipulators in effect_config_usb.json (non-Intel GPU)"
 fi
+# Intel IPU3 CIO2 tablets/2-in-1s (PCI 8086:9d32/1919: Surface Pro 4/5/6/7) expose a world-facing rear camera
+# (OV8865 via ipu3-camera.sh as 1209:0001). Declare android.hardware.camera before system_server reads features.xml.
+if [ "${CAMERA_REAR:-1}" != 0 ] && [ -f /new/vendor/etc/permissions/features.xml ] && \
+   ! grep -q '"android.hardware.camera"' /new/vendor/etc/permissions/features.xml 2>/dev/null; then
+  for _ipci in /sys/bus/pci/devices/*; do
+    [ -f "$_ipci/vendor" ] && [ "$(cat "$_ipci/vendor" 2>/dev/null)" = "0x8086" ] || continue
+    case "$(cat "$_ipci/device" 2>/dev/null)" in
+      0x9d32|0x1919)
+        sed 's#</permissions>#    <feature name="android.hardware.camera"/>\n</permissions>#' \
+          /new/vendor/etc/permissions/features.xml > /tmp/features_ipu3.xml \
+          && mount --bind /tmp/features_ipu3.xml /new/vendor/etc/permissions/features.xml \
+          && log "hook: IPU3 camera: declared android.hardware.camera in features.xml"
+        break
+        ;;
+    esac
+  done
+fi
 # Only one Trusty VM may own CID 200: drop the plain launcher's auto-start so the on-demand
 # (accessor-registering) launcher runs it, falling back to non-protected by itself.
 R=/new/system_ext/etc/init/desktop-trusty_security_vm_launcher.rc
