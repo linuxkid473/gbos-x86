@@ -952,6 +952,15 @@ cmd_request() {
       if settings put global show_hidden_icon_apps_enabled "$_sv" 2>"$W/se"; then echo "show_hidden_icon_apps_enabled=$_sv" | respond done
       else respond failed < "$W/se"; fi;;
     cleanup) ( set -- cleanup "$G"; if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" "$@"; else sh "$0" "$@"; fi ) 2>&1 | respond done;;
+    cfg-read) ( if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" cfg-read; else sh "$0" cfg-read; fi ) 2>&1 | respond done;;
+    cfg-write)
+      # the boot options the user changed, KEY=value lines in files/cfg-changes.txt (the app's own, owner checked); cfg-write checks
+      # every line against gbos.cfg.default's tags before it writes anything
+      _ccf=$_ad/files/cfg-changes.txt
+      if [ -f "$_ccf" ] && [ ! -L "$_ccf" ] && [ "$(stat -c %u "$_ccf")" = "$_uid" ]; then head -c 4097 "$_ccf" > "$W/cfgchg"; rm -f "$_ccf"
+      else echo "no changes from the app" | respond failed; exit 1; fi
+      _o=$( ( if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" cfg-write "$W/cfgchg"; else sh "$0" cfg-write "$W/cfgchg"; fi ) 2>&1); _r=$?
+      if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | respond failed; fi;;
     *) echo "unknown action '$_act'" | respond failed;;
   esac
 }

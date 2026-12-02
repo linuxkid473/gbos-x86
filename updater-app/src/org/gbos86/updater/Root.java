@@ -93,7 +93,7 @@ final class Root {
             StringBuilder sb = new StringBuilder(state).append('\n');
             String l;
             int n = 0;
-            while ((l = r.readLine()) != null && n++ < 300) sb.append(l).append('\n');
+            while ((l = r.readLine()) != null && n++ < 2000) sb.append(l).append('\n');
             return sb.toString().trim();
         } catch (Exception e) {
             return null;

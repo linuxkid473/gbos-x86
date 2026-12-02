@@ -151,4 +151,33 @@ vars() { "$BB" sh -c '. "$1" >/dev/null 2>&1; set' sh "$1" | grep -v -e '^_=' -e
 grep -v '^#@' "$ROOT/usb/gbos.cfg" > "$T/untagged.cfg"
 check "usb/gbos.cfg's tags change nothing when it is sourced" "\"$BB\" sh -n '$ROOT/usb/gbos.cfg' && [ \"\$(vars '$ROOT/usb/gbos.cfg')\" = \"\$(vars '$T/untagged.cfg')\" ]"
 
+# ------------------------------------------------------------------------------------------------ the app's parser (Java) agrees
+[ -n "${JAVA_HOME:-}" ] && PATH=$JAVA_HOME/bin:$PATH
+if command -v javac >/dev/null && command -v java >/dev/null; then
+  fixture; SU cfg-read --gbos "$G" > "$T/fx.answer" 2>/dev/null
+  mkdir -p "$T/cls"
+  if javac -encoding UTF-8 --release 8 -Xlint:-options -d "$T/cls" "$ROOT/updater-app/src/org/gbos86/updater/core/CfgOptions.java" \
+       "$ROOT/updater-app/test/org/gbos86/updater/core/CfgOptionsTest.java" > "$T/javac.log" 2>&1; then
+    java -cp "$T/cls" org.gbos86.updater.core.CfgOptionsTest "$T/fx.answer" "$T/real" "$T/verdicts" > "$T/java.log" 2>&1; _r=$?
+    grep -v '^ok' "$T/java.log" | sed 's/^/  java: /'
+    check "CfgOptionsTest passes" "[ $_r = 0 ] && grep -qx CFG_OPTIONS_TEST_PASS '$T/java.log'"
+    _agree=1; _n=0
+    while IFS= read -r _line; do
+      _k=$(printf '%s\n' "$_line" | cut -f1); _v=$(printf '%s\n' "$_line" | cut -f2); _j=$(printf '%s\n' "$_line" | cut -f3)
+      printf '%s=%s\n' "$_k" "$_v" > "$T/chg"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg.default"
+      if W > /dev/null 2>&1; then _s=ok; else _s=refused; fi
+      _n=$((_n + 1))
+      [ "$_s" = "$_j" ] || { echo "  disagree: $_k=$_v java=$_j shell=$_s"; _agree=0; }
+    done < "$T/verdicts"
+    check "the Java and shell checks agree on every value ($_n probes)" "[ $_agree = 1 ] && [ $_n -gt 100 ]"
+  else
+    sed 's/^/  javac: /' "$T/javac.log" | head -n 20
+    bad "CfgOptions.java compiles"
+  fi
+else
+  echo "(no JDK: the Java parser checks are skipped)"
+fi
+check "request: cfg-read and cfg-write are request actions, the changes file owner-checked" \
+  "grep -q '^    cfg-read)' '$ROOT/usb/sysupdate.sh' && grep -q '^    cfg-write)' '$ROOT/usb/sysupdate.sh' && grep -q 'stat -c %u \"\$_ccf\")\" = \"\$_uid\"' '$ROOT/usb/sysupdate.sh'"
+
 [ $FAILS = 0 ] && echo CFG_EDITOR_TEST_PASS || { echo "$FAILS check(s) failed"; exit 1; }
