@@ -1,0 +1,135 @@
+#!/bin/sh
+# Tests for the Updater app's boot options editor: usb/sysupdate.sh cfg-read / cfg-write (the root side), the #@ tags in usb/gbos.cfg,
+# and the app's parser (updater-app/src/org/gbos86/updater/core/CfgOptions.java) agreeing with the root side on every value.
+# Design: docs/superpowers/specs/2026-12-02-gbos-cfg-editor-design.md. No root, no laptop: a fake gbos/ folder and the stick's busybox.
+#   sh tools/test_cfg_editor.sh              BUSYBOX=/path/busybox to choose the busybox (default: the main checkout's kernel/out/busybox)
+# Prints CFG_EDITOR_TEST_PASS at the end.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BB=${BUSYBOX:-}
+if [ -z "$BB" ]; then
+  _c=$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null || true)
+  [ -n "$_c" ] && _m=$(cd "$ROOT" && cd "$_c/.." && pwd) && [ -x "$_m/kernel/out/busybox" ] && BB=$_m/kernel/out/busybox
+  [ -n "$BB" ] || [ ! -x "$ROOT/kernel/out/busybox" ] || BB=$ROOT/kernel/out/busybox
+  [ -n "$BB" ] || BB=$(command -v busybox || true)
+fi
+[ -n "$BB" ] && [ -x "$BB" ] || { echo "no busybox: set BUSYBOX=" >&2; exit 1; }
+T=$(mktemp -d); trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT HUP INT TERM
+export BUSYBOX=$BB SU_BB=$BB SYSUPDATE_TEST=1 SYSUPDATE_KMSG=/dev/null TMPDIR=$T SYSUPDATE_DMI=$T/dmi
+FAILS=0
+ok() { echo "ok - $*"; }
+bad() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+SU() { "$BB" sh "$ROOT/usb/sysupdate.sh" "$@"; }
+HDR='# Set by the gbOS86 Updater app (Settings > Experimental > Boot options)'
+echo "Latitude 7320 Detachable" > "$T/dmi"
+
+# ------------------------------------------------------------------------------------------------ fixture
+G=$T/g
+fixture() {
+  rm -rf "$G"; mkdir -p "$G"
+  cat > "$G/gbos.cfg.default" <<'EOF'
+# template
+#@option ZRAM
+#@group Memory
+#@label Compressed memory
+#@help Keeps more apps open.
+#@help Costs some CPU.
+#@type choice
+#@values 0=Off | 1=Half | 75%=Most
+#@default 0
+#ZRAM=1
+#@option CPU_PERFORMANCE
+#@group Performance
+#@label Full CPU
+#@type switch
+#@on 1
+#@off 0
+#@default 0
+#@option DEVICE_MODEL
+#@group Device
+#@label Device name
+#@type text
+#@pattern auto|[A-Za-z0-9][A-Za-z0-9 ._+-]{0,39}
+#@max 40
+#@hint e.g. Surface Laptop 7
+#@default
+#@option BROKEN
+#@label Broken
+#@type choice
+#@default x
+EOF
+  printf '%s\n' 'MODE=boot' '# a comment' '#ZRAM=1' 'CPU_PERFORMANCE=1' 'CPU_PERFORMANCE=0' 'DEVICE_MODEL="Old Name"' '[ -f x ] && . x' > "$G/gbos.cfg"
+}
+chg() { printf '%s\n' "$@" > "$T/chg"; }
+W() { SU cfg-write "$T/chg" --gbos "$G"; }
+
+# ------------------------------------------------------------------------------------------------ cfg-read
+fixture
+SU cfg-read --gbos "$G" > "$T/r" 2> "$T/r.err"
+grep '^#@' "$G/gbos.cfg.default" > "$T/g.tags"
+check "cfg-read: source is gbos.cfg.default, dmi_product from SYSUPDATE_DMI, all #@ lines in order" \
+  "[ \"\$(sed -n 1p '$T/r')\" = source=gbos.cfg.default ] && [ \"\$(sed -n 2p '$T/r')\" = 'dmi_product=Latitude 7320 Detachable' ] && grep '^#@' '$T/r' | cmp -s - '$T/g.tags'"
+check "cfg-read: cur values = last active line, quotes stripped" \
+  "grep -qx 'cur CPU_PERFORMANCE=0' '$T/r' && grep -qx 'cur DEVICE_MODEL=Old Name' '$T/r' && ! grep -q '^cur ZRAM=' '$T/r' && [ \$(grep -c '^cur ' '$T/r') = 2 ]"
+rm "$G/gbos.cfg.default"; printf '%s\n' '#@option ZRAM' '#@label Z' '#@type switch' '#@on 1' '#@off 0' >> "$G/gbos.cfg"
+check "cfg-read: falls back to gbos.cfg's own tags" "SU cfg-read --gbos '$G' | grep -qx 'source=gbos.cfg' && SU cfg-read --gbos '$G' | grep -qx '#@option ZRAM'"
+fixture; rm "$G/gbos.cfg.default"
+check "cfg-read: source=none when there are no tags" "SU cfg-read --gbos '$G' | grep -qx 'source=none'"
+
+# ------------------------------------------------------------------------------------------------ cfg-write
+fixture; cp "$G/gbos.cfg" "$T/orig"
+chg CPU_PERFORMANCE=1; W > "$T/w" 2>&1; _r=$?
+check "cfg-write: replaces the last active line only" \
+  "[ $_r = 0 ] && [ \"\$(grep -n '^CPU_PERFORMANCE=' '$G/gbos.cfg' | tr '\n' ' ')\" = '4:CPU_PERFORMANCE=1 5:CPU_PERFORMANCE=1 ' ]"
+check "cfg-write: every other line byte for byte" "[ \"\$(diff '$T/orig' '$G/gbos.cfg' | grep -c '^[<>]')\" = 2 ] && diff '$T/orig' '$G/gbos.cfg' | grep -qx '> CPU_PERFORMANCE=1'"
+check "cfg-write: gbos.cfg.bak is the previous file" "cmp -s '$T/orig' '$G/gbos.cfg.bak'"
+check "cfg-write: answers with cfg-read's output" "grep -qx 'source=gbos.cfg.default' '$T/w' && grep -qx 'cur CPU_PERFORMANCE=1' '$T/w'"
+chg ZRAM=1; W > /dev/null 2>&1; chg ZRAM=75%; W > /dev/null 2>&1
+check "cfg-write: appends a missing key once under the header" \
+  "[ \"\$(grep -cxF '$HDR' '$G/gbos.cfg')\" = 1 ] && [ \"\$(grep -c '^ZRAM=' '$G/gbos.cfg')\" = 1 ] && [ \"\$(tail -n 2 '$G/gbos.cfg' | tr '\n' '|')\" = '$HDR|ZRAM=75%|' ]"
+chg 'DEVICE_MODEL=Surface Laptop 7'; W > /dev/null 2>&1
+check "cfg-write: quotes values with spaces" "grep -qx 'DEVICE_MODEL=\"Surface Laptop 7\"' '$G/gbos.cfg'"
+chg 'DEVICE_MODEL='; W > /dev/null 2>&1
+check "cfg-write: writes KEY= for an empty value" "grep -qx 'DEVICE_MODEL=' '$G/gbos.cfg'"
+check "cfg-write: the result still sources" "\"$BB\" sh -c '. \"\$1\"; [ \"\$ZRAM\" = 75% ] && [ \"\$CPU_PERFORMANCE\" = 1 ] && [ -z \"\$DEVICE_MODEL\" ]' sh '$G/gbos.cfg'"
+
+refused() { # NAME CHANGE-LINES...: cfg-write exits 1, says refused, changes nothing
+  _n=$1; shift; fixture; cp "$G/gbos.cfg" "$T/orig"; chg "$@"
+  W > "$T/w" 2>&1; _r=$?
+  check "cfg-write refuses $_n" "[ $_r = 1 ] && grep -q '^refused' '$T/w' && cmp -s '$T/orig' '$G/gbos.cfg' && [ ! -e '$G/gbos.cfg.bak' ]"
+}
+refused "an unknown key" 'MODE=live'
+refused "a skipped block's key" 'BROKEN=x'
+refused "a choice value not listed" 'ZRAM=60%'
+refused "a switch value that is neither on nor off" 'CPU_PERFORMANCE=2'
+refused "a text value failing the pattern" 'DEVICE_MODEL=-bad'
+refused "command substitution" 'DEVICE_MODEL=$(id)'
+refused "backticks" 'DEVICE_MODEL=`id`'
+refused "a semicolon" 'DEVICE_MODEL=a;b'
+refused "a double quote" 'DEVICE_MODEL=a"b'
+refused "a tilde" 'DEVICE_MODEL=~/x'
+refused "a 101-byte value" "DEVICE_MODEL=$(printf '%0101d' 0)"
+refused "a line without =" 'ZRAM'
+refused "a bad key" 'zram=1'
+refused "one bad line among good ones" 'CPU_PERFORMANCE=1' 'ZRAM=60%'
+fixture; cp "$G/gbos.cfg" "$T/orig"; _i=0; : > "$T/chg"; while [ $_i -lt 41 ]; do echo CPU_PERFORMANCE=1 >> "$T/chg"; _i=$((_i + 1)); done; W > "$T/w" 2>&1; _r=$?
+check "cfg-write refuses a 41-line file" "[ $_r = 1 ] && grep -q '^refused' '$T/w' && cmp -s '$T/orig' '$G/gbos.cfg'"
+fixture; { echo CPU_PERFORMANCE=1; printf '%05000d\n' 0; } > "$T/chg"; W > "$T/w" 2>&1; _r=$?
+check "cfg-write refuses a 5000-byte file" "[ $_r = 1 ] && grep -q '^refused' '$T/w' && cmp -s '$T/orig' '$G/gbos.cfg'"
+
+fixture; printf 'MODE=boot\r\nCPU_PERFORMANCE=0\r\nDEVICE_MODEL="Old Name"\r\n' > "$G/gbos.cfg"
+check "cfg-read: a CRLF file's values come without the CR" "SU cfg-read --gbos '$G' | grep -qx 'cur DEVICE_MODEL=Old Name'"
+chg CPU_PERFORMANCE=1 ZRAM=1; W > /dev/null 2>&1
+check "cfg-write: in a CRLF file the changed lines source correctly, the others keep their CR" \
+  "\"$BB\" sh -c '. \"\$1\"; [ \"\$ZRAM\" = 1 ] && [ \"\$CPU_PERFORMANCE\" = 1 ]' sh '$G/gbos.cfg' && [ \"\$(grep -c \"\$(printf '\r')\$\" '$G/gbos.cfg')\" = 2 ]"
+fixture; printf 'MODE=boot\nKVM_TRACE=0' > "$G/gbos.cfg"; chg ZRAM=1; W > /dev/null 2>&1
+check "cfg-write: no trailing newline -> the appended lines are on their own lines" "grep -qx 'KVM_TRACE=0' '$G/gbos.cfg' && grep -qx 'ZRAM=1' '$G/gbos.cfg'"
+if [ "$(id -u)" != 0 ]; then
+  fixture; cp "$G/gbos.cfg" "$T/orig"; chmod a-w "$G"; chg ZRAM=1; W > "$T/w" 2>&1; _r=$?; chmod u+w "$G"
+  check "cfg-write: refuses when G is not writable" "[ $_r != 0 ] && cmp -s '$T/orig' '$G/gbos.cfg' && [ ! -e '$G/gbos.cfg.bak' ]"
+fi
+fixture; rm "$G/gbos.cfg.default"; chg ZRAM=1; W > "$T/w" 2>&1; _r=$?
+check "cfg-write: refuses when there are no tags" "[ $_r = 1 ] && grep -q '^refused' '$T/w'"
+
+[ $FAILS = 0 ] && echo CFG_EDITOR_TEST_PASS || { echo "$FAILS check(s) failed"; exit 1; }
