@@ -58,6 +58,7 @@ detect_host_hardware() {
       HP) _vclean="HP" ;;
       ASUS) _vclean="ASUS" ;;
       ACER) _vclean="Acer" ;;
+      SONY) _vclean="Sony" ;;
     esac
     case "$DETECTED_PRODUCT" in
       *"$_vclean"*) DETECTED_DEVICE_MODEL="$DETECTED_PRODUCT" ;;
@@ -76,11 +77,15 @@ detect_host_hardware() {
   DETECTED_CPU_NAME=""
   DETECTED_CPU_AVX=0
   DETECTED_CPU_AVX2=0
+  DETECTED_CPU_VNNI=1
 
   if [ -f /proc/cpuinfo ]; then
     DETECTED_CPU_NAME=$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2 | sed 's/^[ \t]*//')
     grep -qw avx /proc/cpuinfo 2>/dev/null && DETECTED_CPU_AVX=1
     grep -qw avx2 /proc/cpuinfo 2>/dev/null && DETECTED_CPU_AVX2=1
+    if [ "$DETECTED_CPU_AVX2" = 1 ] && ! grep -qE '\b(avx_vnni|avx512_vnni)\b' /proc/cpuinfo 2>/dev/null; then
+      DETECTED_CPU_VNNI=0
+    fi
   elif command -v sysctl >/dev/null 2>&1; then
     DETECTED_CPU_NAME=$(sysctl -n machdep.cpu.brand_string 2>/dev/null)
     _feats=$(sysctl -n machdep.cpu.features machdep.cpu.leaf7_features 2>/dev/null | tr '[:upper:]' '[:lower:]')
@@ -99,6 +104,7 @@ detect_host_hardware() {
   DETECTED_EXTRA_SLEEP=0
 
   _pci_vendor=""
+  _pci_device=""
   _pci_driver=""
 
   # Search DRM cards:
@@ -110,6 +116,7 @@ detect_host_hardware() {
     for _conn in /sys/class/drm/${_card_name}-*/status; do
       if [ -f "$_conn" ] && grep -q '^connected$' "$_conn" 2>/dev/null; then
         _pci_vendor=$(cat "$_card/device/vendor" 2>/dev/null | tr '[:upper:]' '[:lower:]')
+        _pci_device=$(cat "$_card/device/device" 2>/dev/null | tr '[:upper:]' '[:lower:]')
         if [ -L "$_card/device/driver" ]; then
           _pci_driver=$(basename "$(readlink "$_card/device/driver")" 2>/dev/null)
         fi
@@ -126,6 +133,7 @@ detect_host_hardware() {
       _v=$(cat "$_card/device/vendor" 2>/dev/null | tr '[:upper:]' '[:lower:]')
       if [ "$_v" = "0x8086" ] || [ "$_v" = "0x1002" ]; then
         _pci_vendor="$_v"
+        _pci_device=$(cat "$_card/device/device" 2>/dev/null | tr '[:upper:]' '[:lower:]')
         if [ -L "$_card/device/driver" ]; then
           _pci_driver=$(basename "$(readlink "$_card/device/driver")" 2>/dev/null)
         fi
@@ -164,7 +172,10 @@ detect_host_hardware() {
       DETECTED_XE_PARAMS=""
       DETECTED_EXTRA_SLEEP=0
       DETECTED_GPU_SW=auto
-      DETECTED_GPU_VK=auto
+      case "$_pci_device" in
+        0x015*|0x016*|0x04*|0x0a*|0x0d*|0x16*|0x22*) DETECTED_GPU_VK=hasvk ;;
+        *) DETECTED_GPU_VK=auto ;;
+      esac
       ;;
     0x1002)
       DETECTED_GPU_VENDOR="AMD"
@@ -259,11 +270,12 @@ detect_host_hardware() {
 apply_hardware_config() {
   _cfg="$1"
   [ -f "$_cfg" ] || { echo "apply_hardware_config: $_cfg not found" >&2; return 1; }
+  _sedi() { sed "$1" "$_cfg" > "$_cfg.tmp" && mv "$_cfg.tmp" "$_cfg"; }
 
   # Set DEVICE_MODEL
   if [ -n "$DETECTED_DEVICE_MODEL" ]; then
     if grep -q '^#*DEVICE_MODEL=' "$_cfg"; then
-      sed -i "s|^#*DEVICE_MODEL=.*|DEVICE_MODEL=\"$DETECTED_DEVICE_MODEL\"|" "$_cfg"
+      _sedi "s|^#*DEVICE_MODEL=.*|DEVICE_MODEL=\"$DETECTED_DEVICE_MODEL\"|"
     else
       echo "DEVICE_MODEL=\"$DETECTED_DEVICE_MODEL\"" >> "$_cfg"
     fi
@@ -272,7 +284,7 @@ apply_hardware_config() {
   # Set DENSITY
   if [ -n "$DETECTED_DENSITY" ]; then
     if grep -q '^#*DENSITY=' "$_cfg"; then
-      sed -i "s|^#*DENSITY=.*|DENSITY=$DETECTED_DENSITY|" "$_cfg"
+      _sedi "s|^#*DENSITY=.*|DENSITY=$DETECTED_DENSITY|"
     else
       echo "DENSITY=$DETECTED_DENSITY" >> "$_cfg"
     fi
@@ -281,7 +293,7 @@ apply_hardware_config() {
   # Set RESOLUTION
   if [ -n "$DETECTED_RESOLUTION" ]; then
     if grep -q '^#*RESOLUTION=' "$_cfg"; then
-      sed -i "s|^#*RESOLUTION=.*|RESOLUTION=\"$DETECTED_RESOLUTION\"|" "$_cfg"
+      _sedi "s|^#*RESOLUTION=.*|RESOLUTION=\"$DETECTED_RESOLUTION\"|"
     else
       echo "RESOLUTION=\"$DETECTED_RESOLUTION\"" >> "$_cfg"
     fi
@@ -290,7 +302,7 @@ apply_hardware_config() {
   # Set GPU_SOFTWARE
   if [ -n "$DETECTED_GPU_SW" ]; then
     if grep -q '^#*GPU_SOFTWARE=' "$_cfg"; then
-      sed -i "s|^#*GPU_SOFTWARE=.*|GPU_SOFTWARE=$DETECTED_GPU_SW|" "$_cfg"
+      _sedi "s|^#*GPU_SOFTWARE=.*|GPU_SOFTWARE=$DETECTED_GPU_SW|"
     else
       echo "GPU_SOFTWARE=$DETECTED_GPU_SW" >> "$_cfg"
     fi
@@ -299,7 +311,7 @@ apply_hardware_config() {
   # Set GPU_VULKAN
   if [ -n "$DETECTED_GPU_VK" ]; then
     if grep -q '^#*GPU_VULKAN=' "$_cfg"; then
-      sed -i "s|^#*GPU_VULKAN=.*|GPU_VULKAN=$DETECTED_GPU_VK|" "$_cfg"
+      _sedi "s|^#*GPU_VULKAN=.*|GPU_VULKAN=$DETECTED_GPU_VK|"
     else
       echo "GPU_VULKAN=$DETECTED_GPU_VK" >> "$_cfg"
     fi
@@ -308,7 +320,7 @@ apply_hardware_config() {
   # Set LOAD_I915
   if [ -n "$DETECTED_LOAD_I915" ]; then
     if grep -q '^#*LOAD_I915=' "$_cfg"; then
-      sed -i "s|^#*LOAD_I915=.*|LOAD_I915=$DETECTED_LOAD_I915|" "$_cfg"
+      _sedi "s|^#*LOAD_I915=.*|LOAD_I915=$DETECTED_LOAD_I915|"
     else
       echo "LOAD_I915=$DETECTED_LOAD_I915" >> "$_cfg"
     fi
@@ -317,7 +329,7 @@ apply_hardware_config() {
   # Set XE_PARAMS if needed
   if [ -n "$DETECTED_XE_PARAMS" ]; then
     if grep -q '^#*XE_PARAMS=' "$_cfg"; then
-      sed -i "s|^#*XE_PARAMS=.*|XE_PARAMS=\"$DETECTED_XE_PARAMS\"|" "$_cfg"
+      _sedi "s|^#*XE_PARAMS=.*|XE_PARAMS=\"$DETECTED_XE_PARAMS\"|"
     else
       echo "XE_PARAMS=\"$DETECTED_XE_PARAMS\"" >> "$_cfg"
     fi
@@ -326,7 +338,7 @@ apply_hardware_config() {
   # Set EXTRA_SLEEP if needed
   if [ "${DETECTED_EXTRA_SLEEP:-0}" -gt 0 ]; then
     if grep -q '^#*EXTRA_SLEEP=' "$_cfg"; then
-      sed -i "s|^#*EXTRA_SLEEP=.*|EXTRA_SLEEP=$DETECTED_EXTRA_SLEEP|" "$_cfg"
+      _sedi "s|^#*EXTRA_SLEEP=.*|EXTRA_SLEEP=$DETECTED_EXTRA_SLEEP|"
     else
       echo "EXTRA_SLEEP=$DETECTED_EXTRA_SLEEP" >> "$_cfg"
     fi

@@ -10,6 +10,32 @@ sleep 4
 # Left out on purpose (2026-11-25, first time this script is shipped; it had never run on hardware): forcing the
 # performance governor/EPP (battery, heat), USB autosuspend off, rewriting every cpuset to all CPUs, and
 # "stop touchpad-inhibitor" (hook.sh: it must keep running, it inhibits the touchpad when the keyboard is folded).
+#
+# On machines running userspace sleep-guard (ro.gbos.sleep_guard=1, e.g. Sony VAIO Flip SVF13N* or SUSPEND_MODE=guard),
+# keep interactive USB HID devices (mice, keyboards, touchscreens) awake while screen is on while allowing USB root hubs,
+# webcams, Bluetooth, and sensor hubs to autosuspend (required for Intel Package C6/C7), and arm USB HID wakeup.
+if [ "$(getprop ro.gbos.sleep_guard)" = 1 ]; then
+    for u in /sys/bus/usb/devices/*; do
+        [ -w "$u/power/control" ] || continue
+        case "${u##*/}" in *:*) continue ;; esac
+        _is_hid=0
+        _is_sensor=0
+        for _if in "$u":*; do
+            [ -e "$_if/driver" ] || continue
+            case "$(readlink "$_if/driver" 2>/dev/null)" in */usbhid) _is_hid=1 ;; esac
+            for _hd in "$_if"/0003:*; do
+                [ -e "$_hd/driver" ] || continue
+                case "$(readlink "$_hd/driver" 2>/dev/null)" in */hid-sensor-hub) _is_sensor=1 ;; esac
+            done
+        done
+        if [ "$_is_hid" = 1 ] && [ "$_is_sensor" = 0 ]; then
+            echo on > "$u/power/control" 2>/dev/null
+            [ -w "$u/power/wakeup" ] && echo enabled > "$u/power/wakeup" 2>/dev/null
+        else
+            echo auto > "$u/power/control" 2>/dev/null
+        fi
+    done
+fi
 # Suppress drmhwc 60 FPS gamma log spam that causes SurfaceFlinger frame pacing jitter
 setprop log.tag.drmhwc WARN
 setprop persist.log.tag.drmhwc WARN

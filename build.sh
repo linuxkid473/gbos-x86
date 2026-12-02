@@ -8,6 +8,7 @@
 #   ./build.sh --dualboot --target /dev/sda -> install directly to disk alongside existing Windows/Linux
 #   ./build.sh -y                  don't ask before downloading (uses standard if not specified)
 #   ./build.sh --dry-run           show what would be downloaded and built, change nothing
+#   ./build.sh --gen78             also generate Haswell/AVX2 & camera binary patches locally via tools/port_build.sh --write
 #   GBOS_SENSOR_BUILD_INPUTS=... GBOS_SENSOR_BUILD_CLANG=... ./build.sh  (default: build/sensor-hal-inputs/INPUTS if present)
 #                                  also build the experimental Latitude 7320 Sensors sub-HAL
 #
@@ -28,6 +29,7 @@ DRY=0
 BUILD_TYPE=""
 DATA_GB=64
 AUTO_TAILOR=""
+GEN78_PATCHES="${GBOS_GEN78_PATCHES:-}"
 
 # Parse command line options
 while [ $# -gt 0 ]; do
@@ -36,6 +38,8 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1;;
     -a|--auto|--host) AUTO_TAILOR=1;;
     --no-auto|--generic) AUTO_TAILOR=0;;
+    --gen78) GEN78_PATCHES=1;;
+    --no-gen78) GEN78_PATCHES=0;;
     --standard) BUILD_TYPE="standard";;
     --looper|--loopback) BUILD_TYPE="looper";;
     --dualboot|--dual-boot) BUILD_TYPE="dualboot";;
@@ -210,8 +214,20 @@ fetch() { # url dest sha
 }
 
 for c in python3 curl tar xz; do command -v $c >/dev/null 2>&1 || die "missing '$c'"; done
-if [ ! -x kernel/out/busybox ]; then
-  command -v docker >/dev/null 2>&1 || die "missing 'docker' (needed to extract busybox)"
+WANT_GEN78_PATCHES=0
+if [ "$GEN78_PATCHES" = 1 ]; then
+  WANT_GEN78_PATCHES=1
+elif [ "$GEN78_PATCHES" != 0 ] && [ "$AUTO_TAILOR" = 1 ]; then
+  if [ "${DETECTED_GPU_VK:-}" = hasvk ] || [ "${DETECTED_CPU_VNNI:-1}" = 0 ]; then
+    WANT_GEN78_PATCHES=1
+  fi
+fi
+NEED_PORT_PATCHES=0
+if [ "$WANT_GEN78_PATCHES" = 1 ] && { [ ! -f usb/patched/swcodec.libvpx.so ] || [ ! -f usb/patched/libdesktop_camera_common.cpu.so ]; }; then
+  NEED_PORT_PATCHES=1
+fi
+if [ ! -x kernel/out/busybox ] || [ "$NEED_PORT_PATCHES" = 1 ]; then
+  command -v docker >/dev/null 2>&1 || die "missing 'docker' (needed to extract busybox / generate local binary patches)"
   docker info >/dev/null 2>&1 || die "docker is installed but not running"
 fi
 
@@ -238,6 +254,13 @@ else
   echo "Experimental Sensors sub-HAL: not included (set GBOS_SENSOR_BUILD_INPUTS to the prepared compact build inputs)."
 fi
 echo "Goodix fingerprint HAL: will build from the local Android image if the kernel build setup is there (else left out with a warning), enabled only for USB 27c6:6384 (set FINGERPRINT=0 to opt out at boot)."
+if [ -f usb/patched/swcodec.libvpx.so ] && [ -f usb/patched/libdesktop_camera_common.cpu.so ]; then
+  echo "Haswell / Gen 7-8 AVX2 & camera patches: present in usb/patched/."
+elif [ "$NEED_PORT_PATCHES" = 1 ]; then
+  echo "Haswell / Gen 7-8 AVX2 & camera patches: will generate locally via tools/port_build.sh --write --product (GBOS_GEN78_PATCHES=0 to skip)."
+else
+  echo "Haswell / Gen 7-8 AVX2 & camera patches: off (pass --gen78 or GBOS_GEN78_PATCHES=1 when building for pre-AVX-VNNI / Intel Gen 7-8 laptops)."
+fi
 # Latitude 7320 cameras (IPU6 bridge, DMI-gated, so other laptops are unaffected): on in images built here.
 # usb/gbos.cfg keeps CAMERA_BRIDGE=0; GBOS_IPU6_CAMERA_BRIDGE=0 ./build.sh builds without it. Left unset, a kernel/module/firmware
 # payload that lacks the IPU6 parts (release modules r5, firmware r4) only turns them off with a warning; =1 makes it an error.
@@ -257,6 +280,15 @@ if ! have_parts; then
   python3 tools/fetch_google_parts.py lapis/recovery.zip lapis/parts $PARTS
   [ "${KEEP_ZIP:-0}" = 1 ] || rm -f lapis/recovery.zip
 else say "1/4 Google's OS image: already extracted"; fi
+
+if [ "$NEED_PORT_PATCHES" = 1 ]; then
+  if [ -f lapis/parts/system_a.img ] && [ -f lapis/parts/vendor_a.img ] && [ -f lapis/parts/system_ext_a.img ]; then
+    say "1b/4 generating Haswell/AVX2 & camera binary patches locally from Google's OS image"
+    if ! sh tools/port_build.sh --write --product; then
+      printf '\nWARNING: Haswell/AVX2 binary patches could not be generated (see above); Gen 9+ laptops are unaffected.\n'
+    fi
+  fi
+fi
 
 if [ ! -x kernel/out/busybox ]; then say "2/4 busybox"; sh tools/fetch_busybox.sh; else say "2/4 busybox: present"; fi
 

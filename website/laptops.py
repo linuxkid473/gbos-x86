@@ -5,7 +5,7 @@ status: works | partial | pending | no
 """
 from html import escape
 
-UPDATED = '2026-11-27'
+UPDATED = '2026-12-02'
 
 STATUS = {'works': 'Works', 'partial': 'Partly works', 'pending': 'Fix pending', 'no': 'Does not work'}
 
@@ -98,6 +98,10 @@ LAPTOPS = [
          broken='',
          notes='Live USB. The touchscreen needs the <code>mei_me</code> Ice Lake iTouch id from #89 (tested with kernel #68); with kernel #66 everything else worked '
                'and the touchscreen did not react. No ANR or crash. Sleep and the pen were not tested.'),
+    dict(name='Sony VAIO Flip 13 (SVF13N24CXB)', cpu='Core i5-4200U (Haswell-ULT), Intel HD 4400, 8 GB DDR3L, M.2 SATA SSD', status='works',
+         works='Hardware graphics (Mesa HasVK), H.264 VA-API + AVX2-lowered VP9/AV1/AAC/Opus/YUV video & Widevine DRM, Wi-Fi (Intel 7260), Bluetooth, dual HDA audio (ALC283 + HDMI), Elantech PS/2 touchpad with 2-finger scroll, N-Trig touchscreen & stylus, front & rear UVC webcams, lid-close/reopen & idle sleep-guard with on-battery auto-shutdown (installed to M.2 SATA SSD)',
+         broken='Hardware ACPI S3 deep sleep (handled by sleep-guard low-power S0 idle + configurable lid-closed auto-shutdown)',
+         notes='Kernel #53. First 4th-gen Haswell laptop confirmed working end-to-end: needed <code>ADX</code>/<code>RDSEED</code>/<code>CLFLUSHOPT</code> support, BoringSSL non-ADX redirects across system/vendor/APEXes, AVX-VNNI/GFNI -> AVX2 lowering across 19 media/audio libraries, Mesa <code>vulkan.hasvk.so</code> + <code>i965_drv_video.so</code> VA-API, Elantech PS/2 + UVC camera CPU <code>libyuv</code> pipeline, and <code>sleep-guard.sh</code>. See HANDOFF.md (2026-11-24..26).'),
     dict(name='Dell Latitude 3380', cpu='Core i5-7200U (Kaby Lake), 8 GB DDR4, 256 GB SSD', status='partial',
          works='Wi-Fi, sound, touchpad, keyboard, brightness, display, webcam (installed)',
          broken='Bluetooth',
