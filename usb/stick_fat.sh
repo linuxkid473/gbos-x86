@@ -148,10 +148,10 @@ gbos_fat_detach_loops() { # MP SYS NODEDIR
 gbos_fat_writers() { # MP PROC SYS
   _wv=$($GBOS_FAT_BB stat -c %d "$1" 2>"$GBOS_FAT_NULL")
   for _wf in "$2"/[0-9]*/fd/*; do
-    [ -n "$_wv" ] && [ "$($GBOS_FAT_BB stat -L -c %d "$_wf" 2>"$GBOS_FAT_NULL")" = "$_wv" ] || continue
     _wp=${_wf%/fd/*}; _wn=${_wf##*/}; _wl=
-    while read -r _wk _wx; do [ "$_wk" = flags: ] && { _wl=$_wx; break; }; done < "$_wp/fdinfo/$_wn"
+    while read -r _wk _wx; do [ "$_wk" = flags: ] && { _wl=$_wx; break; }; done 2>"$GBOS_FAT_NULL" < "$_wp/fdinfo/$_wn"   # gone: skipped
     [ -n "$_wl" ] && [ $(( 0$_wl & 3 )) != 0 ] || continue                       # octal open flags: O_WRONLY 1, O_RDWR 2
+    [ -n "$_wv" ] && [ "$($GBOS_FAT_BB stat -L -c %d "$_wf" 2>"$GBOS_FAT_NULL")" = "$_wv" ] || continue   # stat (a fork) only writers
     _wc=?; read -r _wc < "$_wp/comm"
     echo "  open for writing: pid ${_wp##*/} ($_wc) fd $_wn -> $($GBOS_FAT_BB readlink "$_wf" 2>"$GBOS_FAT_NULL")"
   done
@@ -170,11 +170,47 @@ gbos_fat_remount_ro() { # DEV MP
   done
 }
 
+# A read-write loop that is still in use after the detach: the dual-boot install's /metadata (gbos/metadata.img on loop12). stage0 mounted
+# it from /dev/loop12 and init's shutdown unmounts only /dev/block/* mounts, so its backing file stays open for writing until reboot():
+# the remount can only fail (EBUSY), sysrq u is not safe with a loop writing, and the volume stayed dirty: Windows ran its disk check at
+# every start after a gbOS86 session (HANDOFF.md 2026-12-02). Such a loop writes only inside its file, which is fully allocated and keeps
+# its size (FAT has no holes), so it changes no FAT entry or cluster chain, at most the file's dates in its directory entry. So when no
+# process writes to the volume (init has stopped every service by now, the kmsg copier is stopped): report first (the report's own
+# append changes the FAT), sync, then clear the flag through the block device with the volume still read-write. The kernel writes the
+# state byte only at mount, remount and unmount, and reboot() does none of them, so it stays clear. No remount is tried: it cannot
+# work, and its retries would outlast init's way to reboot().
+gbos_fat_keep_loops() { # MP REPORT BLK CLEAR LOOPS
+  _kl=$(echo "$5" | $GBOS_FAT_BB awk '{ printf "%s%s (%s)", s, $1, $2; s = ", " }')
+  _kw=$(echo "$5" | $GBOS_FAT_BB tr '\n' ' '); _kw=${_kw% }
+  if [ "$4" != 1 ]; then
+    echo "no read-only remount: $_kl is in use; the dirty flag stays set (the boot check did not allow clearing it)" >> "$2"
+    echo "<5>gbos-fat: $1 stays read-write and dirty (in use: $_kw; the boot check did not allow clearing the flag)" >&4
+    return 1
+  fi
+  echo "no read-only remount: $_kl is in use and nothing else writes: synced, dirty flag cleared, $1 stays read-write" >> "$2"
+  $GBOS_FAT_BB sync -f "$1" 2>"$GBOS_FAT_NULL"
+  if gbos_fat_clear_dirty "$3"; then
+    echo "<5>gbos-fat: $1 is clean but read-write (in use: $_kw): synced, dirty flag cleared" >&4
+  else
+    echo "clearing the dirty flag through $3 FAILED" >> "$2"
+    echo "<3>gbos-fat: $1 stays dirty: clearing the flag through $3 FAILED (in use: $_kw)" >&4
+    return 1
+  fi
+}
+
 # Make the volume read-only and clean. DEV is only passed to mount; BLK is the block device to clear the flag through (DEV in stage0,
 # $GBOS_FAT_RT/blk after switch_root). On failure, the reason and what was still writing go to REPORT (the volume is still writable then).
 gbos_fat_finish() { # DEV MP REPORT PROC SYS BLK NODEDIR CLEAR(0|1)
   _ff=$(gbos_fat_detach_loops "$2" "$5" "$7")
   [ -n "$_ff" ] && echo "<5>gbos-fat: $_ff" >&4
+  _fl=$(gbos_fat_rw_loops "$2" "$5")   # left after the detach: in use (their detach only set autoclear)
+  if [ -n "$_fl" ]; then
+    _fn=0   # the kmsg copier was just killed: its files close when it exits, a few ms later
+    while gbos_fat_writers "$2" "$4" "$5" | $GBOS_FAT_BB grep -q '^  open for writing: '; do
+      _fn=$((_fn + 1)); [ $_fn -lt 10 ] || break; $GBOS_FAT_BB sleep 0.05
+    done
+    [ $_fn -lt 10 ] && { gbos_fat_keep_loops "$2" "$3" "$6" "$8" "$_fl"; return; }
+  fi
   _fz=
   if gbos_fat_remount_ro "$1" "$2"; then
     _fz="remount"
@@ -326,7 +362,10 @@ gbos_fat_prev_shutdown() { # LOGDIR WAS_DIRTY(0|1) [WHY_NOT_READ]
     echo "  its kmsg.log: a FAT error made the volume READ-ONLY at $_pro s: ${_perr:-no error line}"
     echo "  (from then on no file could be created on it: no fat-check.txt, fat-shutdown.txt or logcat; files already open, like kmsg.log, kept growing)"
   fi
-  if [ "$2" = 0 ]; then echo "=> it left the volume read-only and clean"
+  if [ "$2" = 0 ] && grep -q '^no read-only remount: .* in use and nothing else writes: synced, dirty flag cleared' "$_pd/fat-shutdown.txt" 2>/dev/null \
+     && ! grep -q 'FAILED' "$_pd/fat-shutdown.txt"; then
+    echo "=> it left the volume clean but read-write (an in-use loop: no remount possible); synced first"
+  elif [ "$2" = 0 ]; then echo "=> it left the volume read-only and clean"
   elif [ -f "$_pd/fat-shutdown.txt" ] && grep -q 'FAILED' "$_pd/fat-shutdown.txt"; then echo "=> its shutdown step failed (lines above)"
   elif [ "$_pcl" = no ] && [ $_pmdirty = 1 ]; then
     echo "=> that boot already mounted it dirty and was not allowed to clear the flag (its fsck found problems or did not run, or FAT_CLEAR_DIRTY=0): it stays dirty whatever the remount did${_pat:+ (its shutdown step started at $_pat s)}"
@@ -352,6 +391,9 @@ gbos_fat_boot_check() { # DEV MP LOGDIR
   _bo2=$(gbos_fat_state_offset "$_bd") || _bo2=
   case $_bo2 in 65) _bt=FAT32;; 37) _bt=FAT12/16;; *) _bt="no FAT boot sector found";; esac
   if gbos_fat_was_dirty "$_bd"; then _bp=1; _bs="previous shutdown NOT clean"; else _bp=0; _bs="previous shutdown clean"; fi
+  # Clean at mount: the kernel's read-only remount clears the flag by itself, but on the dual-boot install no remount is possible (an
+  # in-use read-write loop, see gbos_fat_keep_loops), so the watcher must be allowed to clear it then. Not when fsck finds problems.
+  [ $_bp = 0 ] && [ "${FAT_CLEAR_DIRTY:-1}" != 0 ] && GBOS_FAT_CLEAR=1
   case ${FAT_FSCK:-auto} in
     0) _bk=0; _bv="fsck skipped (FAT_FSCK=0)";;
     1) _bk=1;;
@@ -396,6 +438,7 @@ gbos_fat_boot_check() { # DEV MP LOGDIR
         _bv="$_bv; the flag is cleared at shutdown, after the read-only remount"
       fi
     else
+      GBOS_FAT_CLEAR=0
       _bv="fsck.fat -n rc=$_brc: PROBLEMS FOUND, nothing changed (see fat-check.txt; repair on another computer: Windows chkdsk X: /f, macOS Disk Utility First Aid)"
       _bw=$(gbos_fsck_named_paths "$_br.fsck" | tr '\n' ' ')
       _bn="fsck found problems${_bw:+ (in ${_bw% })}; opening a damaged file would make the kernel set the whole volume read-only"
@@ -448,8 +491,9 @@ gbos_fat_shutdown() { # KMSG_SECONDS DEV MP LOGDIR CLEAR [COPIER_SUBSHELL COPIER
   # This line reaches kmsg.log through the copier, which still runs: the last line of that log. Besides the status line below, nothing
   # else is written to the volume unless something fails. It also says whether the volume is read-only already (a FAT error this boot, see gbos_fat_kmsg_fat_events):
   # then the remount has nothing to do, and nothing was written to the volume since that error but files that were already open.
-  _sx=; [ "$(gbos_fat_sb_state "$3" "$GBOS_FAT_RT/proc")" = ro ] && _sx="; $3 is ALREADY read-only (a FAT error earlier this boot?)"
-  echo "<5>gbos-fat: shutdown: init reached its unmount step at $1 s; stopping the kmsg copier, remounting $3 read-only$([ "$5" = 1 ] && echo ' and clearing the dirty flag' || echo ', leaving the dirty flag as it is')$_sx (end of this log)" >&4
+  # A FAT error made it read-only (errors=remount-ro): the kernel left the dirty flag set for the next boot's fsck. Keep it.
+  _sc=$5; _sx=; [ "$(gbos_fat_sb_state "$3" "$GBOS_FAT_RT/proc")" = ro ] && { _sc=0; _sx="; $3 is ALREADY read-only (a FAT error earlier this boot?)"; }
+  echo "<5>gbos-fat: shutdown: init reached its unmount step at $1 s; stopping the kmsg copier, remounting $3 read-only$([ "$_sc" = 1 ] && echo ' and clearing the dirty flag' || echo ', leaving the dirty flag as it is')$_sx (end of this log)" >&4
   [ -n "${GBOS_FAT_SYNC_PID:-}" ] && kill -KILL "$GBOS_FAT_SYNC_PID" 2>/dev/null   # KILL: it inherits the watcher's ignored TERM
   # Written while the volume is still writable, so the next boot sees how this boot ended: whether kmsg.log still grew, the copier ran,
   # and what held the volume open. No line after it but a FAILED one means the remount worked.
@@ -457,7 +501,7 @@ gbos_fat_shutdown() { # KMSG_SECONDS DEV MP LOGDIR CLEAR [COPIER_SUBSHELL COPIER
   } >> "$4/fat-shutdown.txt" 2>"$GBOS_FAT_NULL"
   $GBOS_FAT_BB sleep 0.05
   gbos_fat_stop_copier "$6" "$7"
-  gbos_fat_finish "$2" "$3" "$4/fat-shutdown.txt" "$GBOS_FAT_RT/proc" "$GBOS_FAT_RT/sys" "$GBOS_FAT_RT/blk" "$GBOS_FAT_RT" "$5"
+  gbos_fat_finish "$2" "$3" "$4/fat-shutdown.txt" "$GBOS_FAT_RT/proc" "$GBOS_FAT_RT/sys" "$GBOS_FAT_RT/blk" "$GBOS_FAT_RT" "$_sc"
 }
 
 # Every SECONDS s, syncfs(2) the volume: the directory entries and FAT sectors of files written since the last sync. Without it they
