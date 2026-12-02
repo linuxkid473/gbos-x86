@@ -156,6 +156,7 @@ final class BootOptions {
             if (!groups.containsKey(g)) groups.put(g, new ArrayList<>());
             groups.get(g).add(o);
         }
+        addRestore();
         if (groups.isEmpty()) body.addView(M3.body(a, "There are no boot options for this laptop."));
         boolean first = true;
         for (Map.Entry<String, List<CfgOptions.Option>> g : groups.entrySet()) {
@@ -169,6 +170,50 @@ final class BootOptions {
             }
         }
         refreshButtons();
+    }
+
+    /** The stick's menu 1 replaced gbos.cfg and kept the old one (gbos.cfg.before-update): offer its values back (cfg-restore). */
+    private void addRestore() {
+        Map<String, String> rs = CfgOptions.restorable(parsed);
+        if (rs.isEmpty()) return;
+        LinearLayout c = M3.card(a, 16);
+        c.setBackground(M3.roundRectBorder(M3Theme.warningContainer(a), M3Theme.warning(a), M3.dp(a, 1), M3.dp(a, 16)));
+        TextView t = M3.titleMedium(a, "Restore your boot options?");
+        t.setTextColor(M3Theme.onWarningContainer(a));
+        c.addView(t);
+        StringBuilder sb = new StringBuilder("The last Update from the USB stick replaced them. Your previous values:");
+        for (Map.Entry<String, String> e : rs.entrySet()) {
+            CfgOptions.Option o = option(e.getKey());
+            sb.append("\n• ").append(o.label).append(": ").append(CfgOptions.display(o, e.getValue()))
+              .append("  (now ").append(CfgOptions.display(o, CfgOptions.value(parsed, o))).append(")");
+        }
+        List<String> bad = new ArrayList<>();
+        for (String k : parsed.savedBad) { CfgOptions.Option o = option(k); bad.add(o != null ? o.label : k); }
+        if (!bad.isEmpty()) sb.append("\nNot restored (no longer a valid value): ").append(String.join(", ", bad)).append(".");
+        TextView b = M3.bodySmall(a, sb.toString());
+        b.setTextColor(M3Theme.onWarningContainer(a));
+        b.setPadding(0, M3.dp(a, 4), 0, M3.dp(a, 8));
+        c.addView(b);
+        LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Button restore = M3.filledButton(a, "Restore", v -> run("cfg-restore", null, "✓ Restored."));
+        restore.setEnabled(!busy);
+        row.addView(restore);
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) restore.getLayoutParams();
+        lp.setMarginEnd(M3.dp(a, 10));
+        restore.setLayoutParams(lp);
+        Button keep = M3.outlinedButton(a, "Keep current", v -> run("cfg-restore-dismiss", null, "Kept the current boot options."));
+        keep.setEnabled(!busy);
+        row.addView(keep);
+        c.addView(row);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.bottomMargin = M3.dp(a, 12);
+        body.addView(c, clp);
+    }
+
+    private CfgOptions.Option option(String key) {
+        for (CfgOptions.Option o : parsed.options) if (o.key.equals(key)) return o;
+        return null;
     }
 
     private View control(CfgOptions.Option o, String value) {
@@ -281,28 +326,39 @@ final class BootOptions {
     // ---------------------------------------------------------------- saving and restarting
     private void save() {
         if (edits.isEmpty() || !invalid.isEmpty()) return;
+        run("cfg-write", CfgOptions.changesText(new LinkedHashMap<>(edits)), "✓ Saved.");
+    }
+
+    /**
+     * A root request that changes gbos.cfg (or, cfg-restore-dismiss, only sets the saved copy aside) and answers like cfg-read.
+     * text: the cfg-write changes file, else null.
+     */
+    private void run(final String action, final String text, final String okMsg) {
+        if (busy) return;
         busy = true;
         refreshButtons();
         msg.setTextColor(M3Theme.onSurfaceVariant(a));
-        msg.setText("Saving …");
-        final String text = CfgOptions.changesText(new LinkedHashMap<>(edits));
+        msg.setText(text != null ? "Saving …" : "Working …");
+        if (text == null) draw();   // (redraws the restore card with its buttons disabled; also drops unsaved changes)
         new Thread(() -> {
             String error = null;
             CfgOptions.Parsed p = null;
             try {
-                File dir = a.getFilesDir(), part = new File(dir, "cfg-changes.txt.part"), f = new File(dir, "cfg-changes.txt");
-                try (FileOutputStream o = new FileOutputStream(part)) {
-                    o.write(text.getBytes(StandardCharsets.US_ASCII));
-                    o.getFD().sync();
+                if (text != null) {
+                    File dir = a.getFilesDir(), part = new File(dir, "cfg-changes.txt.part"), f = new File(dir, "cfg-changes.txt");
+                    try (FileOutputStream o = new FileOutputStream(part)) {
+                        o.write(text.getBytes(StandardCharsets.US_ASCII));
+                        o.getFD().sync();
+                    }
+                    if (!part.renameTo(f)) throw new Exception("cannot write the changes file");
                 }
-                if (!part.renameTo(f)) throw new Exception("cannot write the changes file");
-                Root.Result r = Root.call(a, "cfg-write", null, null);
+                Root.Result r = Root.call(a, action, null, null);
                 if (r.ok) p = CfgOptions.parse(r.body);
                 else error = r.body.contains("unknown action") ? needUpdate() : r.body;
             } catch (Root.NoService e) {
                 error = notInstalled();
             } catch (Exception e) {
-                error = "Saving failed: " + e.getMessage();
+                error = "Failed: " + e.getMessage();
             }
             final String err = error;
             final CfgOptions.Parsed res = p;
@@ -311,14 +367,14 @@ final class BootOptions {
                 if (err != null) {
                     msg.setTextColor(M3Theme.error(a));
                     msg.setText(err);
-                    refreshButtons();
+                    if (text == null) draw(); else refreshButtons();
                     return;
                 }
                 parsed = res;
                 draw();
                 msg.setTextColor(M3Theme.success(a));
-                msg.setText("✓ Saved.");
-                restartCard.setVisibility(View.VISIBLE);
+                msg.setText(okMsg);
+                if (!action.equals("cfg-restore-dismiss")) restartCard.setVisibility(View.VISIBLE);
             });
         }).start();
     }
