@@ -2,6 +2,7 @@
 # Shell unit test of the Latitude 7320 side-button pieces (HANDOFF.md 2026-12-02), against fake sysfs trees and a fake getevent
 # (no root, nothing touches the machine):
 #   gbos_button_array_opts (usb/hwdetect.sh)   intel_hid enable_5_button_array=1 on the Latitude 7320 Detachable only
+#   gbos_volkeys_load      (usb/hwdetect.sh)   insmod gbos/kmod/gbos-volkeys.ko on the 7320 only (VOLUME_KEYS=0 = off)
 #   gbos_keylog            (usb/hwdetect.sh)   keys.txt: button devices' events + power/volume/mute keys, never other keys
 #   gbos_power_button_cmd  (usb/hook.sh)       POWER_BUTTON -> Settings.Global power_button_short_press
 # plus the gbos.rc wiring. Prints BUTTONS_TEST_PASS.
@@ -36,8 +37,32 @@ echo 'Latitude 7320 Detachable' > "$T/sys/class/dmi/id/product_name"
 sed -n '/^gbos_modopts() {/,/^}/p' "$U/hwdetect.sh" | grep -q 'gbos_button_array_opts >> /etc/modprobe.d/gbos.conf' &&
   ok "gbos_modopts writes it" || bad "gbos_modopts does not write the button array option"
 
+# ---------------------------------------------------------------- gbos_volkeys_load
+G=$T/g; mkdir -p "$G/kmod"; : > "$G/kmod/gbos-volkeys.ko"
+fake_insmod() { echo "$*" >> "$T/insmod"; [ -z "${FAKE_INSMOD_FAIL:-}" ]; }
+GBOS_INSMOD=fake_insmod
+vk() { rm -f "$T/insmod"; : > "$T/log"; gbos_volkeys_load; }
+vk
+[ "$(cat "$T/insmod" 2>/dev/null)" = "$G/kmod/gbos-volkeys.ko" ] && grep -q 'gbos-volkeys loaded' "$T/log" &&
+  ok "7320: gbos-volkeys loaded" || bad "7320: gbos-volkeys not loaded"
+VOLUME_KEYS=0; vk; unset VOLUME_KEYS
+[ ! -f "$T/insmod" ] && grep -q 'VOLUME_KEYS=0' "$T/log" && ok "VOLUME_KEYS=0: not loaded" || bad "VOLUME_KEYS=0 ignored"
+FAKE_INSMOD_FAIL=1; vk; unset FAKE_INSMOD_FAIL
+grep -q 'gbos-volkeys load FAILED' "$T/log" && ok "load failure logged" || bad "load failure not logged"
+mv "$G/kmod/gbos-volkeys.ko" "$G/kmod/x"; vk; mv "$G/kmod/x" "$G/kmod/gbos-volkeys.ko"
+[ ! -f "$T/insmod" ] && grep -q 'gbos-volkeys.ko missing' "$T/log" && ok "missing module logged" || bad "missing module not handled"
+echo 'Latitude 7320' > "$T/sys/class/dmi/id/product_name"; vk
+echo 'Latitude 7320 Detachable' > "$T/sys/class/dmi/id/product_name"
+[ ! -f "$T/insmod" ] && ok "other laptop: not loaded" || bad "gbos-volkeys loaded on another laptop"
+grep -A1 '^  gbos_hwdetect 15$' "$U/hook.sh" | grep -q '^  gbos_volkeys_load$' && ok "hook.sh loads it after hwdetect" || bad "hook.sh does not load gbos-volkeys"
+unset GBOS_INSMOD
+K=$HERE/../kernel/gbos_volkeys/gbos-volkeys.c
+grep -q '#define VK_NAME "gbOS86 volume buttons"' "$K" && grep -q 'KEY_MUTE, KEY_VOLUMEDOWN, KEY_VOLUMEUP' "$K" &&
+  grep -q 'static char \*match = "AT Translated Set 2 keyboard";' "$K" && ok "module: name, keys, source device" || bad "module source changed"
+
 # ---------------------------------------------------------------- gbos_keylog
-for i in 3 4 14 21; do mkdir -p "$T/sys/class/input/event$i/device"; done
+for i in 3 4 14 21 23; do mkdir -p "$T/sys/class/input/event$i/device"; done
+echo 'gbOS86 volume buttons' > "$T/sys/class/input/event23/device/name"
 echo 'AT Translated Set 2 keyboard' > "$T/sys/class/input/event3/device/name"
 echo 'Power Button' > "$T/sys/class/input/event4/device/name"
 echo 'Intel HID 5 button array' > "$T/sys/class/input/event14/device/name"
@@ -62,6 +87,7 @@ has()  { grep -q -- "$1" "$T/keys.txt" && ok "keys.txt: $2" || bad "keys.txt: $2
 hasnt() { grep -q -- "$1" "$T/keys.txt" && bad "keys.txt: $2 ('$1' logged)" || ok "keys.txt: $2"; }
 has '/dev/input/event14 Intel HID 5 button array' "lists the devices"
 grep '^button devices' "$T/keys.txt" | grep -q ' /dev/input/event4:' && grep '^button devices' "$T/keys.txt" | grep -q ' /dev/input/event14:' &&
+  grep '^button devices' "$T/keys.txt" | grep -q ' /dev/input/event23:' &&
   ! grep '^button devices' "$T/keys.txt" | grep -q 'event3:\|event21:' && ok "keys.txt: button devices picked by name" || bad "keys.txt: button devices"
 has 'event14: EV_MSC       MSC_SCAN             000000c6' "button device scan code kept"
 has 'event14: EV_KEY       KEY_VOLUMEDOWN' "volume down from the button array"
