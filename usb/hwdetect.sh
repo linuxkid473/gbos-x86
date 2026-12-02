@@ -86,7 +86,7 @@ gbos_load_tps68470_children() {
 gbos_load_soundwire_codecs() {
   [ -z "$GBOS_SDW_REQ" ] || return 0
   GBOS_SDW_REQ=1
-  if modprobe -a -q snd-soc-rt1320-sdw snd-soc-rt721-sdca snd-soc-rt711-sdca snd-soc-rt1316-sdw snd-soc-rt715-sdca 2>/dev/null; then
+  if modprobe -a -q serial-multi-instantiate snd-hda-scodec-cs35l41-spi snd-soc-rt1320-sdw snd-soc-rt721-sdca snd-soc-rt711-sdca snd-soc-rt1316-sdw snd-soc-rt715-sdca 2>/dev/null; then
     log "hwdetect: SoundWire codec modules requested ($1)"
   else
     log "hwdetect: SoundWire codec module request failed ($1)"
