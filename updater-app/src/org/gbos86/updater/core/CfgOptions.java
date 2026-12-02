@@ -113,6 +113,13 @@ public final class CfgOptions {
         if (r == null && ((o.on != null && bad(o.on)) || (o.off != null && bad(o.off)) || bad(o.def) || badValue))
             r = "a value has characters that are not allowed";
         seen.add(o.key);
+        if (r == null && o.type.equals("text")) {
+            try {
+                Pattern.compile(o.pattern);
+            } catch (PatternSyntaxException e) {
+                r = "#@pattern does not compile";
+            }
+        }
         if (r == null) {
             String d = check(o, o.def);
             if (d != null) r = "#@default " + d;

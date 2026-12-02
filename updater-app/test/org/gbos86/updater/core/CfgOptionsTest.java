@@ -50,7 +50,8 @@ public class CfgOptionsTest {
     public static void main(String[] a) throws Exception {
         String fx = read(a[0]);
         CfgOptions.Parsed p = CfgOptions.parse(fx);
-        check("fixture: 3 options, BROKEN skipped", p.options.size() == 3 && p.skipped.size() == 1 && p.skipped.get(0).startsWith("BROKEN"));
+        check("fixture: 3 options, BROKEN and BADPAT skipped", p.options.size() == 3 && p.skipped.size() == 2
+                && p.skipped.get(0).startsWith("BROKEN") && "BADPAT: #@pattern does not compile".equals(p.skipped.get(1)));
         check("fixture: source and dmi_product", "gbos.cfg.default".equals(p.source) && "Latitude 7320 Detachable".equals(p.dmi));
         check("fixture: current values", "Old Name".equals(p.current.get("DEVICE_MODEL")) && "0".equals(p.current.get("CPU_PERFORMANCE"))
                 && !p.current.containsKey("ZRAM"));

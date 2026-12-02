@@ -58,6 +58,11 @@ fixture() {
 #@label Broken
 #@type choice
 #@default x
+#@option BADPAT
+#@label Bad pattern
+#@type text
+#@pattern auto|[A-Za-z0-9 ._+-{0,39}
+#@default
 EOF
   printf '%s\n' 'MODE=boot' '# a comment' '#ZRAM=1' 'CPU_PERFORMANCE=1' 'CPU_PERFORMANCE=0' 'DEVICE_MODEL="Old Name"' '[ -f x ] && . x' > "$G/gbos.cfg"
 }
@@ -101,6 +106,9 @@ refused() { # NAME CHANGE-LINES...: cfg-write exits 1, says refused, changes not
 }
 refused "an unknown key" 'MODE=live'
 refused "a skipped block's key" 'BROKEN=x'
+refused "a text option whose #@pattern does not compile" 'BADPAT='
+check "cfg-read: lists the skipped blocks with the reason" \
+  "SU cfg-read --gbos '$G' > '$T/rs' 2>&1 && grep -q '^skipped BROKEN: ' '$T/rs' && grep -qx 'skipped BADPAT: #@pattern does not compile' '$T/rs' && [ \$(grep -c '^skipped ' '$T/rs') = 2 ]"
 refused "a choice value not listed" 'ZRAM=60%'
 refused "a switch value that is neither on nor off" 'CPU_PERFORMANCE=2'
 refused "a text value failing the pattern" 'DEVICE_MODEL=-bad'
@@ -132,11 +140,27 @@ fi
 fixture; rm "$G/gbos.cfg.default"; chg ZRAM=1; W > "$T/w" 2>&1; _r=$?
 check "cfg-write: refuses when there are no tags" "[ $_r = 1 ] && grep -q '^refused' '$T/w'"
 
+# The app shows a failed cfg-write's text as it is: under the /postinstall lockdown su_stick_rw logs mount lines to stderr first,
+# so cmd_request passes the output through su_cfg_failmsg (only the reasons).
+eval "$(sed -n '/^su_cfg_failmsg() {/,/^}/p' "$ROOT/usb/sysupdate.sh")"
+mkdir -p "$T/pi" "$T/rwd/stick/gbos"
+printf '%s\n' "36 25 259:5 / $T/pi ro,nosuid - vfat /dev/sda1 ro" "37 25 259:5 / $T/rwd/stick rw,nosuid - vfat /dev/sda1 rw" > "$T/mi"
+LW() { SU_MOUNTINFO="$T/mi" SU_PI="$T/pi" SU_RW_DIR="$T/rwd" "$BB" sh "$ROOT/usb/sysupdate.sh" cfg-write "$T/chg" --gbos "$G"; }
+fixture; chg ZRAM=60%; LW > "$T/w" 2>&1
+check "failmsg: a refusal under the lockdown shows only the refused line" \
+  "grep -q 'sysupdate: ' '$T/w' && [ \"\$(su_cfg_failmsg < '$T/w')\" = 'refused ZRAM: the value is not one of its choices' ]"
+if [ "$(id -u)" != 0 ]; then
+  fixture; chmod a-w "$G"; chg ZRAM=1; LW > "$T/w" 2>&1; chmod u+w "$G"
+  check "failmsg: a read-only volume shows only the reason, without the sysupdate: ERROR: prefix" \
+    "_m=\$(su_cfg_failmsg < '$T/w'); [ \$(printf '%s\n' \"\$_m\" | wc -l) = 1 ] && case \"\$_m\" in 'cannot write '*) true;; *) false;; esac"
+fi
+check "failmsg: other output keeps its last 3 lines" "[ \"\$(printf 'a\nb\nc\nd\n' | su_cfg_failmsg)\" = \"\$(printf 'b\nc\nd')\" ]"
+
 # ------------------------------------------------------------------------------------------------ the tags in usb/gbos.cfg
 fixture; rm "$G/gbos.cfg.default"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg.default"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg"
 SU cfg-read --gbos "$G" > "$T/real" 2>&1
 : > "$T/chg"; W > "$T/w" 2>&1
-check "usb/gbos.cfg: 13 tagged options, no skipped blocks" "[ \"\$(grep -c '^#@option ' '$T/real')\" = 13 ] && ! grep -q skipped '$T/w'"
+check "usb/gbos.cfg: 13 tagged options, no skipped blocks" "[ \"\$(grep -c '^#@option ' '$T/real')\" = 13 ] && ! grep -q '^skipped' '$T/real'"
 _all=1
 for _k in $(sed -n 's/^#@option //p' "$T/real"); do
   _blk=$(awk -v k="$_k" '/^#@option /{on=($2==k)} on' "$T/real")

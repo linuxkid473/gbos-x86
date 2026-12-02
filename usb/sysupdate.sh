@@ -960,7 +960,7 @@ cmd_request() {
       if [ -f "$_ccf" ] && [ ! -L "$_ccf" ] && [ "$(stat -c %u "$_ccf")" = "$_uid" ]; then head -c 4097 "$_ccf" > "$W/cfgchg"; rm -f "$_ccf"
       else echo "no changes from the app" | respond failed; exit 1; fi
       _o=$( ( if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" cfg-write "$W/cfgchg"; else sh "$0" cfg-write "$W/cfgchg"; fi ) 2>&1); _r=$?
-      if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | respond failed; fi;;
+      if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | su_cfg_failmsg | respond failed; fi;;
     *) echo "unknown action '$_act'" | respond failed;;
   esac
 }
@@ -1387,7 +1387,9 @@ su_cfg_catalog() {
   : > "$2"
   for _ck in $(cut -f1 "$2.all"); do
     _cd=$(awk -F'\t' -v k="$_ck" '$1 == k { print $5; exit }' "$2.all")
-    if _cw=$(su_cfg_check "$2.all" "$_ck" "$_cd"); then awk -F'\t' -v k="$_ck" '$1 == k' "$2.all" >> "$2"
+    _cp=$(awk -F'\t' -v k="$_ck" '$1 == k && $2 == "text" { print $6; exit }' "$2.all")
+    if [ -n "$_cp" ] && { echo | grep -Eq -e "^($_cp)\$" 2>/dev/null; [ $? = 2 ]; }; then echo "skipped $_ck: #@pattern does not compile" >&2
+    elif _cw=$(su_cfg_check "$2.all" "$_ck" "$_cd"); then awk -F'\t' -v k="$_ck" '$1 == k' "$2.all" >> "$2"
     else echo "skipped $_ck: #@default $_cw" >&2; fi
   done
 }
@@ -1427,7 +1429,12 @@ cmd_cfg_read() {
   for _ck in $(tr -d '\r' < "$_src" | sed -n 's/^#@option \([A-Z][A-Z0-9_]*\)[ 	]*$/\1/p' | awk '!s[$0]++'); do
     _cv=$(su_cfg_cur "$G/gbos.cfg" "$_ck") && echo "cur $_ck=$_cv"
   done
+  su_cfg_catalog "$_src" "$W/cat" 2>&1 >/dev/null | grep '^skipped '   # tag blocks left out, with the reason
   return 0
+}
+su_cfg_failmsg() { # stdin: a failed cfg-write's output (with su_stick_rw's mount lines): only the reasons, for the app to show
+  awk '/^refused/ { r = r $0 "\n" } /^sysupdate: ERROR: / { e = e substr($0, 19) "\n" } { l[NR % 3] = $0 }
+    END { if (r != "") printf "%s", r; else if (e != "") printf "%s", e; else for (i = NR - 2; i <= NR; i++) if (i > 0) print l[i % 3] }'
 }
 # cfg-write CHANGES [--gbos G]: CHANGES has KEY=value lines (at most 40 lines, 4096 bytes). Every line is checked against the tags
 # first; one bad line and nothing is written ("refused ..." lines, exit 1). Then gbos.cfg is copied to gbos.cfg.bak and rewritten
