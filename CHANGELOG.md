@@ -6,6 +6,24 @@ A line that starts with `#` is switched off. Remove the `#` to switch it on.
 
 ---
 
+## Battery charge limit
+
+**What it is:** gbOS86 can stop charging the battery at a level you choose (60%, 80% or 90%), so a laptop that is
+always plugged in keeps a healthier battery. Charging starts again 5% below that level.
+
+**How to switch it on:** in the **gbOS86 Updater** app, **Settings > Experimental > Boot options > Battery charge limit**,
+or in `gbos.cfg` remove the `#` from `#CHARGE_LIMIT=80` (any number from 50 to 100). It applies at the next start.
+
+Good to know:
+
+- It works on laptops whose firmware supports a charge limit (Dell, ThinkPad, ASUS and others). On other laptops nothing changes.
+- The laptop's firmware keeps the limit, so Windows and the BIOS see it too. To charge to full again, choose **100% (no limit)**.
+
+## Side volume buttons on the Dell Latitude 7320 Detachable
+
+The volume buttons on the side of the Latitude 7320 Detachable had no driver. gbOS86 now includes it, so the buttons
+change the volume, and holding one keeps changing it. Not yet tested on the laptop.
+
 ## Boot options in the Updater app
 
 **What it is:** if gbOS86 is installed on your laptop, you can now change the most useful settings of `gbos.cfg`
@@ -17,6 +35,7 @@ You get plain switches and lists for:
 - **Display:** display scaling and making everything smaller
 - **Device:** the device name
 - **Performance:** full CPU speed all the time
+- **Battery:** a charge limit
 - **Input:** quick touchpad flicks, input devices to ignore
 - **Latitude 7320 only:** tablet mode, the keyboard when the cover is detached, an external keyboard in tablet mode,
   adaptive brightness, the fingerprint reader

@@ -83,7 +83,7 @@ public class CfgOptionsTest {
         check("check refuses 2 for a switch", CfgOptions.check(c, "2") != null);
 
         CfgOptions.Parsed r = CfgOptions.parse(read(a[1]));
-        check("usb/gbos.cfg: 13 options, none skipped", r.options.size() == 13 && r.skipped.isEmpty());
+        check("usb/gbos.cfg: 14 options, none skipped", r.options.size() == 14 && r.skipped.isEmpty());
         CfgOptions.Option tm = find(r, "TABLET_MODE");
         check("shown: Latitude 7320 options only on that laptop", CfgOptions.shown(tm, "Latitude 7320 Detachable")
                 && !CfgOptions.shown(tm, "Other") && CfgOptions.shown(find(r, "ZRAM"), "Other"));
