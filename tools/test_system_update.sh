@@ -57,7 +57,7 @@ rmdir "$ROOT/build/should-not-exist-key" 2>/dev/null
 FP() { echo "Android/desktop_system/desktop:17/CL3B.TEST/$1:user/release-keys"; }
 mk_src() { # DIR BUILD TAG: a usb/-like source with install.sh's FILES/DIRS
   _s=$1/usb; rm -rf "$1"; mkdir -p "$_s/patched" "$_s/firmware/intel" "$_s/audio" "$_s/installer/bin" "$_s/kmod" "$_s/surface" "$_s/ksu" "$_s/out" "$1/lapis"
-  cp "$ROOT/usb/install.sh" "$ROOT/usb/sysupdate.sh" "$ROOT/usb/early_patch.sh" "$ROOT/usb/hook.sh" "$_s/"
+  cp "$ROOT/usb/install.sh" "$ROOT/usb/sysupdate.sh" "$ROOT/usb/early_patch.sh" "$ROOT/usb/hook.sh" "$ROOT/usb/gbos.cfg" "$_s/"
   # every other file and folder install.sh's FILES/DIRS name (read from it, so the fixture follows the real list): scripts are
   # stubs that parse, the rest one-line placeholders; super.img/super.layout come from the tree (mk_tree).
   for f in $(sed -n 's/^FILES="\(.*\)"$/\1/p' "$ROOT/usb/install.sh"); do
@@ -92,6 +92,7 @@ B1=$(build v1 "$T/s1" "$T/t1" 100) || bad "build v1"
 check "full bundle v1 verifies (device code + openssl)" "sh '$ROOT/tools/verify_system_update.sh' '$B1' --pub '$PUB' >/dev/null 2>&1"
 check "verify fails with another key" "! sh '$ROOT/tools/verify_system_update.sh' '$B1' --pub '$ROOT/usb/sysupdate.pub' >/dev/null 2>&1"
 check "the set lists super.img, the kernel and nested folders" "grep -q ' super.img$' '$B1/manifest' && grep -q '^k .* EFI/BOOTX64.EFI$' '$B1/manifest' && grep -qx 'd firmware/intel' '$B1/manifest'"
+check "the set ships gbos.cfg.default = the source's gbos.cfg, never gbos.cfg itself" "grep -q '^f $(sha256sum "$T/s1/usb/gbos.cfg" | cut -c1-64) [0-9]* gbos.cfg.default\$' '$B1/manifest' && ! grep -q ' gbos.cfg\$' '$B1/manifest'"
 check "the placeholder-free set carries the signing key" "cmp -s '$B1/files/sysupdate.pub' '$PUB'"
 check "camera/ is left out by default" "mkdir -p '$T/t1/camera' && echo cal > '$T/t1/camera/c.bin' && B1c=\$(build v1c '$T/s1' '$T/t1' 100) && ! grep -q ' camera/' \"\$B1c/manifest\""
 rm -rf "$T/t1/camera"
