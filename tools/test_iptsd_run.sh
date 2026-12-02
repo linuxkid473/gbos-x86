@@ -60,6 +60,10 @@ grep -q 'config .*/surface/iptsd-surface-pro-5.conf$' $G/ran 2>/dev/null && ok "
 S=$W/sys1d; G=$W/g1d; mkdev $S hidraw0 0044:00001b96:0000001f "IPTS 1B96:001F"; mkstick $G 0
 run $G $S GBOS_ONCE=1
 grep -q 'config .*/surface/iptsd-surface-pro-5.conf$' $G/ran 2>/dev/null && ok "1B96:001F also gets the SP5 config" || bad "1B96: $(cat $G/ran 2>&1)"
+# Surface Pro 6 alternate IPTS id 045E:0020 gets the same 2736x1824 preset
+S=$W/sys1f; G=$W/g1f; mkdev $S hidraw0 0000:0000045E:00000020 "IPTS 045E:0020"; mkstick $G 0
+run $G $S GBOS_ONCE=1
+grep -q 'config .*/surface/iptsd-surface-pro-5.conf$' $G/ran 2>/dev/null && ok "045E:0020 (SP6) also gets the SP5/SP6 config" || bad "045E:0020: $(cat $G/ran 2>&1)"
 # 1e. Surface Laptop 3 (Intel): IPTS touchscreen 045E:0984, next to the Surface Aggregator keyboard and touchpad
 S=$W/sys1e; G=$W/g1e
 mkdev $S hidraw0 0000:0000045E:00000984 "IPTS 045E:0984"   # as on a real SL3 (2026-11-27 log, kernel #68)

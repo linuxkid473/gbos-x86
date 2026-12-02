@@ -1,8 +1,9 @@
 #!/bin/sh
-# Build the static helper binaries of the Surface Laptop 7 support in an amd64 Debian container:
-#   usb/surface/iptsd, usb/surface/iptsd-check-device   touchpad daemon: github.com/alex-lentz/iptsd (fork of linux-surface/iptsd with
-#       Surface Laptop 7 support) at a pinned commit, plus tools/iptsd/0004-... (Touchpad LiftGraceMs, by nierdal)
+# Build the static helper binaries for Microsoft Surface support in an amd64 Debian container:
+#   usb/surface/iptsd, usb/surface/iptsd-check-device   touchpad/touchscreen daemon: github.com/alex-lentz/iptsd (fork of linux-surface/iptsd
+#       with Surface Laptop 7 support) at a pinned commit, plus tools/iptsd/0004-... (Touchpad LiftGraceMs, by nierdal)
 #   usb/surface/surface-webcam                          userspace bridge daemon for Lunar Lake IPU7 raw sensor -> v4l2loopback
+#   usb/surface/ipu3-webcam                             userspace bridge daemon for Skylake/Kaby Lake IPU3 CIO2 front/rear sensors -> v4l2loopback
 #   usb/audio/tinymix                                   tinyalsa's mixer tool at a pinned commit, for the sound diagnostics (mixdiag.sh)
 # Needs docker and network access (github.com, the Debian mirrors; a few hundred MB). Nothing is installed on the host. The results are
 # not committed (.gitignore): run this before tools/make_gbos86_image.sh, or attach them to a release. Everything is linked statically,
@@ -42,8 +43,11 @@ strip /repo/usb/audio/tinymix
 # surface-webcam, static, for Surface Laptop 7 IPU7 webcam bridge
 gcc -O3 -static -o /repo/usb/surface/surface-webcam /repo/kernel/surface-webcam.c -lm
 strip /repo/usb/surface/surface-webcam
-chown $HOSTUID:$HOSTGID /repo/usb/surface/iptsd /repo/usb/surface/iptsd-check-device /repo/usb/surface/surface-webcam /repo/usb/audio/tinymix
-ls -la /repo/usb/surface/iptsd /repo/usb/surface/iptsd-check-device /repo/usb/surface/surface-webcam /repo/usb/audio/tinymix
-file /repo/usb/surface/iptsd /repo/usb/surface/surface-webcam /repo/usb/audio/tinymix | cut -c1-140
+# ipu3-webcam, static, for Surface Pro 4/5/6/7 IPU3 CIO2 front/rear camera bridge
+gcc -O3 -Wall -Wextra -static -o /repo/usb/surface/ipu3-webcam /repo/kernel/ipu3-webcam.c -lm
+strip /repo/usb/surface/ipu3-webcam
+chown $HOSTUID:$HOSTGID /repo/usb/surface/iptsd /repo/usb/surface/iptsd-check-device /repo/usb/surface/surface-webcam /repo/usb/surface/ipu3-webcam /repo/usb/audio/tinymix
+ls -la /repo/usb/surface/iptsd /repo/usb/surface/iptsd-check-device /repo/usb/surface/surface-webcam /repo/usb/surface/ipu3-webcam /repo/usb/audio/tinymix
+file /repo/usb/surface/iptsd /repo/usb/surface/surface-webcam /repo/usb/surface/ipu3-webcam /repo/usb/audio/tinymix | cut -c1-140
 echo BUILD_SURFACE_TOOLS_DONE
 INNER

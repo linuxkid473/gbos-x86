@@ -5,7 +5,7 @@ status: works | partial | pending | no
 """
 from html import escape
 
-UPDATED = '2026-11-27'
+UPDATED = '2026-12-02'
 
 STATUS = {'works': 'Works', 'partial': 'Partly works', 'pending': 'Fix pending', 'no': 'Does not work'}
 
@@ -98,6 +98,13 @@ LAPTOPS = [
          broken='',
          notes='Live USB. The touchscreen needs the <code>mei_me</code> Ice Lake iTouch id from #89 (tested with kernel #68); with kernel #66 everything else worked '
                'and the touchscreen did not react. No ANR or crash. Sleep and the pen were not tested.'),
+    dict(name='Microsoft Surface Pro 6 (model 1796)', cpu='Core i5-8250U (Kaby Lake R), UHD Graphics 620, 8 GB, 256 GB Toshiba BG3 NVMe', status='works',
+         works='Install to the internal NVMe; display (i915, 2736x1824), touchscreen and virtual stylus (IPTS 045E:001F + iptsd), '
+               'Wi-Fi and Bluetooth (Marvell 88W8897), Type Cover keyboard and touchpad (045E:09C0), sound and microphone (ALC298), '
+               'front camera (OV5693) and rear camera with autofocus (OV8865 + DW9719) at 1080p through the IPU3 CIO2 bridge, sleep guard, hardware Vulkan and VA-API',
+         broken='Windows Hello IR camera (OV7251: bound, ignored on purpose)',
+         notes='Installed to NVMe on kernel #68 (R5 build). Needs a kernel built with the Surface patches and IPU3 sensor/CIO2 modules '
+               '(<code>kernel/build_kernel.sh</code>) plus <code>tools/build_surface_tools.sh</code> (<code>iptsd</code> and <code>ipu3-webcam</code>).'),
     dict(name='Dell Latitude 3380', cpu='Core i5-7200U (Kaby Lake), 8 GB DDR4, 256 GB SSD', status='partial',
          works='Wi-Fi, sound, touchpad, keyboard, brightness, display, webcam (installed)',
          broken='Bluetooth',

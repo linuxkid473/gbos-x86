@@ -2,9 +2,9 @@
 # iptsd-run.sh N: IPTS touch input on Surfaces. Started by the gbos_iptsd service of hook.sh.
 #   Surface Laptop 7 (Intel): the touchpad is an IPTS HID device (045E:0C9F, behind the quickspi bus). The kernel's hid-multitouch
 #     gets a plain pointer from it, but no multitouch, palm rejection or physical click.
-#   Surface Pro 5 (2017): the touchscreen and pen are an IPTS device of the ipts driver (kernel/surface/apply.sh). Without iptsd the
-#     screen does not react to touch at all. This driver registers it as 045E:001F (hidraw HID_ID=0000:0000045E:0000001F, seen on an
-#     SP5 on 2026-11-24); iptsd's own preset still names the older N-trig id 1B96:001F, which is kept as a second entry.
+#   Surface Pro 5 (2017) and Surface Pro 6 (1796): the touchscreen and pen are an IPTS device of the ipts driver (kernel/surface/apply.sh).
+#     Without iptsd the screen does not react to touch at all. This driver registers it as 045E:001F (hidraw HID_ID=0000:0000045E:0000001F,
+#     seen on SP5 on 2026-11-24 and SP6 1796 on 2026-12-02); iptsd's presets also list 1B96:001F and 045E:0020/1B96:0020 for SP6 variants.
 #   Surface Laptop 3 (Intel, Ice Lake): touchscreen and pen, the same ipts driver (needs the mei_me id 0x34E4 from apply.sh), as
 #     045E:0984 (seen 2026-11-27). Its IPTS (EDS v2) reports the screen size itself, so its config file has no settings.
 # iptsd (static build of a fork, surface/iptsd) reads the raw frames from the hidraw node and creates multitouch (and pen) uinput
@@ -23,7 +23,8 @@ L=$G/logs/boot-$N
 LOG=$L/iptsd.txt
 # vendor:product as in the uevent's HID_ID, iptsd-check-device --type, iptsd config file in surface/
 DEVICES="0000045E:00000C9F,touchpad,iptsd.conf 0000045E:0000001F,touchscreen,iptsd-surface-pro-5.conf
-         00001B96:0000001F,touchscreen,iptsd-surface-pro-5.conf 0000045E:00000984,touchscreen,iptsd-surface-laptop-3.conf"
+         00001B96:0000001F,touchscreen,iptsd-surface-pro-5.conf 0000045E:00000020,touchscreen,iptsd-surface-pro-5.conf
+         00001B96:00000020,touchscreen,iptsd-surface-pro-5.conf 0000045E:00000984,touchscreen,iptsd-surface-laptop-3.conf"
 [ -x $S/iptsd ] && [ -x $S/iptsd-check-device ] || exit 0
 if [ -f $S/Vendor_045e_Product_0c9f.idc ] && [ ! -f /data/system/devices/idc/Vendor_045e_Product_0c9f.idc ]; then
   mkdir -p /data/system/devices/idc 2>/dev/null

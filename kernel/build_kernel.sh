@@ -98,6 +98,11 @@ sh /host/kernel/make_stage0_initramfs.sh /build/modroot_all /build/out/gbos_stag
 /build/src/scripts/config --file /build/out/.config --set-str INITRAMFS_SOURCE /build/out/gbos_stage0.cpio
 make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 olddefconfig > /dev/null
 make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 -j$JOBS bzImage
+# Build out-of-tree v4l2loopback.ko against the freshly built kernel so camera bridges match vermagic/CRCs
+rm -rf /tmp/v4l2lb && cp -a /host/kernel/v4l2loopback /tmp/v4l2lb
+make -C /build/out M=/tmp/v4l2lb ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 modules
+$C/bin/llvm-strip --strip-debug /tmp/v4l2lb/v4l2loopback.ko
+cp /tmp/v4l2lb/v4l2loopback.ko /build/out/v4l2loopback.ko
 echo "BUILD OK"
 EOF
 
@@ -117,12 +122,13 @@ rel=\$(cat /build/out/include/config/kernel.release)
 [ -f /host/usb/modules/lib/modules/\$rel/modules.dep ] || { echo "module tree is not usb/modules/lib/modules/\$rel" >&2; exit 1; }
 # Include the kernel and actual module tree so added or changed modules trigger deployment.
 sh /host/kernel/module_build_id.sh /host/usb/out/BOOTX64.EFI /host/usb/modules/lib/modules/\$rel > /host/usb/modules/lib/modules/\$rel/gbos-build-id
-# the files were written by root in the container: give them back to the user
-chown -R $(id -u):$(id -g) /host/usb/modules /host/usb/kmod /host/usb/out/BOOTX64.EFI
 for m in btusb btintel btrtl; do
   f=\$(find /build/out/drivers/bluetooth -name "\$m.ko" | head -1)
   [ -n "\$f" ] && cp "\$f" /host/usb/kmod/\$m.ko
 done
+[ -f /build/out/v4l2loopback.ko ] && cp /build/out/v4l2loopback.ko /host/usb/kmod/v4l2loopback.ko
+# the files were written by root in the container: give them back to the user
+chown -R $(id -u):$(id -g) /host/usb/modules /host/usb/kmod /host/usb/out/BOOTX64.EFI
 EOF
 echo "kernel: usb/out/BOOTX64.EFI ($(wc -c < "$ROOT/usb/out/BOOTX64.EFI" | tr -d " ") bytes)"
 echo "modules: $(find "$ROOT/usb/modules" -name '*.ko' | wc -l) in usb/modules/"
