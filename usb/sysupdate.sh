@@ -25,6 +25,7 @@
 #   menu1-check STICKG NVMEG / menu1-finish STICKG NVMEG    the stick's menu 1 (install.sh)
 #   cfg-read [--gbos G]                    the app's boot options: the #@ tags of gbos.cfg.default and gbos.cfg's current values
 #   cfg-write CHANGES [--gbos G]           root (the app's request): set tagged gbos.cfg options (KEY=value lines, checked against the tags)
+#   cfg-restore [--dismiss] [--gbos G]     root (the app's request): set the options menu 1 kept in gbos.cfg.before-update back (or not)
 #
 # Never sourced: it runs as its own process, so it may exit, and nothing leaks into stage0.
 
@@ -961,6 +962,11 @@ cmd_request() {
       else echo "no changes from the app" | respond failed; exit 1; fi
       _o=$( ( if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" cfg-write "$W/cfgchg"; else sh "$0" cfg-write "$W/cfgchg"; fi ) 2>&1); _r=$?
       if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | su_cfg_failmsg | respond failed; fi;;
+    cfg-restore|cfg-restore-dismiss)
+      # the boot options menu 1 kept (gbos.cfg.before-update): set them back, or (dismiss) stop offering them; no input from the app
+      _o=$( ( set -- cfg-restore; [ "$_act" = cfg-restore-dismiss ] && set -- cfg-restore --dismiss
+              if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" "$@"; else sh "$0" "$@"; fi ) 2>&1); _r=$?
+      if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | su_cfg_failmsg | respond failed; fi;;
     *) echo "unknown action '$_act'" | respond failed;;
   esac
 }
@@ -1429,8 +1435,19 @@ cmd_cfg_read() {
   for _ck in $(tr -d '\r' < "$_src" | sed -n 's/^#@option \([A-Z][A-Z0-9_]*\)[ 	]*$/\1/p' | awk '!s[$0]++'); do
     _cv=$(su_cfg_cur "$G/gbos.cfg" "$_ck") && echo "cur $_ck=$_cv"
   done
-  su_cfg_catalog "$_src" "$W/cat" 2>&1 >/dev/null | grep '^skipped '   # tag blocks left out, with the reason
+  su_cfg_catalog "$_src" "$W/cat" 2> "$W/catlog" > /dev/null
+  su_cfg_saved "$G" "$W/cat"
+  grep '^skipped ' "$W/catlog"   # tag blocks left out, with the reason
   return 0
+}
+# su_cfg_saved G CATALOG: the values menu 1 kept in gbos.cfg.before-update (install.sh write_installed_cfg) for the app to offer back:
+# "saved KEY=value" for each tagged option that file sets to a value the tags allow, "saved_bad KEY" for one they no longer allow.
+su_cfg_saved() {
+  [ -f "$1/gbos.cfg.before-update" ] || return 0
+  for _sk in $(cut -f1 "$2"); do
+    _sv=$(su_cfg_cur "$1/gbos.cfg.before-update" "$_sk") || continue
+    if su_cfg_check "$2" "$_sk" "$_sv" > /dev/null; then echo "saved $_sk=$_sv"; else echo "saved_bad $_sk"; fi
+  done
 }
 su_cfg_failmsg() { # stdin: a failed cfg-write's output (with su_stick_rw's mount lines): only the reasons, for the app to show
   awk '/^refused/ { r = r $0 "\n" } /^sysupdate: ERROR: / { e = e substr($0, 19) "\n" } { l[NR % 3] = $0 }
@@ -1479,12 +1496,33 @@ cmd_cfg_write() {
   cp "$G/gbos.cfg" "$G/gbos.cfg.bak" && cp "$W/new" "$G/gbos.cfg.part" && sync && mv -f "$G/gbos.cfg.part" "$G/gbos.cfg" && sync \
     || su_die "writing $G/gbos.cfg failed (the previous one is in gbos.cfg.bak)"
   su_log "boot options changed by the app: $(tr '\n' ' ' < "$W/ok")"
+  [ -n "${SU_CFG_NOREAD:-}" ] || cmd_cfg_read --gbos "$G"
+}
+# cfg-restore [--dismiss] [--gbos G]: sets each tagged option gbos.cfg.before-update sets (menu 1's copy of the laptop's previous
+# gbos.cfg) back to that value, through cfg-write; values the tags no longer allow are left out (cfg-read lists them as saved_bad).
+# --dismiss changes nothing. Either way the file then becomes gbos.cfg.before-update.done, so the app stops offering it. Prints
+# cfg-read's answer.
+cmd_cfg_restore() {
+  _cg=; _dis=0
+  while [ $# -gt 0 ]; do case "$1" in --dismiss) _dis=1; shift;; --gbos) _cg=${2:-}; shift 2;; *) su_die "cfg-restore: unknown option $1";; esac; done
+  su_need_root; su_gbos "$_cg"; su_tmp
+  [ -f "$G/gbos.cfg.before-update" ] || { echo "refused: there are no saved boot options"; exit 1; }
+  su_rw_check "$G"
+  if [ $_dis = 0 ]; then
+    _src=$(su_cfg_source "$G")
+    [ -n "$_src" ] || { echo "refused: this system has no boot option descriptions yet (update gbOS86)"; exit 1; }
+    su_cfg_catalog "$_src" "$W/cat" 2>/dev/null
+    su_cfg_saved "$G" "$W/cat" | sed -n 's/^saved //p' > "$W/restore"
+    [ -s "$W/restore" ] && SU_CFG_NOREAD=1 cmd_cfg_write "$W/restore" --gbos "$G"
+  fi
+  mv -f "$G/gbos.cfg.before-update" "$G/gbos.cfg.before-update.done" && sync || su_die "cannot set gbos.cfg.before-update aside"
+  if [ $_dis = 0 ]; then su_log "boot options restored from gbos.cfg.before-update"; else su_log "saved boot options dismissed"; fi
   cmd_cfg_read --gbos "$G"
 }
 
 # ---------------------------------------------------------------------------------------------------------------- main
 _cmd=${1:-}; [ $# -gt 0 ] && shift
-case "$_cmd" in stage|cancel|boot-ok|cfg-write) su_stick_rw "$_cmd" "$@";; esac
+case "$_cmd" in stage|cancel|boot-ok|cfg-write|cfg-restore) su_stick_rw "$_cmd" "$@";; esac
 case "$_cmd" in
   boot) [ $# -ge 3 ] || su_die "usage: boot G LOGDIR BOOTN [--efi-dir DIR] [--dev DEV]"; cmd_boot "$@";;
   verify) [ $# -ge 1 ] || su_die "usage: verify BUNDLE [--pub FILE] [--installed G]"; cmd_verify "$@";;
@@ -1504,5 +1542,6 @@ case "$_cmd" in
   stamp-set) cmd_stamp_set "$@";;
   cfg-read) cmd_cfg_read "$@";;
   cfg-write) cmd_cfg_write "$@";;
+  cfg-restore) cmd_cfg_restore "$@";;
   *) echo "usage: sh sysupdate.sh {stage BUNDLE|cancel|status|verify BUNDLE} (see the top of this file and docs/system-update.md)" >&2; exit 2;;
 esac

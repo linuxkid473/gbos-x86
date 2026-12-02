@@ -199,8 +199,12 @@ The app's default update source is the project's main repository (`REPO` in `too
   4096 bytes); `sysupdate.sh cfg-write` checks every line against the tags and a fixed character set (no shell specials) before it
   writes anything, copies `gbos.cfg` to `gbos.cfg.bak`, replaces only the changed keys' last active lines (a key `gbos.cfg` does not
   set is appended under one comment line), and renames `gbos.cfg.part` over it. The app then offers **Restart now**. The stick's menu 1
-  still replaces the laptop's `gbos.cfg` with the stick's (`install.sh` `write_installed_cfg`), so settings made in the app last until
-  the next stick update. Tests:
+  still replaces the laptop's `gbos.cfg` with the stick's (`install.sh` `write_installed_cfg`), but when the two differ it first keeps
+  the laptop's as `gbos.cfg.before-update` (not again on a second Update with the same stick, so the copy holds the user's values).
+  `cfg-read` then also answers `saved KEY=value` for each tagged option that copy sets to an allowed value (`saved_bad KEY` for one the
+  tags no longer allow), and the app shows **Restore your boot options?** with the values that differ from the current ones. Request
+  `cfg-restore` (no input from the app) sets them through `cfg-write`; `cfg-restore-dismiss` changes nothing. Both then rename the copy
+  to `gbos.cfg.before-update.done`, so the offer goes away. Tests:
   `tools/test_cfg_editor.sh` (including the app's parser giving the same verdict as the root side on every value).
 * **One restart.** After **Restart now** the update is installed during the start and confirmed about a minute after Android has
   started (`boot-ok`, below); meanwhile the app says **Finishing the update ...** and looks again every 15 s.
@@ -406,10 +410,11 @@ update's state, backups and kernel copy, and copies the stick's `system.manifest
   itself from shared storage (a new `sysupdate.sh` arrives only inside a signed set and only takes over after the switch), no code
   fetched from a moving branch, no unverified multi-GB download, no block delta that cannot fit 8 GiB, no `super.img` without its
   `super.layout`, patches and scripts from the same commit, no free-form edits to `gbos.cfg` (only the options tagged in
-  `gbos.cfg.default`, only to values the tags allow, through `cfg-write`), and no edits to other apps' settings or logs.
+  `gbos.cfg.default`, only to values the tags allow, through `cfg-write`; `cfg-restore` takes its values from menu 1's copy, never from
+  the app), and no edits to other apps' settings or logs.
 
 * **Writing GBOSSYS from Android.** Since the FAT lockdown (hook.sh `gbos_postinstall_lockdown`), Android's `/postinstall` is
-  read-only. The four Android-side writers (`stage`, `cancel`, `boot-ok`, `cfg-write`) write through `/dev/gbos-rw/stick`: stage0's `/gbos`
+  read-only. The five Android-side writers (`stage`, `cancel`, `boot-ok`, `cfg-write`, `cfg-restore`) write through `/dev/gbos-rw/stick`: stage0's `/gbos`
   read-write (nosuid, nodev, noexec) inside `/dev/gbos-rw`, a 0700 root directory, so no app and not system_server can reach it
   (hook.sh `gbos_root_rw`). With an older hook.sh they re-run in a mount namespace of their own with `/postinstall` remounted
   read-write. Before writing they really write a probe directory (busybox `test -w` is always true for root). When the target is still
@@ -432,6 +437,7 @@ update's state, backups and kernel copy, and copies the stick's `system.manifest
 | `gbos/update/boot-ok`, `android-started`, `rollback-request` | markers (the last one is yours to create) |
 | `gbos/gbos.cfg.default` | `usb/gbos.cfg` as shipped, with the `#@` tags the app's Boot options read (part of the set; never sourced) |
 | `gbos/gbos.cfg.bak` | `gbos.cfg` before the app's last Boot options save |
+| `gbos/gbos.cfg.before-update` | the laptop's `gbos.cfg` before the stick's menu 1 replaced it; `.done` once restored or dismissed in the app |
 
 ## Limits and open points
 

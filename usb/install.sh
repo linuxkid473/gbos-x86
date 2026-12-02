@@ -79,10 +79,18 @@ m1_finish() {
 }
 is_skipped() { case " $SKIP " in *" $1 "*) return 0;; esac; return 1; }
 
-# Write the installed system's gbos.cfg from the stick's: it boots normally.
+# Write the installed system's gbos.cfg from the stick's: it boots normally. [DIR] = the installed gbos folder (tests).
+# The laptop's own settings are replaced. When they differ, the previous file is kept as gbos.cfg.before-update: the Updater app
+# (Settings > Experimental > Boot options) offers to set its options back (sysupdate.sh cfg-restore). A second Update with the same stick
+# keeps that copy, because the laptop's file then equals the new one.
 write_installed_cfg() {
-  grep -v -e '^MODE=' -e '^ACTION=' $G/gbos.cfg > /mnt/nsys/gbos/gbos.cfg
-  echo 'MODE=boot' >> /mnt/nsys/gbos/gbos.cfg
+  _wd=${1:-/mnt/nsys/gbos}
+  { grep -v -e '^MODE=' -e '^ACTION=' $G/gbos.cfg; echo 'MODE=boot'; } > "$_wd/gbos.cfg.part"
+  if [ -f "$_wd/gbos.cfg" ] && ! cmp -s "$_wd/gbos.cfg.part" "$_wd/gbos.cfg"; then
+    cp "$_wd/gbos.cfg" "$_wd/gbos.cfg.before-update" && say "  gbos.cfg: the laptop's boot options were kept (Updater app > Settings > Experimental can restore them)" \
+      || say "  could not save the previous gbos.cfg"
+  fi
+  mv -f "$_wd/gbos.cfg.part" "$_wd/gbos.cfg"
 }
 
 # Suppress kernel console printk mirroring so log messages are not echoed on screen
