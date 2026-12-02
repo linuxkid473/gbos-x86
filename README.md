@@ -433,6 +433,12 @@ logical size that the display scales to the 1920x1080 panel: bigger = smaller UI
 `DENSITY=` can still override the density but is unset by default. If you changed Settings → Display →
 Display size, reset it to Default.
 
+### Boot options in the Updater app
+On an installed system the gbOS86 Updater app's **Settings > Experimental > Boot options** changes the `gbos.cfg` options meant for
+users (compressed memory, display scaling, device name, touchpad, Latitude 7320 tablet mode, ...) with plain switches and lists; they
+apply at the next start. Only options with `#@` tag lines in `usb/gbos.cfg` appear there, and the root service writes only the values
+those tags allow ([`docs/system-update.md`](docs/system-update.md), "The app"). Editing `gbos.cfg` by hand still works.
+
 ## Building from scratch
 
 Needs macOS or Linux with docker, python3, qemu (for tests) and ~30 GB free. The build images used:

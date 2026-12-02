@@ -6,6 +6,39 @@ A line that starts with `#` is switched off. Remove the `#` to switch it on.
 
 ---
 
+## Boot options in the Updater app
+
+**What it is:** if gbOS86 is installed on your laptop, you can now change the most useful settings of `gbos.cfg`
+without a second computer: open the **gbOS86 Updater** app, then **Settings > Experimental > Boot options**.
+
+You get plain switches and lists for:
+
+- **Memory:** compressed memory (zram) and its compression type
+- **Display:** display scaling and making everything smaller
+- **Device:** the device name
+- **Performance:** full CPU speed all the time
+- **Input:** quick touchpad flicks, input devices to ignore
+- **Latitude 7320 only:** tablet mode, the keyboard when the cover is detached, an external keyboard in tablet mode,
+  adaptive brightness, the fingerprint reader
+
+### How to use it
+
+1. Change what you want, then tap **Save**.
+2. Tap **Restart now** (or restart later). The new settings apply when the laptop starts.
+
+Good to know:
+
+- It works only on gbOS86 **installed** on the laptop, not when you run it live from the stick.
+- The app writes only the options in this list, and only values it offers. Your other lines in `gbos.cfg` stay as they are.
+  The previous file is kept as `gbos/gbos.cfg.bak`.
+- A setting you typed by hand that is not in the app's list (for example `ZRAM=60%`) shows as **Custom** and is kept
+  unless you change it.
+- **Updating with the USB stick (menu 1) replaces the laptop's `gbos.cfg` with the stick's.** Settings you made in the
+  app are then gone. Set them again in the app, or put them in the stick's `gbos.cfg` too.
+- Editing `gbos.cfg` by hand still works as before.
+
+---
+
 ## Optional zram (compressed memory)
 
 **What it is:** gbOS86 can keep some of the memory in RAM compressed. More apps then stay open in the
