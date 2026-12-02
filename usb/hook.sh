@@ -703,6 +703,53 @@ for _e in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
   echo performance > "$_e" 2>/dev/null || true
 done
 
+# --- charge limit ---
+# CHARGE_LIMIT in gbos.cfg (idea from mateusseiboth/android_device_pc_x86_64, power/ChargeLimit.cpp): stop charging at N % (50-100)
+# through the kernel's charge_control_end_threshold (dell-laptop, thinkpad_acpi, asus-wmi, huawei-wmi, lg-laptop, system76, msi-ec...),
+# starting again 5 % lower where the firmware has a start threshold. Google's charge-control HAL is disabled here, so nothing else sets
+# it. Dell: the thresholds only count in its "Custom" charge mode, so that mode is selected; 100 selects "Standard" again. The firmware
+# keeps the values (Windows sees them too); unset = leave the firmware alone. Log: stage0-dmesg.txt "hook: charge limit".
+gbos_charge_limit_apply() { # $1 = limit, $2 = power_supply dir; prints how many batteries took it
+  _cl_n=0
+  for _cl_b in "$2"/*; do
+    [ "$(cat "$_cl_b/type" 2>/dev/null)" = Battery ] || continue
+    [ -e "$_cl_b/charge_control_end_threshold" ] || continue
+    _cl_t=$_cl_b/charge_types
+    if [ "$1" = 100 ]; then
+      grep -qw Standard "$_cl_t" 2>/dev/null && echo Standard > "$_cl_t" 2>/dev/null
+      echo 100 > "$_cl_b/charge_control_end_threshold" 2>/dev/null
+    else
+      # Start, end, start again: each firmware wants start below end, and the order that works depends on the old values.
+      _cl_s=$_cl_b/charge_control_start_threshold
+      [ -e "$_cl_s" ] && echo $(($1 - 5)) > "$_cl_s" 2>/dev/null
+      echo "$1" > "$_cl_b/charge_control_end_threshold" 2>/dev/null
+      [ -e "$_cl_s" ] && echo $(($1 - 5)) > "$_cl_s" 2>/dev/null
+      grep -qw Custom "$_cl_t" 2>/dev/null && echo Custom > "$_cl_t" 2>/dev/null
+    fi
+    log "hook: charge limit ${_cl_b##*/}: end $(cat "$_cl_b/charge_control_end_threshold" 2>/dev/null)%, start $(cat "$_cl_b/charge_control_start_threshold" 2>/dev/null || echo -)%, mode $(cat "$_cl_t" 2>/dev/null || echo -) (CHARGE_LIMIT=$1)"
+    _cl_n=$((_cl_n + 1))
+  done
+  echo $_cl_n
+}
+gbos_charge_limit() { # $1 = CHARGE_LIMIT, $2 = power_supply dir (tests), $3 = seconds to wait for the vendor driver
+  _cl_ps=${2:-/sys/class/power_supply}
+  [ -n "$1" ] || return 0
+  case "$1" in *[!0-9]*) log "hook: charge limit: CHARGE_LIMIT=$1 ignored (a number from 50 to 100)"; return 0;; esac
+  if [ "$1" -lt 50 ] || [ "$1" -gt 100 ]; then log "hook: charge limit: CHARGE_LIMIT=$1 ignored (a number from 50 to 100)"; return 0; fi
+  [ "$(gbos_charge_limit_apply "$1" "$_cl_ps")" -gt 0 ] && return 0
+  # The vendor driver (dell_laptop, thinkpad_acpi...) adds the threshold when it binds; coldplug may still be loading it.
+  (
+    _cl_w=${3:-20}
+    while [ "$_cl_w" -gt 0 ]; do
+      sleep 1; _cl_w=$((_cl_w - 1))
+      [ "$(gbos_charge_limit_apply "$1" "$_cl_ps")" -gt 0 ] && exit 0
+    done
+    log "hook: charge limit: no battery with charge_control_end_threshold (this laptop's driver has no charge limit)"
+  ) &
+}
+# --- end charge limit ---
+gbos_charge_limit "${CHARGE_LIMIT:-}"
+
 gbos_configure_boot_debug
 gbos_configure_kvm_trace
 if [ "${DEBUG_LOGS:-0}" = 1 ]; then
