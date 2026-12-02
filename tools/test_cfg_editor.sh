@@ -132,4 +132,23 @@ fi
 fixture; rm "$G/gbos.cfg.default"; chg ZRAM=1; W > "$T/w" 2>&1; _r=$?
 check "cfg-write: refuses when there are no tags" "[ $_r = 1 ] && grep -q '^refused' '$T/w'"
 
+# ------------------------------------------------------------------------------------------------ the tags in usb/gbos.cfg
+fixture; rm "$G/gbos.cfg.default"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg.default"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg"
+SU cfg-read --gbos "$G" > "$T/real" 2>&1
+: > "$T/chg"; W > "$T/w" 2>&1
+check "usb/gbos.cfg: 13 tagged options, no skipped blocks" "[ \"\$(grep -c '^#@option ' '$T/real')\" = 13 ] && ! grep -q skipped '$T/w'"
+_all=1
+for _k in $(sed -n 's/^#@option //p' "$T/real"); do
+  _blk=$(awk -v k="$_k" '/^#@option /{on=($2==k)} on' "$T/real")
+  _vals=$(printf '%s\n' "$_blk" | sed -n -e 's/^#@\(on\|off\|default\) *//p' -e '/^#@values /{s/^#@values //;s/ | /\n/g;p}' | sed 's/=.*//')
+  printf '%s\n' "$_vals" | while IFS= read -r _v; do
+    printf '%s=%s\n' "$_k" "$_v" > "$T/chg"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg"
+    W > "$T/w1" 2>&1 || { echo "  refused: $_k=$_v: $(head -n 1 "$T/w1")"; exit 1; }
+  done || _all=0
+done
+check "usb/gbos.cfg: every default and every listed value is accepted by cfg-write" "[ $_all = 1 ]"
+vars() { "$BB" sh -c '. "$1" >/dev/null 2>&1; set' sh "$1" | grep -v -e '^_=' -e '^PPID=' -e '^OPTIND=' -e '^PWD=' -e '^LINENO=' -e '^RANDOM=' -e '^SECONDS='; }
+grep -v '^#@' "$ROOT/usb/gbos.cfg" > "$T/untagged.cfg"
+check "usb/gbos.cfg's tags change nothing when it is sourced" "\"$BB\" sh -n '$ROOT/usb/gbos.cfg' && [ \"\$(vars '$ROOT/usb/gbos.cfg')\" = \"\$(vars '$T/untagged.cfg')\" ]"
+
 [ $FAILS = 0 ] && echo CFG_EDITOR_TEST_PASS || { echo "$FAILS check(s) failed"; exit 1; }
