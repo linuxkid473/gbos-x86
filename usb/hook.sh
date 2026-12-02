@@ -21,7 +21,7 @@ if [ ! -c /dev/null ]; then
 fi
 
 # Updater lab test (branch lab/updater-test only, never on main): the published test update changes this number
-log "hook: gbOS86 lab marker 41"
+log "hook: gbOS86 lab marker 42"
 
 # Reset one-shot MODE=live back to MODE=ask so subsequent boots prompt the user
 if [ -f "$G/gbos.cfg" ] && grep -q '^MODE=live' "$G/gbos.cfg" 2>/dev/null; then
@@ -137,6 +137,40 @@ else
     echo -n /postinstall/gbos/firmware > $FWP
   fi
 fi
+
+# Optional compressed swap in RAM (zram). Off by default: Google's mmd (which would set up 24 GB zram plus disk writeback) is
+# removed below, so zram0 exists but nothing swaps on it. ZRAM in gbos.cfg: 0/empty off, 1 = half the RAM, N% of the RAM
+# (1-200), or a size like 4G / 2048M. ZRAM_ALGO: lz4 (default, fastest), zstd (smaller), lzo-rle (kernel default).
+# Set up here, before Android starts; swap is kernel-wide, so it stays on after switch_root. No writeback to any disk.
+# gbos_zram_bytes CFG MEMTOTAL_KB: prints the zram size in bytes, nothing when off or invalid (exit 1 when invalid).
+gbos_zram_bytes() {
+  case "$1" in
+    ''|0|off|no) return 0;;
+    1|on|yes) echo $(( $2 * 1024 / 2 ));;
+    *%) _zp=${1%\%}; case "$_zp" in ''|*[!0-9]*) return 1;; esac
+        [ "$_zp" -ge 1 ] && [ "$_zp" -le 200 ] || return 1; echo $(( $2 * 1024 * _zp / 100 ));;
+    *[Gg]) _zp=${1%?}; case "$_zp" in ''|*[!0-9]*) return 1;; esac; [ "$_zp" -ge 1 ] || return 1; echo $(( _zp * 1073741824 ));;
+    *[Mm]) _zp=${1%?}; case "$_zp" in ''|*[!0-9]*) return 1;; esac; [ "$_zp" -ge 64 ] || return 1; echo $(( _zp * 1048576 ));;
+    *) return 1;;
+  esac
+}
+gbos_zram_setup() {
+  _zb=$(gbos_zram_bytes "$ZRAM" "$(sed -n 's/^MemTotal: *\([0-9]*\) kB/\1/p' /proc/meminfo)") \
+    || { log "hook: ZRAM: invalid ZRAM=$ZRAM in gbos.cfg (use 0, 1, 50% or 4G): zram swap off"; return 1; }
+  [ -n "$_zb" ] || return 0
+  _zs=/sys/block/zram0
+  [ -e $_zs/disksize ] || modprobe zram 2>/dev/null
+  [ -e $_zs/disksize ] && [ -b /dev/zram0 ] || { log "hook: ZRAM: no zram0 device (zram module missing?): zram swap off"; return 1; }
+  _za=${ZRAM_ALGO:-lz4}
+  if grep -qw "$_za" $_zs/comp_algorithm 2>/dev/null; then echo "$_za" > $_zs/comp_algorithm 2>/dev/null
+  else log "hook: ZRAM: algorithm $_za not offered ($(cat $_zs/comp_algorithm 2>/dev/null)), kernel default kept"; fi
+  if echo "$_zb" > $_zs/disksize && mkswap /dev/zram0 >/dev/null 2>&1 && swapon /dev/zram0; then
+    log "hook: ZRAM: swap on /dev/zram0, $(( _zb / 1048576 )) MiB, $(sed -n 's/.*\[\(.*\)\].*/\1/p' $_zs/comp_algorithm) (ZRAM=$ZRAM)"
+  else
+    log "hook: ZRAM: setup FAILED (disksize $_zb, ZRAM=$ZRAM): zram swap off"; return 1
+  fi
+}
+gbos_zram_setup
 
 # The HID-IIO sensor HAL runs as system and writes these attributes when activating or batching.
 # The stock ueventd rules cover an unprefixed sampling_frequency, but HID exposes the prefixed names.
