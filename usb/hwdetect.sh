@@ -118,10 +118,10 @@ gbos_tablet_switch_opts() {
   log "hwdetect: intel_hid enable_sw_tablet_mode=${TABLET_SWITCH:-2} (Latitude 7320 Detachable, chassis_type $(cat "$sys/class/dmi/id/chassis_type" 2>/dev/null))" >&2
 }
 
-# Latitude 7320 Detachable side buttons: the firmware sends them to Intel HID (\_SB.HIDD) as 5-button-array notifies
-# (volume 0xC6/0xC7, power 0xCE/0xCF; DSDT NEVT/BTNV, HANDOFF.md 2026-12-02). intel_hid only makes its "Intel HID 5 button
-# array" input when HEBC reports the array or the DMI is in its own list; neither here, so the volume notifies were dropped
-# silently. enable_5_button_array=1 forces the array (intel_hid then also enables the firmware's buttons with BTNE, as
+# Latitude 7320 Detachable side buttons: the firmware can send them to Intel HID (\_SB.HIDD) as 5-button-array notifies
+# (power 0xCE/0xCF, and per the DSDT 0xC6/0xC7; NEVT/BTNV, HANDOFF.md 2026-12-02). intel_hid only makes its "Intel HID 5
+# button array" input when HEBC reports the array or the DMI is in its own list; neither here, so the notifies were dropped
+# silently. On the laptop (update 47) only the power button arrives there; volume comes as i8042 keys (gbos_volkeys_load). enable_5_button_array=1 forces the array (intel_hid then also enables the firmware's buttons with BTNE, as
 # Windows' Intel HID Event Filter does). Read-only parameter: in modprobe.d before coldplug. BUTTON_ARRAY=0 (gbos.cfg) or a
 # MODOPTS "intel_hid.enable_5_button_array=" leaves it out. Prints the modprobe.d line (if any).
 gbos_button_array_opts() {
@@ -132,6 +132,25 @@ gbos_button_array_opts() {
   [ "${BUTTON_ARRAY:-1}" = 0 ] && { log "hwdetect: BUTTON_ARRAY=0: intel_hid button array left to the firmware" >&2; return 0; }
   echo "options intel_hid enable_5_button_array=1"
   log "hwdetect: intel_hid enable_5_button_array=1 (Latitude 7320 Detachable side buttons)" >&2
+}
+
+# Latitude 7320 Detachable volume buttons: the EC sends them as i8042 scan codes on "AT Translated Set 2 keyboard", the
+# keyboard cover's device, and Google's DesktopInputDeviceController (desktop-services.jar) disables that internal full
+# keyboard in the TABLET device state ("Disable device: 0, on state 3", then InputReader "Ignoring disabled device";
+# HANDOFF.md 2026-12-02). gbos/kmod/gbos-volkeys.ko (kernel/gbos_volkeys) moves volume up/down/mute off that device to
+# "gbOS86 volume buttons", which has no letter keys, so Android leaves it enabled. VOLUME_KEYS=0 (gbos.cfg) = not loaded.
+gbos_volkeys_load() {
+  sys=${GBOS_SYSFS_ROOT:-/sys}
+  [ "$(cat "$sys/class/dmi/id/sys_vendor" 2>/dev/null)" = "Dell Inc." ] || return 0
+  [ "$(cat "$sys/class/dmi/id/product_name" 2>/dev/null)" = "Latitude 7320 Detachable" ] || return 0
+  [ "${VOLUME_KEYS:-1}" = 0 ] && { log "hwdetect: VOLUME_KEYS=0: volume buttons stay on the i8042 keyboard"; return 0; }
+  [ -f "$G/kmod/gbos-volkeys.ko" ] || { log "hwdetect: gbos-volkeys.ko missing, volume buttons stay on the i8042 keyboard"; return 0; }
+  grep -q '^gbos_volkeys ' /proc/modules 2>/dev/null && return 0
+  if ${GBOS_INSMOD:-insmod} "$G/kmod/gbos-volkeys.ko" 2>/dev/null; then
+    log "hwdetect: gbos-volkeys loaded (Latitude 7320 volume buttons on their own input device)"
+  else
+    log "hwdetect: gbos-volkeys load FAILED: $(dmesg 2>/dev/null | grep -i 'volkeys' | tail -1)"
+  fi
 }
 
 # Button key log for logs/boot-N/keys.txt (gbos.rc service gbos_keylog): what the power, volume and other hardware buttons send.
