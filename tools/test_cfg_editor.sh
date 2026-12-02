@@ -208,7 +208,7 @@ fi
 fixture; rm "$G/gbos.cfg.default"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg.default"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg"
 SU cfg-read --gbos "$G" > "$T/real" 2>&1
 : > "$T/chg"; W > "$T/w" 2>&1
-check "usb/gbos.cfg: 14 tagged options, no skipped blocks" "[ \"\$(grep -c '^#@option ' '$T/real')\" = 14 ] && ! grep -q '^skipped' '$T/real'"
+check "usb/gbos.cfg: 15 tagged options, no skipped blocks" "[ \"\$(grep -c '^#@option ' '$T/real')\" = 15 ] && ! grep -q '^skipped' '$T/real'"
 _all=1
 for _k in $(sed -n 's/^#@option //p' "$T/real"); do
   _blk=$(awk -v k="$_k" '/^#@option /{on=($2==k)} on' "$T/real")
