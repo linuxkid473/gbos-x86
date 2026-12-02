@@ -19,10 +19,13 @@ Good to know:
 - It works on laptops whose firmware supports a charge limit (Dell, ThinkPad, ASUS and others). On other laptops nothing changes.
 - The laptop's firmware keeps the limit, so Windows and the BIOS see it too. To charge to full again, choose **100% (no limit)**.
 
-## Side volume buttons on the Dell Latitude 7320 Detachable
+## Side buttons on the Dell Latitude 7320 Detachable
 
-The volume buttons on the side of the Latitude 7320 Detachable had no driver. gbOS86 now includes it, so the buttons
-change the volume, and holding one keeps changing it. Not yet tested on the laptop.
+- **Volume buttons:** they now reach Android (the laptop's firmware sends them to Intel's button driver, which ignored them).
+  Not yet tested on the laptop.
+- **Power button:** one press now turns the screen off. Before, the first press only locked the screen (Google's laptop
+  behaviour) and a second press was needed. To get Google's behaviour back: **Boot options > Power button > Lock first**,
+  or `POWER_BUTTON=lock` in `gbos.cfg`. On other laptops nothing changes unless you choose **Turn the screen off**.
 
 ## Boot options in the Updater app
 
@@ -36,7 +39,7 @@ You get plain switches and lists for:
 - **Device:** the device name
 - **Performance:** full CPU speed all the time
 - **Battery:** a charge limit
-- **Input:** quick touchpad flicks, input devices to ignore
+- **Input:** quick touchpad flicks, input devices to ignore, the power button
 - **Latitude 7320 only:** tablet mode, the keyboard when the cover is detached, an external keyboard in tablet mode,
   adaptive brightness, the fingerprint reader
 
