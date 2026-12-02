@@ -1716,6 +1716,44 @@ DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_c
   fi
 } > /tmp/vendor.build.prop && mount --bind /tmp/vendor.build.prop /new/vendor/build.prop \
   && log "hook: vendor build.prop: protected_vm.supported hidden, sRGB-only display, lcd_density=${DENSITY:-stock}, software GPU props=${GPU_SW:-0}"
+# Keyboard backlight (tested by tools/test_kbd_backlight.sh): Google's IDC for the built-in keyboard points Android's keyboard
+# backlight at the Chromebook EC's LED (/sys/devices/platform/GOOG0002:00/leds/chromeos::kbd_backlight). Elsewhere that path does
+# not exist, so Android could never set the backlight and logged "EventHub: Can not write to file" on every key press (Latitude
+# 7320, NVMe boot 14: 650 times in two minutes). gbos_kbd_backlight_idc writes a copy that points at this laptop's own
+# *::kbd_backlight LED (dell::kbd_backlight here), with brightness steps that land on each of its levels: Android's levels are
+# 0-255 and EventHub scales them by the LED's max_brightness (Dell: 2 levels), so Google's 0..54 would all round to off.
+gbos_kbd_backlight_idc() { # SRC_IDC OUT_IDC [SYSFS_ROOT]: prints "LED_DIR MAX" when it wrote OUT_IDC
+  _ks=${3:-}
+  _kn=$(sed -n 's/^device\.additionalSysfsLedsNode *= *//p' "$1" 2>/dev/null | head -n 1)
+  [ -n "$_kn" ] || return 1
+  [ -d "$_ks$_kn" ] && return 1                       # Google's LED exists (a real Googlebook): keep its file
+  for _kl in "$_ks"/sys/class/leds/*::kbd_backlight; do
+    [ -e "$_kl" ] || continue
+    _kd=$(readlink -f "$_kl") || continue
+    _kd=${_kd#"$_ks"}
+    _km=$(cat "$_kl/max_brightness" 2>/dev/null)
+    case $_km in ''|*[!0-9]*|0) continue;; esac
+    _kv=0; _ki=1
+    while [ "$_ki" -le "$_km" ] && [ "$_ki" -le 20 ]; do
+      _kv="$_kv,$(( (255 * _ki + _km - 1) / _km ))"; _ki=$((_ki + 1))
+    done
+    sed -e "s#^device\.additionalSysfsLedsNode *=.*#device.additionalSysfsLedsNode = $_kd#" \
+        -e "s#^keyboard\.backlight\.brightnessLevels *=.*#keyboard.backlight.brightnessLevels = $_kv#" "$1" > "$2" || return 1
+    echo "$_kd $_km"
+    return 0
+  done
+  return 1
+}
+_kbi=/new/vendor/usr/idc/AT_Translated_Set_2_keyboard.idc
+if [ -f "$_kbi" ]; then
+  if _kbl=$(gbos_kbd_backlight_idc "$_kbi" /tmp/AT_Translated_Set_2_keyboard.idc); then
+    mount --bind /tmp/AT_Translated_Set_2_keyboard.idc "$_kbi" \
+      && log "hook: keyboard backlight: Android now drives ${_kbl% *} (max_brightness ${_kbl##* }) instead of the Chromebook EC's LED" \
+      || log "hook: keyboard backlight: bind of the keyboard IDC FAILED"
+  else
+    log "hook: keyboard backlight: Google's IDC kept (its LED exists, or no *::kbd_backlight LED: $(ls /sys/class/leds 2>/dev/null | tr '\n' ' '))"
+  fi
+fi
 # On AMD CPUs, Intel Houdini (libhoudini.so) fails to initialize (0x00010002), breaking all
 # arm64-only apps such as SettingsIntelligence (Settings search). Switch to Berberis
 # (libndk_translation.so), which is already present in the image and activates via berberis_arm_or_arm64.rc.
