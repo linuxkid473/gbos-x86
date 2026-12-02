@@ -114,6 +114,8 @@ FILES="super.img super.layout hook.sh stick_fat.sh optimize.sh aidiag.sh native_
 [ -f "$G/gbos_fp" ] && FILES="$FILES gbos_fp"
 # The gbOS86 Updater app (updater-app/, docs/system-update.md): optional, installed by hook.sh at boot when present.
 [ -f "$G/gbos86-updater.apk" ] && FILES="$FILES gbos86-updater.apk"
+# The tagged gbos.cfg the Updater app's boot options read (deploy_stick.sh / make_gbos86_image.sh put it on the stick; sets carry it).
+[ -f "$G/gbos.cfg.default" ] && FILES="$FILES gbos.cfg.default"
 DIRS="firmware patched audio installer kmod modules surface ksu"
 # Optional, used at boot when present: sensors/, camera/ (calibration extracted from the Windows tuning files,
 # stick only, never in git: read by installer/bin/ipu6-camera-bridge.sh), thermal/ (hook.sh's Latitude 7320

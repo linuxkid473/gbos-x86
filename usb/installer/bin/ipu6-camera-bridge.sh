@@ -113,8 +113,15 @@ fi
 # the rest of the boot, after its CSI2 links are released (Intel's HAL leaves them enabled and
 # ipu6-loopback refuses a linked CSI2: no camera on boots 31-40).
 # --- Intel HAL cameras (tools/test_ipu6_camera_bridge.sh runs this block) ---
-INTEL_DIR=/postinstall/gbos/ipu6hal
+INTEL_DIR=${GBOS_IPU6HAL_DIR:-/postinstall/gbos/ipu6hal}
 INTEL_HAL=$INTEL_DIR/ipu6hal-camera.sh
+# The wrapper and the feeder (our own code) also ship in update sets, in installer/ipu6hal/: that copy is newer than the
+# pack's, so it is used, with root.tgz and the PSYS driver still taken from the pack (GBOS_IPU6HAL_PACK).
+INTEL_SHIPPED=${GBOS_IPU6HAL_SHIPPED:-/postinstall/gbos/installer/ipu6hal}
+if [ -s "$INTEL_SHIPPED/ipu6hal-camera.sh" ] && [ -s "$INTEL_DIR/root.tgz" ]; then
+    INTEL_HAL=$INTEL_SHIPPED/ipu6hal-camera.sh
+    export GBOS_IPU6HAL_PACK=$INTEL_DIR
+fi
 INTEL_FRONT=0
 INTEL_REAR=0
 case "$(cfg CAMERA_INTEL_HAL)" in

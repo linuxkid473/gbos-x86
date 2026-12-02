@@ -266,10 +266,7 @@ public class SettingsActivity extends Activity {
         contentCol.addView(warnCard);
         addMarginBottom(warnCard, 16);
 
-        TextView none = M3.body(this, "No experimental features right now. Downloading new Google builds from Google is now under "
-                + "General > Google builds.");
-        none.setPadding(0, M3.dp(this, 4), 0, 0);
-        contentCol.addView(none);
+        contentCol.addView(BootOptions.card(this));
     }
 
     // ---------------------------------------------------------------- UI Helpers

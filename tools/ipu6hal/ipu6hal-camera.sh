@@ -21,8 +21,12 @@
 # stops delivering, like the bridge, so the script's start, wait and restart logic applies as is.
 # --release-links disables the sensor's CSI2 -> capture links that Intel's HAL leaves enabled (run
 # before falling back to ipu6-loopback, which refuses a linked CSI2).
+# Since 2026-12-01 this script and ipu6hal_feeder (our own code, no Intel tuning in it) also ship in update sets, in
+# gbos/installer/ipu6hal/: the launcher then runs that copy with GBOS_IPU6HAL_PACK=gbos/ipu6hal (root.tgz and the PSYS
+# driver stay there, stick-only), and a feeder next to this script replaces the root's own after unpacking.
 set -u
-D=$(dirname "$0")
+D=${GBOS_IPU6HAL_PACK:-$(dirname "$0")}
+SELF=$(dirname "$0")
 R=/data/local/tmp/ipu6root
 SENSOR=ov5675 ROT=0 IDLE=0 OUT=
 
@@ -87,6 +91,11 @@ prepare() {
             rc=1
         else
             rm -rf "$R" && mkdir -p "$R" && tar -xzf "$D/root.tgz" -C "$R" || rc=1
+            # A newer feeder shipped next to this script (update sets) replaces the root's.
+            if [ $rc = 0 ] && [ -s "$SELF/ipu6hal_feeder" ] && [ "$SELF" != "$D" ]; then
+                cp "$SELF/ipu6hal_feeder" "$R/usr/bin/ipu6hal_feeder" && chmod 755 "$R/usr/bin/ipu6hal_feeder" &&
+                    echo "ipu6hal: feeder from $SELF (update set)" || { echo "ipu6hal: cannot copy $SELF/ipu6hal_feeder"; rc=1; }
+            fi
             size=$(du -sh "$R" 2>/dev/null | cut -f1)  # before the binds (du would walk /sys)
             for d in dev sys proc; do
                 [ $rc = 0 ] && { mount -o bind /$d "$R/$d" || rc=1; }
@@ -138,6 +147,19 @@ case "$ENH" in
     *) ENH= ;;
 esac
 [ -n "$ENH" ] && OPTS="$OPTS --enhance $ENH"
+# gbos.cfg CAMERA_INTEL_LOWLIGHT_FRONT / _REAR="ISO_LO,ISO_HI,EXTRA": extra saturation in dim light (feeder
+# --lowlight): none at ISO_LO and below, EXTRA at ISO_HI and above. Intel's tuning fades colour as the gain rises;
+# the front, which gets far less light, looked washed out indoors at night (ISO 688, chroma 3.2 vs 8.5-9 in
+# daylight; HANDOFF 2026-12-01). Default: front 150,800,50, rear none. 0 or off: none.
+case "$SENSOR" in ov5675) LKEY=CAMERA_INTEL_LOWLIGHT_FRONT LDEF=150,800,50 ;; *) LKEY=CAMERA_INTEL_LOWLIGHT_REAR LDEF= ;; esac
+LL=$(sed -n "s/^$LKEY=//p" "$CFG" 2>/dev/null | tail -n 1 | tr -d '\r"')
+case "$LL" in
+    '') LL=$LDEF ;;
+    0|off|no) LL= ;;
+    [0-9]*,[0-9]*,[0-9]*) case "$LL" in *[!0-9,]*) echo "ipu6hal: $LKEY=$LL ignored (want ISO_LO,ISO_HI,EXTRA)"; LL= ;; esac ;;
+    *) echo "ipu6hal: $LKEY=$LL ignored (want ISO_LO,ISO_HI,EXTRA)"; LL= ;;
+esac
+[ -n "$LL" ] && OPTS="$OPTS --lowlight $LL"
 case "$(sed -n 's/^CAMERA_INTEL_STILL=//p' "$CFG" 2>/dev/null | tail -n 1 | tr -d '\r"')" in
     0|off|no) echo "ipu6hal: CAMERA_INTEL_STILL=0: no still output" ;;
     *) OPTS="$OPTS --still $STILL" ;;

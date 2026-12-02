@@ -146,6 +146,8 @@ else
   if [ "$_ar" = "$_rel_repo" ]; then echo "   updater app: checks github.com/$_ar"
   else echo "   WARNING: updater app checks github.com/$_ar for updates, not $_rel_repo (a lab or fork build)" >&2; fi
 fi
+# the tagged gbos.cfg as shipped, for the Updater app's boot options (copied before the image-only edits of gbos.cfg below)
+cp "$U/gbos.cfg" "$G/gbos.cfg.default"
 if [ -n "${GBOS_SENSOR_PAYLOAD:-}" ]; then
   sh "$ROOT/sensors/trogdor/image_payload.sh" stage "$GBOS_SENSOR_PAYLOAD" "$G"
 fi

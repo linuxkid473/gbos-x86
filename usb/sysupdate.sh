@@ -23,6 +23,8 @@
 #   report G OUTDIR [--desc FILE] [--boots N]   root: the app's bug report (logs, specs, redacted) as OUTDIR/gbos86-report-*.tar.gz
 #   setinfo DIR                            id/seq/google_build/commit of the set in a gbos folder (install.sh)
 #   menu1-check STICKG NVMEG / menu1-finish STICKG NVMEG    the stick's menu 1 (install.sh)
+#   cfg-read [--gbos G]                    the app's boot options: the #@ tags of gbos.cfg.default and gbos.cfg's current values
+#   cfg-write CHANGES [--gbos G]           root (the app's request): set tagged gbos.cfg options (KEY=value lines, checked against the tags)
 #
 # Never sourced: it runs as its own process, so it may exit, and nothing leaks into stage0.
 
@@ -950,6 +952,15 @@ cmd_request() {
       if settings put global show_hidden_icon_apps_enabled "$_sv" 2>"$W/se"; then echo "show_hidden_icon_apps_enabled=$_sv" | respond done
       else respond failed < "$W/se"; fi;;
     cleanup) ( set -- cleanup "$G"; if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" "$@"; else sh "$0" "$@"; fi ) 2>&1 | respond done;;
+    cfg-read) ( if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" cfg-read; else sh "$0" cfg-read; fi ) 2>&1 | respond done;;
+    cfg-write)
+      # the boot options the user changed, KEY=value lines in files/cfg-changes.txt (the app's own, owner checked); cfg-write checks
+      # every line against gbos.cfg.default's tags before it writes anything
+      _ccf=$_ad/files/cfg-changes.txt
+      if [ -f "$_ccf" ] && [ ! -L "$_ccf" ] && [ "$(stat -c %u "$_ccf")" = "$_uid" ]; then head -c 4097 "$_ccf" > "$W/cfgchg"; rm -f "$_ccf"
+      else echo "no changes from the app" | respond failed; exit 1; fi
+      _o=$( ( if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" cfg-write "$W/cfgchg"; else sh "$0" cfg-write "$W/cfgchg"; fi ) 2>&1); _r=$?
+      if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | su_cfg_failmsg | respond failed; fi;;
     *) echo "unknown action '$_act'" | respond failed;;
   esac
 }
@@ -1320,9 +1331,160 @@ su_rw_check() { # G: refuse with the reason when G cannot be written (after su_g
   su_die "cannot write $1: $_why (details: logs/boot-N/sysupdate.txt)"
 }
 
+# ---------------------------------------------------------------------------------------------------------------- boot options (gbos.cfg)
+# The Updater app's Settings > Experimental > Boot options (docs/superpowers/specs/2026-12-02-gbos-cfg-editor-design.md). Which options
+# it shows and which values they allow come from "#@" tag lines in usb/gbos.cfg, shipped as gbos/gbos.cfg.default (the laptop's own
+# gbos.cfg is never updated, so it lacks options added later). gbos.cfg is sourced as root by stage0: only tagged keys, only the values
+# their tags allow, and only characters that mean nothing to the shell are ever written.
+SU_CFG_HDR='# Set by the gbOS86 Updater app (Settings > Experimental > Boot options)'
+su_cfg_source() { # G: the file the tags come from (gbos.cfg.default, else gbos.cfg), or nothing
+  for _cs in "$1/gbos.cfg.default" "$1/gbos.cfg"; do [ -f "$_cs" ] && tr -d '\r' < "$_cs" | grep -q '^#@option ' && { echo "$_cs"; return 0; }; done
+  return 0
+}
+# su_cfg_catalog SRC OUT: one line per valid tag block, tab-separated: KEY type on off default pattern max values (each value prefixed
+# with \037). A block runs from "#@option KEY" to the next "#@option" or the end; only #@ lines count. Bad blocks: "skipped KEY: why" on
+# stderr. The tag grammar is the design's; updater-app/.../core/CfgOptions.java implements the same (tools/test_cfg_editor.sh checks both).
+su_cfg_catalog() {
+  awk '
+    function bad(v) { return v ~ /[^A-Za-z0-9._+,\/ %:-]/ || length(v) > 100 }
+    function flush(  r) {
+      if (!open) return
+      open = 0; r = ""
+      if (k !~ /^[A-Z][A-Z0-9_]*$/ || length(k) > 41) r = "bad option name"
+      else if (k in seen) r = "listed twice"
+      else if (lab == "") r = "no #@label"
+      else if (ty == "switch") { if (!hon || !hoff) r = "a switch needs #@on and #@off" }
+      else if (ty == "choice") { if (nv == 0) r = "a choice needs #@values" }
+      else if (ty == "text") { if (pat == "") r = "a text needs #@pattern" }
+      else r = "unknown #@type"
+      if (r == "" && (mx !~ /^[0-9]+$/ || mx + 0 < 1 || mx + 0 > 100)) r = "bad #@max"
+      if (r == "" && (bad(on) || bad(off) || bad(def) || badv)) r = "a value has characters that are not allowed"
+      seen[k] = 1
+      if (r != "") { print "skipped " k ": " r > "/dev/stderr"; return }
+      print k "\t" ty "\t" on "\t" off "\t" def "\t" pat "\t" mx "\t" vals
+    }
+    BEGIN { S = sprintf("%c", 31) }
+    { sub(/\r$/, "") }
+    /^#@/ {
+      t = substr($0, 3); n = t; a = ""
+      if (index(t, " ")) { n = substr(t, 1, index(t, " ") - 1); a = substr(t, index(t, " ") + 1) }
+      sub(/[ \t]+$/, "", a)
+      if (n == "option") { flush(); open = 1; k = a; lab = ""; ty = ""; on = ""; off = ""; hon = 0; hoff = 0; def = ""; pat = ""; mx = 64; vals = ""; nv = 0; badv = 0; next }
+      if (!open) next
+      if (n == "label") lab = a
+      else if (n == "type") ty = a
+      else if (n == "on") { on = a; hon = 1 }
+      else if (n == "off") { off = a; hoff = 1 }
+      else if (n == "default") def = a
+      else if (n == "pattern") pat = a
+      else if (n == "max") mx = a
+      else if (n == "values") {
+        m = (a == "") ? 0 : split(a, p, / \| /)
+        for (i = 1; i <= m; i++) { v = p[i]; e = index(v, "="); if (e) v = substr(v, 1, e - 1); if (bad(v)) badv = 1; vals = vals S v; nv++ }
+      }
+    }
+    END { flush() }' "$1" > "$2.all"
+  : > "$2"
+  for _ck in $(cut -f1 "$2.all"); do
+    _cd=$(awk -F'\t' -v k="$_ck" '$1 == k { print $5; exit }' "$2.all")
+    _cp=$(awk -F'\t' -v k="$_ck" '$1 == k && $2 == "text" { print $6; exit }' "$2.all")
+    if [ -n "$_cp" ] && { echo | grep -Eq -e "^($_cp)\$" 2>/dev/null; [ $? = 2 ]; }; then echo "skipped $_ck: #@pattern does not compile" >&2
+    elif _cw=$(su_cfg_check "$2.all" "$_ck" "$_cd"); then awk -F'\t' -v k="$_ck" '$1 == k' "$2.all" >> "$2"
+    else echo "skipped $_ck: #@default $_cw" >&2; fi
+  done
+}
+su_cfg_check() { # CATALOG KEY VALUE: nothing and 0 when the option allows VALUE, else the reason and 1
+  _cl=$(awk -F'\t' -v k="$2" '$1 == k { print; exit }' "$1")
+  [ -n "$_cl" ] || { echo "is not an option the app may change"; return 1; }
+  _cv=$3
+  case "$_cv" in *[!A-Za-z0-9._+,/\ %:-]*) echo "has characters that are not allowed"; return 1;; esac
+  [ ${#_cv} -le 100 ] || { echo "is longer than 100 characters"; return 1; }
+  case "$(printf '%s\n' "$_cl" | cut -f2)" in
+    switch) [ "$_cv" = "$(printf '%s\n' "$_cl" | cut -f3)" ] || [ "$_cv" = "$(printf '%s\n' "$_cl" | cut -f4)" ] || { echo "is not on or off"; return 1; };;
+    choice) printf '%s\n' "$_cl" | cut -f8 | tr '\037' '\n' | tail -n +2 | grep -qxF -e "$_cv" || { echo "is not one of its choices"; return 1; };;
+    text) [ -z "$_cv" ] && return 0
+          [ ${#_cv} -le "$(printf '%s\n' "$_cl" | cut -f7)" ] || { echo "is too long"; return 1; }
+          printf '%s\n' "$_cv" | grep -Eq -e "^($(printf '%s\n' "$_cl" | cut -f6))\$" || { echo "is not in the expected form"; return 1; };;
+    *) echo "has an unknown type"; return 1;;
+  esac
+  return 0
+}
+su_cfg_cur() { # CFG KEY: the value of the last active KEY= line (one pair of surrounding quotes removed); 1 when there is none
+  _cc=$(grep "^$2=" "$1" 2>/dev/null | tail -n 1 | tr -d '\r')
+  [ -n "$_cc" ] || return 1
+  _cc=${_cc#*=}
+  case "$_cc" in \"*\") _cc=${_cc#\"}; _cc=${_cc%\"};; \'*\') _cc=${_cc#\'}; _cc=${_cc%\'};; esac
+  printf '%s\n' "$_cc"
+}
+# cfg-read [--gbos G]: source=, dmi_product=, the tag source's #@ lines as they are, then "cur KEY=value" for each tagged key that
+# gbos.cfg sets.
+cmd_cfg_read() {
+  _cg=; [ "${1:-}" = --gbos ] && _cg=${2:-}
+  su_gbos "$_cg"; su_tmp
+  _src=$(su_cfg_source "$G")
+  if [ -n "$_src" ]; then echo "source=${_src##*/}"; else echo source=none; fi
+  echo "dmi_product=$(head -n 1 "${SYSUPDATE_DMI:-/sys/class/dmi/id/product_name}" 2>/dev/null | tr -d '\r')"
+  [ -n "$_src" ] || return 0
+  tr -d '\r' < "$_src" | grep '^#@'
+  for _ck in $(tr -d '\r' < "$_src" | sed -n 's/^#@option \([A-Z][A-Z0-9_]*\)[ 	]*$/\1/p' | awk '!s[$0]++'); do
+    _cv=$(su_cfg_cur "$G/gbos.cfg" "$_ck") && echo "cur $_ck=$_cv"
+  done
+  su_cfg_catalog "$_src" "$W/cat" 2>&1 >/dev/null | grep '^skipped '   # tag blocks left out, with the reason
+  return 0
+}
+su_cfg_failmsg() { # stdin: a failed cfg-write's output (with su_stick_rw's mount lines): only the reasons, for the app to show
+  awk '/^refused/ { r = r $0 "\n" } /^sysupdate: ERROR: / { e = e substr($0, 19) "\n" } { l[NR % 3] = $0 }
+    END { if (r != "") printf "%s", r; else if (e != "") printf "%s", e; else for (i = NR - 2; i <= NR; i++) if (i > 0) print l[i % 3] }'
+}
+# cfg-write CHANGES [--gbos G]: CHANGES has KEY=value lines (at most 40 lines, 4096 bytes). Every line is checked against the tags
+# first; one bad line and nothing is written ("refused ..." lines, exit 1). Then gbos.cfg is copied to gbos.cfg.bak and rewritten
+# through gbos.cfg.part: each key's last active line is replaced, a key gbos.cfg does not set is appended under SU_CFG_HDR, every other
+# line stays as it was. Written lines end in a plain newline even in a CRLF file, so their values source without a CR. Prints
+# cfg-read's answer.
+cmd_cfg_write() {
+  _chg=${1:-}; _cg=; [ "${2:-}" = --gbos ] && _cg=${3:-}
+  [ -n "$_chg" ] && [ -f "$_chg" ] || su_die "usage: cfg-write CHANGES [--gbos G]"
+  su_need_root; su_gbos "$_cg"; su_tmp
+  [ -f "$G/gbos.cfg" ] || { echo "refused: there is no gbos.cfg in $G"; exit 1; }
+  _src=$(su_cfg_source "$G")
+  [ -n "$_src" ] || { echo "refused: this system has no boot option descriptions yet (update gbOS86)"; exit 1; }
+  [ "$(wc -c < "$_chg")" -le 4096 ] || { echo "refused: the changes are longer than 4096 bytes"; exit 1; }
+  [ "$(wc -l < "$_chg")" -le 40 ] || { echo "refused: more than 40 changes"; exit 1; }
+  su_cfg_catalog "$_src" "$W/cat" 2>/dev/null
+  _bad=0; : > "$W/ok"
+  while IFS= read -r _l || [ -n "$_l" ]; do
+    [ -n "$_l" ] || continue
+    case "$_l" in *=*) ;; *) echo "refused: a change is not KEY=value"; _bad=1; continue;; esac
+    _k=${_l%%=*}; _v=${_l#*=}
+    printf '%s\n' "$_k" | grep -Eqx '[A-Z][A-Z0-9_]{0,40}' || { echo "refused: a change has a bad option name"; _bad=1; continue; }
+    _why=$(su_cfg_check "$W/cat" "$_k" "$_v") || { echo "refused $_k: the value $_why"; _bad=1; continue; }
+    printf '%s\n' "$_l" >> "$W/ok"
+  done < "$_chg"
+  [ $_bad = 0 ] || exit 1
+  su_rw_check "$G"
+  cp "$G/gbos.cfg" "$W/new" || su_die "cannot read $G/gbos.cfg"
+  while IFS= read -r _l; do
+    _k=${_l%%=*}; _v=${_l#*=}
+    case "$_v" in *' '*) _nl="$_k=\"$_v\"";; *) _nl="$_k=$_v";; esac
+    _n=$(grep -n "^$_k=" "$W/new" | tail -n 1 | cut -d: -f1)
+    if [ -n "$_n" ]; then
+      SU_CFG_N=$_n SU_CFG_LINE=$_nl awk '{ if (NR == ENVIRON["SU_CFG_N"] + 0) print ENVIRON["SU_CFG_LINE"]; else print }' "$W/new" > "$W/new2" \
+        && mv -f "$W/new2" "$W/new" || su_die "cannot rewrite gbos.cfg"
+    else
+      [ -s "$W/new" ] && [ "$(tail -c 1 "$W/new" | od -An -tx1 | tr -d ' \n')" != 0a ] && echo >> "$W/new"
+      grep -qxF "$SU_CFG_HDR" "$W/new" || echo "$SU_CFG_HDR" >> "$W/new"
+      printf '%s\n' "$_nl" >> "$W/new"
+    fi
+  done < "$W/ok"
+  cp "$G/gbos.cfg" "$G/gbos.cfg.bak" && cp "$W/new" "$G/gbos.cfg.part" && sync && mv -f "$G/gbos.cfg.part" "$G/gbos.cfg" && sync \
+    || su_die "writing $G/gbos.cfg failed (the previous one is in gbos.cfg.bak)"
+  su_log "boot options changed by the app: $(tr '\n' ' ' < "$W/ok")"
+  cmd_cfg_read --gbos "$G"
+}
+
 # ---------------------------------------------------------------------------------------------------------------- main
 _cmd=${1:-}; [ $# -gt 0 ] && shift
-case "$_cmd" in stage|cancel|boot-ok) su_stick_rw "$_cmd" "$@";; esac
+case "$_cmd" in stage|cancel|boot-ok|cfg-write) su_stick_rw "$_cmd" "$@";; esac
 case "$_cmd" in
   boot) [ $# -ge 3 ] || su_die "usage: boot G LOGDIR BOOTN [--efi-dir DIR] [--dev DEV]"; cmd_boot "$@";;
   verify) [ $# -ge 1 ] || su_die "usage: verify BUNDLE [--pub FILE] [--installed G]"; cmd_verify "$@";;
@@ -1340,5 +1502,7 @@ case "$_cmd" in
   menu1-check) su_tmp; cmd_menu1_check "$@";;
   menu1-finish) su_tmp; cmd_menu1_finish "$@";;
   stamp-set) cmd_stamp_set "$@";;
+  cfg-read) cmd_cfg_read "$@";;
+  cfg-write) cmd_cfg_write "$@";;
   *) echo "usage: sh sysupdate.sh {stage BUNDLE|cancel|status|verify BUNDLE} (see the top of this file and docs/system-update.md)" >&2; exit 2;;
 esac
