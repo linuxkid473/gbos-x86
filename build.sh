@@ -161,8 +161,10 @@ if [ -z "$BUILD_TYPE" ]; then
   fi
 fi
 
-REL=https://github.com/linuxkid473/gbos-x86/releases/download/v40   # r5 = the module tree of kernel #42 (release v40: tag to be created, upload build/dl/$MODS)
-MODS=gbos86-modules-6.18.21-gbos-whl-r5.tar.xz;            MODS_SHA=67b1b97f64efc2017df685357adc1299e96b047963e3a22a3c20bd87f002db46
+# r6 = the module tree built with kernel #64 (usb/out/BOOTX64.EFI): r5 (kernel #42) plus the Latitude 7320's camera drivers. r5 lacked
+# clk-tps68470, and on a Latitude 7320 hwdetect.sh then loaded no driver at all (no i915: black screen, SurfaceFlinger "no suitable EGLConfig").
+REL=https://github.com/linuxkid473/gbos-x86/releases/download/v42   # release v42: upload build/dl/$MODS
+MODS=gbos86-modules-6.18.21-gbos-whl-r6.tar.xz;            MODS_SHA=e36f4d65c7488ed506e48c90436322ee949fb3b28d04caf597416c73feec6c48
 REL_FW=https://github.com/linuxkid473/gbos-x86/releases/download/v35
 FW=gbos86-firmware-12dfe670-sof2026.09.2-r4.tar.xz;        FW_SHA=8ad4ce620194e6555fe747bff95eb75b74c3c8f198ff7e3d5280c02f37bb1463
 # KernelSU's userspace (the kernel part is built into the kernel, see kernel/kernelsu/): the manager app and the daemon.
@@ -189,11 +191,12 @@ sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' '
 # The module tree has to be the one built with usb/out/BOOTX64.EFI: its directory is named after the kernel's release (usb/hwdetect.sh binds
 # gbos/modules/lib/modules/$(uname -r)) and a tree from another build is rejected by the kernel (module signature, symbol CRCs).
 KREL=$(grep -a -m1 -o '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*-gbos-whl+\{0,1\} (' usb/out/BOOTX64.EFI 2>/dev/null | sed 's/ ($//')
+# clk-tps68470.ko is new in r6, so a checkout that still holds r5 fetches r6.
 have_mods() {
   [ -n "$KREL" ] && {
-    [ -f "usb/modules/lib/modules/$KREL/kernel/drivers/iio/accel/hid-sensor-accel-3d.ko" ] || \
-    [ -f "usb/modules/lib/modules/${KREL}+/kernel/drivers/iio/accel/hid-sensor-accel-3d.ko" ] || \
-    [ -f "usb/modules/lib/modules/${KREL%+}/kernel/drivers/iio/accel/hid-sensor-accel-3d.ko" ]
+    [ -f "usb/modules/lib/modules/$KREL/kernel/drivers/clk/clk-tps68470.ko" ] || \
+    [ -f "usb/modules/lib/modules/${KREL}+/kernel/drivers/clk/clk-tps68470.ko" ] || \
+    [ -f "usb/modules/lib/modules/${KREL%+}/kernel/drivers/clk/clk-tps68470.ko" ]
   }
 }
 have_swr() { [ -f usb/patched/vulkan.swiftshader.so ]; }
@@ -240,7 +243,7 @@ fi
 echo "Goodix fingerprint HAL: will build from the local Android image if the kernel build setup is there (else left out with a warning), enabled only for USB 27c6:6384 (set FINGERPRINT=0 to opt out at boot)."
 # Latitude 7320 cameras (IPU6 bridge, DMI-gated, so other laptops are unaffected): on in images built here.
 # usb/gbos.cfg keeps CAMERA_BRIDGE=0; GBOS_IPU6_CAMERA_BRIDGE=0 ./build.sh builds without it. Left unset, a kernel/module/firmware
-# payload that lacks the IPU6 parts (release modules r5, firmware r4) only turns them off with a warning; =1 makes it an error.
+# payload that lacks the IPU6 parts (firmware r4) only turns them off with a warning; =1 makes it an error.
 CAMERA_EXPLICIT=${GBOS_IPU6_CAMERA_BRIDGE:+1}
 GBOS_IPU6_CAMERA_BRIDGE=${GBOS_IPU6_CAMERA_BRIDGE:-1}
 if [ "$GBOS_IPU6_CAMERA_BRIDGE" = 1 ]; then
