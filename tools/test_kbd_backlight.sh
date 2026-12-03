@@ -5,8 +5,11 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail() { echo "test_kbd_backlight: FAIL: $*" >&2; exit 1; }
-awk '/^gbos_kbd_backlight_idc\(\)/ { emit=1 } emit { print } emit && /^}/ { exit }' "$ROOT/usb/hook.sh" > "$T/f.sh"
-[ -s "$T/f.sh" ] || fail "gbos_kbd_backlight_idc not found in hook.sh"
+for fn in gbos_kbd_backlight_idc gbos_kbd_backlight_owner; do
+  awk -v fn="$fn" '$0 ~ "^" fn "\\(\\)" { emit=1 } emit { print } emit && /^}/ { exit }' "$ROOT/usb/hook.sh" > "$T/$fn.sh"
+  [ -s "$T/$fn.sh" ] || fail "$fn not found in hook.sh"
+  cat "$T/$fn.sh" >> "$T/f.sh"
+done
 . "$T/f.sh"
 
 # Google's file as it is in the image.
@@ -49,4 +52,13 @@ S3=$T/sys3; mkdir -p "$S3/sys/class/leds"
 # max_brightness 0 / unreadable: skipped.
 S4=$T/sys4; mkdir -p "$S4$D" "$S4/sys/class/leds"; echo 0 > "$S4$D/max_brightness"; ln -s "$S4$D" "$S4/sys/class/leds/dell::kbd_backlight"
 ! gbos_kbd_backlight_idc "$T/src.idc" "$T/out4.idc" "$S4" >/dev/null || fail "used an LED with max_brightness 0"
+# brightness handed to system (uid/gid 1000), mode 0664; a missing LED fails.
+echo 0 > "$S$D/brightness"; chmod 0644 "$S$D/brightness"
+if [ "$(id -u)" = 0 ] || [ "$(id -u)" = 1000 ]; then
+  gbos_kbd_backlight_owner "$D" "$S" || fail "owner: returned failure"
+  [ "$(stat -c '%u:%g %a' "$S$D/brightness")" = "1000:1000 664" ] || fail "owner: $(stat -c '%u:%g %a' "$S$D/brightness")"
+else
+  echo "test_kbd_backlight: owner check skipped (needs uid 0 or 1000)"
+fi
+! gbos_kbd_backlight_owner /sys/devices/none "$S" 2>/dev/null || fail "owner: succeeded without an LED"
 echo KBD_BACKLIGHT_TEST_PASS
