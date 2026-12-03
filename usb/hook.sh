@@ -21,7 +21,7 @@ if [ ! -c /dev/null ]; then
 fi
 
 # Updater lab test (branch lab/updater-test only, never on main): the published test update changes this number
-log "hook: gbOS86 lab marker 55"
+log "hook: gbOS86 lab marker 56"
 
 # Reset one-shot MODE=live back to MODE=ask so subsequent boots prompt the user
 if [ -f "$G/gbos.cfg" ] && grep -q '^MODE=live' "$G/gbos.cfg" 2>/dev/null; then
@@ -433,6 +433,23 @@ gbos_configure_boot_debug() {
   fi
 }
 
+# App Cast (phone app streaming) attestation capture, default off. APPCAST_DEBUG=1 in gbos.cfg starts
+# gbos_appcast_log (its own filterspec, so GBOS_LOGCAT_FILTER's keystore2:F does not suppress it) and
+# raises the multidevice/attestation tags to VERBOSE, so the certificate-chain failure lands in
+# logs/boot-$N/appcast.txt. See docs/superpowers/specs/2026-12-03-appcast-attestation-design.md.
+gbos_configure_appcast_debug() {
+  GBOS_APPCAST_START=
+  GBOS_APPCAST_PROPS=
+  if [ "${APPCAST_DEBUG:-0}" = 1 ]; then
+    GBOS_APPCAST_START='    start gbos_appcast_log'
+    GBOS_APPCAST_PROPS='    setprop persist.log.tag.MultideviceSync VERBOSE
+    setprop persist.log.tag.Phenotype VERBOSE
+    setprop persist.log.tag.keystore2 VERBOSE
+    setprop persist.log.tag.RemoteProvisioning VERBOSE
+    setprop persist.log.tag.IRPC VERBOSE'
+  fi
+}
+
 # Google's init.lapis.rc writes its own laptop's CPU power limits on every boot ("on init": PL1 25 W and
 # PL2 55 W to intel-rapl:0 and intel-rapl-mmio:0, plus a TCC offset). gbOS never runs on a Lapis: on the
 # Latitude 7320 (a 7-15 W i7-1180G7) those writes landed after the RAPL drivers loaded (boot-8), and on
@@ -776,6 +793,7 @@ gbos_charge_limit() { # $1 = CHARGE_LIMIT, $2 = power_supply dir (tests), $3 = s
 gbos_charge_limit "${CHARGE_LIMIT:-}"
 
 gbos_configure_boot_debug
+gbos_configure_appcast_debug
 gbos_configure_kvm_trace
 if [ "${DEBUG_LOGS:-0}" = 1 ]; then
   # KMS-only diagnostics during initial modesets; disabled again at boot_completed.
@@ -1237,6 +1255,14 @@ service gbos_crashlog /system/bin/logcat -b crash -v threadtime -f /postinstall/
     group root log
     seclabel u:r:shell:s0
 
+# App Cast attestation capture (started only when APPCAST_DEBUG=1, see gbos_configure_appcast_debug).
+# Own filterspec: the key tags at VERBOSE plus everything else at INFO (so the streaming app and the
+# phone-side verdict still show), independent of GBOS_LOGCAT_FILTER which drops keystore2 to :F.
+service gbos_appcast_log /system/bin/logcat -b all -v threadtime -r 1024 -n 20 -f /postinstall/gbos/logs/boot-$N/appcast.txt MultideviceSync:V Phenotype:V keystore2:V RemoteProvisioning:V IRPC:V *:I
+    user root
+    group root log
+    seclabel u:r:shell:s0
+
 # The laptop is usually powered off by hand, so flush the logs to the stick every 5 s.
 # GBOS_RUN_SH is empty unless RUN_SH_BACKCHANNEL=1 (see above). hook.sh expands it here, so init never sees a property reference.
 service gbos_sync /system/bin/sh -c "while true; do sleep 5; ${GBOS_RUN_SH}sync; done"
@@ -1536,6 +1562,7 @@ on early-init
     # generate, with a software-rooted chain that remote verifiers (e.g. the phone side of phone mirroring) still reject.
     setprop remote_provisioning.tee.rkp_only 0
     setprop remote_provisioning.strongbox.rkp_only 0
+$GBOS_APPCAST_PROPS
 on init && property:trusty.security_vm.enabled=1
     setprop desktop.security_vm.vm_image /system_ext/etc/vm/trusty_vm/desktop_trusty_ext_boot_signed.elf
     setprop trusty.security_vm.vm_cid 200
@@ -1556,6 +1583,7 @@ $GBOS_LOGCAT_START
     start gbos_crashlog
 on post-fs-data
 $GBOS_LOGCAT_START
+$GBOS_APPCAST_START
     start gbos_sync
     start gbos_crashlog
     # KernelSU: the daemon has to be in /data/adb before the kernel's own init.rc runs it.
