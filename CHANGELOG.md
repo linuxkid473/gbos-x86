@@ -6,6 +6,17 @@ A line that starts with `#` is switched off. Remove the `#` to switch it on.
 
 ---
 
+## Fingerprint and keyboard backlight
+
+- **Fingerprint after a restart:** after the first password of a boot, the next lock screen asked for the password
+  again before the fingerprint worked. Google Play services was getting ready for an automatic Google system update,
+  which gbOS86 never installs (it has its own updates); gbOS86 now cancels that, so it is like a phone: the password
+  once after a start, then the fingerprint (tested on the Dell Latitude 7320). `FINGERPRINT=0` in `gbos.cfg` turns
+  this off together with the fingerprint reader.
+- **Keyboard backlight:** Google's system looked for a Chromebook's keyboard light, so it could not control the
+  laptop's own. gbOS86 now points it at the laptop's keyboard backlight when there is one (tested on the Dell Latitude
+  7320). On laptops without one nothing changes.
+
 ## Battery charge limit
 
 **What it is:** gbOS86 can stop charging the battery at a level you choose (60%, 80% or 90%), so a laptop that is
