@@ -44,7 +44,7 @@ modprobe -q rtsx_pci_sdmmc 2>/dev/null && log "rtsx_pci_sdmmc loaded (Realtek SD
 # gbos/install.sh). The stick wins when present, unless the NVMe install exists and the stick's
 # gbos.cfg doesn't ask for it (MODE=install or BOOT_FROM=stick). NVMe shows up long before USB,
 # so give the stick a few seconds after GBOSSYS appears.
-# Once GBOSSYS is there, stop as soon as USB has settled instead of a fixed 6 s: no new USB device for STICK_SETTLE_S (2 s) and
+# Once GBOSSYS is there, stop as soon as USB has settled instead of a fixed 6 s: no new USB device for STICK_SETTLE_Q quarter seconds and
 # every usb-storage interface has its disk. A fixed 6 s cost every NVMe boot (and every persistent-stick boot, whose own
 # volume is GBOSSYS) ~5.7 s waiting for a stick that never comes. Still at most 6 s.
 usb_settled() {
@@ -58,19 +58,24 @@ usb_settled() {
   return 0
 }
 log "waiting for LABEL=GBOS (USB) or LABEL=GBOSSYS (NVMe) ..."
-STICK=; SYS=; n=0; usbn=; still=0
-for i in $(seq 1 60); do
+# Polled every 0.25 s once GBOSSYS is there (n and still count quarter seconds). With whole seconds and a 2 s settle the
+# check could fire at 3 s at the earliest, and a dock adding devices for ~1.5 s pushed it to 5 s (Latitude 7320 NVMe boot 16,
+# 36 USB devices). Settle: no new USB device for STICK_SETTLE_Q quarter seconds (default 6 = 1.5 s); still at most 6 s.
+STICK=; SYS=; n=0; usbn=; still=0; waited=0
+while [ $waited -lt 240 ]; do
   mdev -s
   STICK=$(findfs LABEL=GBOS 2>/dev/null)
   SYS=$(findfs LABEL=GBOSSYS 2>/dev/null)
   [ -n "$STICK" ] && break
   if [ -n "$SYS" ]; then
-    n=$((n+1)); [ $n -ge 6 ] && break
+    n=$((n+1)); [ $n -ge 24 ] && break
     _u=$(usb_settled) && _ok=1 || _ok=0
     if [ "$_u" = "$usbn" ]; then still=$((still+1)); else still=0; usbn=$_u; fi
-    [ $_ok = 1 ] && [ $still -ge ${STICK_SETTLE_S:-2} ] && { log "USB settled ($usbn devices, no GBOS stick) after $n s with GBOSSYS"; break; }
+    [ $_ok = 1 ] && [ $still -ge ${STICK_SETTLE_Q:-6} ] && { log "USB settled ($usbn devices, no GBOS stick) after $((n*250)) ms with GBOSSYS"; break; }
+    sleep 0.25; waited=$((waited+1))
+  else
+    sleep 1; waited=$((waited+4))   # before GBOSSYS shows up: whole seconds, 60 s in all as before
   fi
-  sleep 1
 done
 [ -n "$STICK$SYS" ] || fail "no GBOS (USB) or GBOSSYS (NVMe) volume after 60s (block devices: $(ls /sys/class/block | tr '\n' ' '))"
 mkdir -p /gbos
