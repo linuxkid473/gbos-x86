@@ -1833,12 +1833,24 @@ gbos_kbd_backlight_idc() { # SRC_IDC OUT_IDC [SYSFS_ROOT]: prints "LED_DIR MAX" 
   done
   return 1
 }
+# The LED's brightness file is root 0644, but EventHub writes it from system_server (uid system): every write failed with
+# "EventHub: Can not write to file, error: Permission denied" (7320, NVMe boot 16: 305 times; SELinux was permissive, so it is
+# the file mode). Hand it to system:system 0664, as Google's init does for the Chromebook EC's LED. sysfs keeps the owner
+# across switch_root, and ueventd has no rule for this LED that would reset it.
+gbos_kbd_backlight_owner() { # LED_DIR [SYSFS_ROOT]
+  _kf=${2:-}$1/brightness
+  [ -f "$_kf" ] || return 1
+  chown 1000:1000 "$_kf" && chmod 0664 "$_kf"
+}
 _kbi=/new/vendor/usr/idc/AT_Translated_Set_2_keyboard.idc
 if [ -f "$_kbi" ]; then
   if _kbl=$(gbos_kbd_backlight_idc "$_kbi" /tmp/AT_Translated_Set_2_keyboard.idc); then
     mount --bind /tmp/AT_Translated_Set_2_keyboard.idc "$_kbi" \
       && log "hook: keyboard backlight: Android now drives ${_kbl% *} (max_brightness ${_kbl##* }) instead of the Chromebook EC's LED" \
       || log "hook: keyboard backlight: bind of the keyboard IDC FAILED"
+    gbos_kbd_backlight_owner "${_kbl% *}" \
+      && log "hook: keyboard backlight: ${_kbl% *}/brightness is now system:system 0664" \
+      || log "hook: keyboard backlight: could not hand ${_kbl% *}/brightness to system (Android cannot set it)"
   else
     log "hook: keyboard backlight: Google's IDC kept (its LED exists, or no *::kbd_backlight LED: $(ls /sys/class/leds 2>/dev/null | tr '\n' ' '))"
   fi
