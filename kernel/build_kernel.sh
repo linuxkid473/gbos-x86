@@ -10,7 +10,7 @@
 #   JOBS         parallel compile jobs (default: nproc)
 #
 # What it does:
-#   1. applies the patches (isa_emu, ashmem, i915 colours, SELinux, Surface, ALC269, SoundWire) and
+#   1. applies the patches (isa_emu, ashmem, i915 colours, SELinux, Surface, ALC269, SoundWire, btrtl/intel-hid fixes) and
 #      KernelSU (kernel/kernelsu/apply.sh)
 #   2. writes the config (kernel/configure_whl.py --generic), the kernel command line and the
 #      initramfs path, then olddefconfig
@@ -74,6 +74,7 @@ for s in i915_color_pipeline i915_edp_colorspace i915_edp_no_colorspace i915_edp
 done
 python3 \$P/sdw_sl7.py /build/src > /dev/null
 python3 \$P/sdw_link_skip.py /build/src > /dev/null
+python3 \$P/upstream_fixes.py /build/src > /dev/null
 python3 /host/kernel/isa_emu_patch/camera_7320.py /build/src
 P=/host/kernel/kernelsu sh /host/kernel/kernelsu/apply.sh | tail -2
 

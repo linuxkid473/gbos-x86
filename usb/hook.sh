@@ -21,7 +21,7 @@ if [ ! -c /dev/null ]; then
 fi
 
 # Updater lab test (branch lab/updater-test only, never on main): the published test update changes this number
-log "hook: gbOS86 lab marker 52"
+log "hook: gbOS86 lab marker 53"
 
 # Reset one-shot MODE=live back to MODE=ask so subsequent boots prompt the user
 if [ -f "$G/gbos.cfg" ] && grep -q '^MODE=live' "$G/gbos.cfg" 2>/dev/null; then
@@ -1654,6 +1654,10 @@ DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_c
   # (2,142 of boot-5's logcat lines, 2026-11-22, pushing real logs out of the rotated files). It must keep running: it is what
   # inhibits the touchpad when the keyboard is attached and folded. ERROR keeps its real failures.
   echo "log.tag.touchpad-inhibitor=ERROR"
+  # Google's Wi-Fi HAL logs two DEBUG lines for every nl80211 event ("responseHandler called", "event len = N"): about 6,000
+  # lines per boot on the Latitude 7320 (NVMe boot 16), the largest logcat source, pushing the early boot out of the rotated
+  # files. INFO keeps its warnings and errors; LOGCAT_FULL=1 in gbos.cfg keeps the vendor level.
+  [ "${LOGCAT_FULL:-0}" = 1 ] || echo "log.tag.android.hardware.wifi-service=INFO"
   # Read by optimize.sh (gbos_cpu_power): keep the CPU at "performance" after boot.
   if [ "${CPUPERF:-0}" = 1 ]; then echo "ro.gbos.cpu_performance=1"; fi
   if [ "$GPU_SW" = 1 ]; then

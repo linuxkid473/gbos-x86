@@ -297,8 +297,37 @@ gbos_settle_devices() {
   done
 }
 
+# Driver list cache: the coldplug passes exist because drivers create devices that need further drivers (pass 2-4 on the
+# Latitude 7320: 112 -> 122 -> 123 -> 132 modules, ~4 s of settles and sysfs scans). The modules this machine ended up with
+# last boot are written to $G/logs/module-cache.txt (load order) and loaded in one modprobe before pass 1; the passes still
+# run, so anything new (a dock, a changed MODOPTS) is found as before and the next boot's list includes it. The list is used
+# only for the same kernel build, module tree and machine (its first line). MODULE_CACHE=0 in gbos.cfg turns it off.
+gbos_modcache_key() {
+  _mk_dmi=${GBOS_DMI_DIR:-/sys/class/dmi/id}
+  echo "gbos-module-cache v1 $(uname -r) $(uname -v | tr ' ' _) $(md5sum < ${GBOS_MODDEP:-/lib/modules/$(uname -r)/modules.dep} | cut -c1-32) $(cat $_mk_dmi/sys_vendor $_mk_dmi/product_name $_mk_dmi/product_sku 2>/dev/null | tr ' \n' '_:')"
+}
+gbos_modcache_load() {
+  GBOS_MODCACHE=${GBOS_MODCACHE:-$G/logs/module-cache.txt}
+  [ "${MODULE_CACHE:-1}" = 0 ] && { log "hwdetect: driver list cache off (MODULE_CACHE=0)"; return 0; }
+  [ -f "$GBOS_MODCACHE" ] || return 0
+  [ "$(head -1 "$GBOS_MODCACHE")" = "$(gbos_modcache_key)" ] || { log "hwdetect: driver list cache is for another kernel/machine, not used"; return 0; }
+  _mc_n=$(tail -n +2 "$GBOS_MODCACHE" | grep -c .)
+  modprobe -a -q -b $(tail -n +2 "$GBOS_MODCACHE") 2>/dev/null
+  log "hwdetect: loaded the last boot's driver list ($_mc_n modules, now $(wc -l < ${GBOS_PROC_MODULES:-/proc/modules}) loaded)"
+}
+gbos_modcache_save() {
+  GBOS_MODCACHE=${GBOS_MODCACHE:-$G/logs/module-cache.txt}
+  [ "${MODULE_CACHE:-1}" = 0 ] && return 0
+  _ms_new="$GBOS_MODCACHE.new"
+  # /proc/modules lists the newest first: reversed, it is the load order (dependencies before their users).
+  { gbos_modcache_key; awk '{print $1}' ${GBOS_PROC_MODULES:-/proc/modules} | sed -n '1!G;h;$p'; } > "$_ms_new" 2>/dev/null || { rm -f "$_ms_new"; return 0; }
+  if cmp -s "$_ms_new" "$GBOS_MODCACHE"; then rm -f "$_ms_new"; else mv -f "$_ms_new" "$GBOS_MODCACHE" && log "hwdetect: driver list cache saved ($(($(wc -l < "$GBOS_MODCACHE") - 1)) modules)"; fi
+}
+
 gbos_coldplug() {
   [ -f ${GBOS_MODALIAS:-/lib/modules/$(uname -r)/modules.alias} ] || { log "hwdetect: no modules.alias, skipping coldplug"; return 1; }
+  # The PMIC children first, as in every pass (INT3472 must find them when the list loads it).
+  gbos_load_tps68470_children && gbos_modcache_load
   # Not loaded by alias: ACPI video (brightness keys), battery already built in.
   p=1; before=$(wc -l < ${GBOS_PROC_MODULES:-/proc/modules})
   while [ $p -le 4 ]; do
@@ -725,7 +754,7 @@ gbos_hwdetect() {
   [ -d $G/firmware ] && echo -n $G/firmware > $GBOS_FWPATH
   if gbos_modules_mount && gbos_modopts; then
     gbos_load_soundwire_codecs "before coldplug"
-    gbos_coldplug && gbos_wait_devices ${1:-15}
+    if gbos_coldplug; then gbos_wait_devices ${1:-15}; gbos_modcache_save; fi
   fi
   # The brightness keys/backlight need acpi_video when the panel has no native backlight.
   [ -d /sys/class/backlight ] && [ -z "$(ls /sys/class/backlight 2>/dev/null)" ] && modprobe -q video 2>/dev/null

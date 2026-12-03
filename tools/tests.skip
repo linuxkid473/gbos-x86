@@ -1,0 +1,5 @@
+# Tests tools/run_tests.sh reports as SKIP when it runs everything (name without test_, then why). Name one explicitly to run it.
+camera_payload_guard needs the IPU6 firmware in usb/firmware (tools/fetch_firmware.sh, not in git)
+port_scripts needs kernel/out/busybox (tools/fetch_busybox.sh) and Google's images in lapis/parts
+sensor_overlay_mount runs only in its dedicated privileged test container
+camera_fw_trace_kernel needs root (loop mounts)

@@ -26,6 +26,23 @@ fi
 # aluminium-os.com answers 403 to curl at times, so cros.tech's page (its "Latest recovery image" row carries lapis-user/<id>) is read as well
 IDS=$( { curl -s -A "$UA" --max-time 25 "https://aluminium-os.com/googlebookos/googlebook-lapis/" 2>/dev/null; curl -s -A "$UA" --max-time 25 "https://cros.tech/googlebook/lapis/" 2>/dev/null; } | grep -oE 'lapis-user/[0-9]+' | sed 's#.*/##' | sort -u)
 for i in $IDS; do [ "$i" -gt "$BUILD_ID" ] 2>/dev/null && NEWER="$NEWER $i"; done
+# Other Googlebook boards (Acer moonstone, Dell mica, HP quartz, Lenovo ruby, ...) get the same OS build, sometimes earlier:
+# on 2026-12-03 moonstone had 16708002 (R6) while lapis was still on 16693588 (R5). Their vendor images are for other
+# hardware, so this is only a heads-up that lapis is likely to follow; port only from a lapis build.
+echo "other Googlebook boards (cros.tech):"
+BOARDS=$(curl -s -A "$UA" --max-time 25 "https://cros.tech/googlebooks/" 2>/dev/null | grep -oE 'href="/googlebook/[a-z0-9_-]+/"' | sed 's#.*/googlebook/##; s#/"##' | sort -u)
+[ -n "$BOARDS" ] || echo "  (cros.tech gave no board list)"
+SIBLING=
+for b in $BOARDS; do
+  [ "$b" = "$BOARD" ] && continue
+  P=$(curl -s -A "$UA" --max-time 25 "https://cros.tech/googlebook/$b/" 2>/dev/null | tr '<>' '\n\n')
+  bid=$(printf '%s' "$P" | grep -oE 'Build [0-9]{7,9}' | head -1 | sed 's/Build //')
+  ver=$(printf '%s' "$P" | grep -oE '[0-9]+\.CL[0-9A-Z]+\.[0-9]+\.[0-9]+\.R[0-9]+' | head -1)
+  [ -n "$bid" ] || { echo "  $b: no build listed"; continue; }
+  if [ "$bid" -gt "$BUILD_ID" ] 2>/dev/null; then echo "  $b: $bid ($ver)  NEWER than lapis $BUILD_ID"; SIBLING="$SIBLING $b:$bid"
+  else echo "  $b: $bid ($ver)"; fi
+done
+[ -n "$SIBLING" ] && echo "  -> a newer OS build is out on$SIBLING; lapis usually follows: run this again with that id to probe lapis-user/<id>"
 if [ -n "$NEWER" ]; then
   echo; echo "NEWER build(s): $NEWER"
   echo "  1. edit lapis/BUILD (BUILD_ID, VERSION, URL) and ./build.sh  -> new lapis/parts"
