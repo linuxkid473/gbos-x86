@@ -1910,6 +1910,18 @@ gbos_effects_on_cpu() {
   grep -q '_litert_accelerator": *"Npu"' "$1" 2>/dev/null || return 1
   sed -E 's/(_litert_accelerator": *)"Npu"/\1"Cpu"/g' "$1" > "$2"
 }
+# Google's effect library picks its config by camera type: effect_config_usb.json for the USB HAL, effect_config_mipi.json for
+# the legacy-wrapper (libcamera) provider, which our built-in cameras use with CAMERA_LIBCAMERA. Google's image ships only the USB
+# one, so the libcamera cameras got no effects at all (provider.rs "Config file not found", stream_manipulators: [], NVMe boot 16:
+# blur FULL set, nothing done). Add a MIPI config that is a copy of the effective USB one (CPU and GPU_SW rewrites included):
+# tmpfs over the read-only folder, everything copied back. $1 = camera config folder, $2 = staging folder.
+# Returns 1 when there is nothing to do, 2 on failure (the folder is left as it was).
+gbos_effects_mipi() {
+  [ -f "$1/effect_config_usb.json" ] && [ ! -e "$1/effect_config_mipi.json" ] || return 1
+  rm -rf "$2" && mkdir -p "$2" && cp -a "$1/." "$2/" && cp "$2/effect_config_usb.json" "$2/effect_config_mipi.json" || return 2
+  mount -t tmpfs -o mode=0755 tmpfs "$1" || return 2
+  cp -a "$2/." "$1/" || { umount "$1"; return 2; }
+}
 # --- end camera effects accelerator ---
 if ls /dev/accel/accel* >/dev/null 2>&1; then
   log "hook: camera effects: NPU present ($(ls /dev/accel | tr '\n' ' ')), Google's accelerator kept"
@@ -1921,6 +1933,10 @@ else
       && log "hook: camera effects: ${_ec##*/} on the CPU (no NPU): $(grep -c '"Cpu"' "$_eo") models"
   done
 fi
+gbos_effects_mipi /new/vendor/etc/camera /tmp/vcam; case $? in
+  0) log "hook: camera effects: effect_config_mipi.json added for the libcamera cameras ($(ls /new/vendor/etc/camera | wc -l) entries)" ;;
+  2) log "hook: camera effects: effect_config_mipi.json NOT added (copy or mount failed)" ;;
+esac
 # Only one Trusty VM may own CID 200: drop the plain launcher's auto-start so the on-demand
 # (accessor-registering) launcher runs it, falling back to non-protected by itself.
 R=/new/system_ext/etc/init/desktop-trusty_security_vm_launcher.rc
