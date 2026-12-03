@@ -1,7 +1,7 @@
 #!/bin/sh
 # Shell unit test of the Latitude 7320 side-button pieces (HANDOFF.md 2026-12-02), against fake sysfs trees and a fake getevent
 # (no root, nothing touches the machine):
-#   gbos_button_array_opts (usb/hwdetect.sh)   intel_hid enable_5_button_array=1 on the Latitude 7320 Detachable only
+#   gbos_button_array_opts (usb/hwdetect.sh)   intel_hid enable_5_button_array=1 only with BUTTON_ARRAY=1, on the Latitude 7320 Detachable only
 #   gbos_volkeys_load      (usb/hwdetect.sh)   insmod gbos/kmod/gbos-volkeys.ko on the 7320 only (VOLUME_KEYS=0 = off)
 #   gbos_keylog            (usb/hwdetect.sh)   keys.txt: button devices' events + power/volume/mute keys, never other keys
 #   gbos_power_button_cmd  (usb/hook.sh)       POWER_BUTTON -> Settings.Global power_button_short_press
@@ -24,15 +24,15 @@ mkdir -p "$T/sys/class/dmi/id"
 echo 'Dell Inc.' > "$T/sys/class/dmi/id/sys_vendor"
 echo 'Latitude 7320 Detachable' > "$T/sys/class/dmi/id/product_name"
 MODOPTS=
-[ "$(gbos_button_array_opts 2>/dev/null)" = 'options intel_hid enable_5_button_array=1' ] && ok "7320: button array forced" || bad "7320: no button array option"
-BUTTON_ARRAY=0
-[ -z "$(gbos_button_array_opts 2>/dev/null)" ] && ok "BUTTON_ARRAY=0: no option" || bad "BUTTON_ARRAY=0 ignored"
-unset BUTTON_ARRAY
+[ -z "$(gbos_button_array_opts 2>/dev/null)" ] && ok "7320 default: no button array (power keeps its real release)" || bad "7320: button array forced by default"
+BUTTON_ARRAY=1
+[ "$(gbos_button_array_opts 2>/dev/null)" = 'options intel_hid enable_5_button_array=1' ] && ok "BUTTON_ARRAY=1: button array forced" || bad "BUTTON_ARRAY=1 ignored"
 MODOPTS="intel_hid.enable_5_button_array=0"
 [ -z "$(gbos_button_array_opts 2>/dev/null)" ] && ok "MODOPTS override respected" || bad "MODOPTS override ignored"
 MODOPTS=
 echo 'Latitude 7320' > "$T/sys/class/dmi/id/product_name"
 [ -z "$(gbos_button_array_opts 2>/dev/null)" ] && ok "other laptop: no option" || bad "option written on another laptop"
+unset BUTTON_ARRAY
 echo 'Latitude 7320 Detachable' > "$T/sys/class/dmi/id/product_name"
 sed -n '/^gbos_modopts() {/,/^}/p' "$U/hwdetect.sh" | grep -q 'gbos_button_array_opts >> /etc/modprobe.d/gbos.conf' &&
   ok "gbos_modopts writes it" || bad "gbos_modopts does not write the button array option"
