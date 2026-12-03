@@ -122,14 +122,16 @@ gbos_tablet_switch_opts() {
 # (power 0xCE/0xCF, and per the DSDT 0xC6/0xC7; NEVT/BTNV, HANDOFF.md 2026-12-02). intel_hid only makes its "Intel HID 5
 # button array" input when HEBC reports the array or the DMI is in its own list; neither here, so the notifies were dropped
 # silently. On the laptop (update 47) only the power button arrives there; volume comes as i8042 keys (gbos_volkeys_load). enable_5_button_array=1 forces the array (intel_hid then also enables the firmware's buttons with BTNE, as
-# Windows' Intel HID Event Filter does). Read-only parameter: in modprobe.d before coldplug. BUTTON_ARRAY=0 (gbos.cfg) or a
-# MODOPTS "intel_hid.enable_5_button_array=" leaves it out. Prints the modprobe.d line (if any).
+# Windows' Intel HID Event Filter does). Off unless BUTTON_ARRAY=1 (gbos.cfg): the array's keymap reports 0xCE as an instant
+# press+release and ignores 0xCF, so Android never sees the power button held (no long press, 2026-12-03); without the array
+# intel_hid's "Intel HID events" input reports 0xCE down and 0xCF up at their real times. Read-only parameter: in modprobe.d
+# before coldplug. A MODOPTS "intel_hid.enable_5_button_array=" wins. Prints the modprobe.d line (if any).
 gbos_button_array_opts() {
   sys=${GBOS_SYSFS_ROOT:-/sys}
   [ "$(cat "$sys/class/dmi/id/sys_vendor" 2>/dev/null)" = "Dell Inc." ] || return 0
   [ "$(cat "$sys/class/dmi/id/product_name" 2>/dev/null)" = "Latitude 7320 Detachable" ] || return 0
   case " $MODOPTS " in *" intel_hid.enable_5_button_array="*) log "hwdetect: intel_hid button array from MODOPTS" >&2; return 0 ;; esac
-  [ "${BUTTON_ARRAY:-1}" = 0 ] && { log "hwdetect: BUTTON_ARRAY=0: intel_hid button array left to the firmware" >&2; return 0; }
+  [ "${BUTTON_ARRAY:-0}" = 1 ] || { log "hwdetect: intel_hid button array left to the firmware (power button on Intel HID events; BUTTON_ARRAY=1 forces it)" >&2; return 0; }
   echo "options intel_hid enable_5_button_array=1"
   log "hwdetect: intel_hid enable_5_button_array=1 (Latitude 7320 Detachable side buttons)" >&2
 }
