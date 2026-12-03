@@ -59,6 +59,22 @@ if gbos_effects_on_cpu "$T/eff.json" "$T/eff.out"; then
 else bad "effects: config with Npu not rewritten"; fi
 echo '{ "stream_manipulators": [] }' > "$T/eff2.json"
 gbos_effects_on_cpu "$T/eff2.json" "$T/eff2.out" && bad "effects: rewrote a config without Npu" || ok "effects: config without NPU left alone"
+# MIPI (libcamera) config: a copy of the effective USB one, the rest of the folder kept. mount is faked (no root): the copy back
+# then lands in the same folder, which is what a tmpfs over it would show.
+C=$T/cam; mkdir -p "$C/sensors"; echo '{ "usb": 1 }' > "$C/effect_config_usb.json"; echo s > "$C/sensors/ov.json"; echo y > "$C/x.yaml"
+mount() { echo "mount $*" >> "$T/mipi.log"; }
+gbos_effects_mipi "$C" "$T/vcam"; rc=$?
+{ [ $rc = 0 ] && cmp -s "$C/effect_config_usb.json" "$C/effect_config_mipi.json" && [ -f "$C/sensors/ov.json" ] && [ -f "$C/x.yaml" ] \
+  && grep -q "tmpfs $C\$" "$T/mipi.log"; } && ok "effects: MIPI config added as a copy of the USB one" || bad "effects: MIPI config (rc $rc)"
+: > "$T/mipi.log"; gbos_effects_mipi "$C" "$T/vcam"; rc=$?
+{ [ $rc = 1 ] && [ ! -s "$T/mipi.log" ]; } && ok "effects: existing MIPI config left alone" || bad "effects: MIPI config replaced (rc $rc)"
+mount() { return 1; }; rm -f "$C/effect_config_mipi.json"
+gbos_effects_mipi "$C" "$T/vcam"; rc=$?
+{ [ $rc = 2 ] && [ ! -e "$C/effect_config_mipi.json" ]; } && ok "effects: failed mount reported, folder unchanged" || bad "effects: failed mount (rc $rc)"
+unset -f mount
+grep -q '^gbos_effects_mipi /new/vendor/etc/camera ' "$HOOK" && ok "hook.sh adds the MIPI config" || bad "hook.sh never runs gbos_effects_mipi"
+awk '/^gbos_effects_mipi \/new/{m=NR} /for _ec in \/new\/vendor\/etc\/camera/{c=NR} END{exit !(m>c && c>0)}' "$HOOK" \
+  && ok "MIPI config copied after the CPU rewrite" || bad "MIPI config copied before the CPU rewrite"
 
 # ---------------------------------------------------------------- vold rules
 sed -n '/^gbos_stage0_fstab_overlay() {/,/^}/p; /^gbos_has_emmc() {/,/^}/p' "$HOOK" > "$T/fstab.sh"; . "$T/fstab.sh"
