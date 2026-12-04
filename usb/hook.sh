@@ -21,7 +21,7 @@ if [ ! -c /dev/null ]; then
 fi
 
 # Updater lab test (branch lab/updater-test only, never on main): the published test update changes this number
-log "hook: gbOS86 lab marker 60"
+log "hook: gbOS86 lab marker 61"
 
 # Reset one-shot MODE=live back to MODE=ask so subsequent boots prompt the user
 if [ -f "$G/gbos.cfg" ] && grep -q '^MODE=live' "$G/gbos.cfg" 2>/dev/null; then
@@ -809,7 +809,10 @@ fi
 if [ -f $G/bootdisk.img ]; then
   _bdi=$G/bootdisk.img
   [ "${BOOTDISK_RAM:-1}" != 0 ] && mkdir -p /tmp && cp $G/bootdisk.img /tmp/bootdisk.img 2>/dev/null && _bdi=/tmp/bootdisk.img
-  losetup -P /dev/loop6 $_bdi; sleep 1; mdev -s
+  # The partitions appear within milliseconds; a fixed "sleep 1" cost a full second every boot (NVMe boot 30). At most 2 s.
+  losetup -P /dev/loop6 $_bdi
+  _w=0; while [ ! -e /sys/class/block/loop6p3 ] && [ $_w -lt 40 ]; do sleep 0.05; _w=$((_w+1)); done
+  mdev -s
   mknod -m 600 /dev/block/loop6 b 7 6 2>/dev/null
   i=1
   for n in misc vbmeta_a vbmeta_b; do

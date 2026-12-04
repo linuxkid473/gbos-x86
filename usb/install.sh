@@ -51,6 +51,29 @@ ask() { printf '%s' "$1" > $TTY; read -r REPLY < $TTY; echo "$1$REPLY" >> $L/ins
 # check SOURCE COPY: byte-for-byte compare (the page cache is dropped before verifying, so this re-reads the copy from the disk). Much
 # faster than hashing both files with busybox's software sha256 (that took minutes for the 5 GB system image).
 check() { cmp -s "$1" "$2" || die "verify failed: $2"; echo "ok $2" >> $L/install.log; }
+# super_check_stick: the stick's super.img against the sha256 its system.manifest lists, before it is copied. A damaged stick (Latitude
+# 5300, 2026-11-30: 507 MiB of zeroed blocks inside super.img) passed the size and header checks and the NVMe got the damage. Sets
+# SUPER_OK=1 when the hash matched. No manifest, or a manifest listing another size (stale, e.g. deploy_stick.sh --over-set): logged,
+# not checked. Same size but another hash: damage or a stale manifest, so it asks instead of refusing.
+SUPER_OK=0
+super_check_stick() {
+  _sw=$(awk '$1 == "f" && $4 == "super.img" { print $2 " " $3; exit }' $G/system.manifest 2>/dev/null)
+  _sz=$(stat -c %s $G/super.img 2>/dev/null || echo 0)
+  if [ -z "$_sw" ]; then echo "super.img: not in a system.manifest, checked by size and header only" >> $L/install.log; return 0; fi
+  if [ "${_sw#* }" != "$_sz" ]; then
+    echo "super.img: system.manifest lists ${_sw#* } bytes, the stick has $_sz (stale manifest), not hash-checked" >> $L/install.log; return 0
+  fi
+  say "  Checking the stick's system image (sha256, about a minute) ..."
+  _sg=$(sha256sum $G/super.img | cut -d' ' -f1)
+  if [ "$_sg" = "${_sw% *}" ]; then SUPER_OK=1; echo "ok super.img sha256 $_sg (stick, matches system.manifest)" >> $L/install.log; return 0; fi
+  say ""
+  say "The stick's system image does not match its system.manifest:"
+  say "  sha256 $_sg"
+  say "  listed ${_sw% *}"
+  say "The stick is probably damaged (write it again), or system.manifest is out of date."
+  ask "Type CONTINUE to copy it anyway, anything else cancels: "
+  [ "$REPLY" = CONTINUE ] || halt_here "Cancelled. The system image was not copied."
+}
 
 # Big items (system image, firmware, modules) are skipped on update when nothing about them changed since the last VERIFIED copy.
 # A "stamp" is a hash of an item's file names, sizes and modification times on the stick. It is saved on the SSD (gbos/.stamps/) only
@@ -217,7 +240,9 @@ if [ "${ACTION:-install}" = update ]; then
   SKIP=""
   for f in $FILES; do
     case " $STAMPED " in *" $f "*) if stamp_same $f; then SKIP="$SKIP $f"; say "  $f unchanged, skipped"; continue; fi;; esac
-    cmp -s $G/$f /mnt/nsys/gbos/$f || { say "  $f"; cp $G/$f /mnt/nsys/gbos/$f || die "copy $f failed"; }
+    cmp -s $G/$f /mnt/nsys/gbos/$f && continue
+    [ "$f" = super.img ] && super_check_stick
+    say "  $f"; cp $G/$f /mnt/nsys/gbos/$f || die "copy $f failed"
   done
   for d in $DIRS; do
     case " $STAMPED " in *" $d "*) if stamp_same $d; then SKIP="$SKIP $d"; say "  $d/ unchanged, skipped"; continue; fi;; esac
@@ -606,6 +631,7 @@ if [ "$INSTALL_MODE" = clean ]; then
 fi
 
 say "Copying system image (super.img) ..."
+super_check_stick
 copy_large_file "$G/super.img" "/mnt/nsys/gbos/super.img" "System Image"
 
 say "Copying system configuration and scripts ..."
@@ -667,7 +693,8 @@ for f in $FILES; do
     _sz_dst=$(stat -c %s "/mnt/nsys/gbos/super.img" 2>/dev/null || echo 0)
     [ "$_sz_src" = "$_sz_dst" ] || die "verify failed: super.img size mismatch ($_sz_dst != $_sz_src)"
     cmp -n 33554432 "$G/super.img" "/mnt/nsys/gbos/super.img" || die "verify failed: super.img header"
-    echo "ok super.img" >> $L/install.log
+    # A stick image that matched its manifest is compared in full, so the copy is known to be the listed image too.
+    if [ $SUPER_OK = 1 ]; then check "$G/super.img" "/mnt/nsys/gbos/super.img"; else echo "ok super.img" >> $L/install.log; fi
   else
     check $G/$f /mnt/nsys/gbos/$f
   fi
