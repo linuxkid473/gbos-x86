@@ -42,10 +42,12 @@ public class CoreTest {
         Feed f = Feed.parseSigned(read("feed.good"), mod);
         check("feed: parses and verifies", f.seq == 4242 && f.googleBuild == 16000001 && f.asset("full") != null && f.googleParts.size() == 2
                 && f.canRebuildSuper() && f.bases.size() == 1 && f.notes.size() == 1);
-        check("feed: google_version and its short name", "CL3B.260622.276.R5".equals(f.googleVersion)
-                && "R5".equals(Feed.googleName(f.googleVersion, f.googleBuild)));
-        check("googleName: no version -> build number", "build 16658739".equals(Feed.googleName(null, 16658739))
-                && "R4".equals(Feed.googleName("CL3B.260622.276.R4", 16658739)) && "ABC1".equals(Feed.googleName("ABC1", 1)));
+        check("feed: google_version, named by build number", "CL3B.260622.276.R5".equals(f.googleVersion)
+                && ("build " + f.googleBuild).equals(Feed.googleName(f.googleVersion, f.googleBuild)));
+        check("googleName: build number, never the .R suffix", "build 16658739".equals(Feed.googleName(null, 16658739))
+                && "build 16833189".equals(Feed.googleName("CL3B.260622.286.R2", 16833189))
+                && "CL3B.260622.286.R2".equals(Feed.googleName("CL3B.260622.286.R2", 0))
+                && "unknown".equals(Feed.googleName(null, 0)) && "unknown".equals(Feed.googleName("", 0)));
         throwsWith("feed: a malformed google_version is refused", "google_version", () -> Feed.parseSigned(read("feed.badversion"), mod));
         throwsWith("feed: another key is refused", "signature", () -> Feed.parseSigned(read("feed.good"), other));
         byte[] t = read("feed.good");

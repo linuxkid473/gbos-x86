@@ -177,9 +177,11 @@ The app's default update source is the project's main repository (`REPO` in `too
   `update.inbox`. If the laptop lacks a file the delta does not carry (the root service says `NEEDS-FILES`), the app takes the full
   bundle by itself. The download runs as a foreground service with a notification, so it continues with the window closed; Stop
   stops it, and the next try resumes. When the update is staged, **Restart now** restarts the laptop.
-* **Googlebook OS card.** Shows the running Google build by name (`ro.build.id`, e.g. `CL3B.260622.276.R4` → **Googlebook OS
-  R4**). **Check for updates** reads the same feed: when the newest gbOS86 update brings a newer Google build (`google_build`, named by
-  `google_version`), the card says so and offers **Download R5 and install**. That is the same install as the update card's (a new
+* **Googlebook OS card.** Shows the running Google build by its number (**Googlebook OS build 16833189**), with the version
+  (`ro.build.id`, e.g. `CL3B.260622.286.R2`) underneath. Not by the version's `.R` suffix: Google restarts it on each new branch
+  (`.276.R5` was followed by `.286.R2`), so a newer build would look older. **Check for updates** reads the same feed: when the newest
+  gbOS86 update brings a newer Google build (`google_build`, version `google_version`), the card says so and offers **Download build
+  N and install**. That is the same install as the update card's (a new
   Google build only comes inside a signed gbOS86 update, with patches for it): first the **Large download** dialog (sizes from GitHub
   and Google, free space, time, metered-network warning; Continue/Cancel), then the usual confirmation. A newer build that cannot be
   downloaded (no Google lines, the setting is off, not enough space) is shown with the reason.
@@ -267,7 +269,7 @@ set <sha256 of the manifest>
 name gbos86-update-000202611201230-<first 12 of set>
 commit <40 hex>
 google_build 16693588
-google_version CL3B.260622.276.R5                (optional: lapis/BUILD's VERSION; the app shows "Googlebook OS R5")
+google_version CL3B.260622.276.R5                (optional: lapis/BUILD's VERSION; the app shows it under "Googlebook OS build N")
 created 2026-11-20T12:30:00Z
 base <set id>                                   one per published set the delta covers
 url https://github.com/OWNER/NAME/releases/download/sysupdate-202611201230/
