@@ -344,7 +344,7 @@ Booting shows the **gbOS86 boot menu** with a 10-second timeout:
 #### 2. Looper Persistent Image (`gbOS86-looper-YYYYMMDD.img`)
 Creates a full portable install directly inside the flash drive image, matching the internal disk layout:
 - **p1 (`GBOS_EFI`)**: 512 MiB FAT32 ESP.
-- **p2 (`GBOSSYS`)**: 8 GiB FAT32 (`super.img`, firmware, modules, `MODE=boot`).
+- **p2 (`GBOSSYS`)**: 12 GiB FAT32 (`super.img`, firmware, modules, `MODE=boot`).
 - **p3 (`GBOS_META`)**: 64 MiB ext4 (`/metadata`).
 - **p4 (`GBOS_DATA`)**: User-configured capacity (e.g. 64 GiB) ext4 (`/data`).
 
@@ -378,7 +378,7 @@ When installing onto a drive with existing operating systems (Windows or Linux),
   > - **Windows Boot Manager:** The installer copies `Add-gbOS-to-Windows-BootMenu.bat` into the EFI partition (`\EFI\gbos86\`); simply right-click and run it as Administrator in Windows to add gbOS86 to the Windows boot menu.
 
 - **2) Full clean install (Erases entire disk):**
-  Lays out the entire disk cleanly: `GBOS_EFI` 512M (ESP), `GBOSSYS` 8G FAT32 (system), `GBOS_META` 64M ext4, and `GBOS_DATA` (remaining space for user apps/data). To prevent accidental data loss, it requires confirming by typing the drive's serial number.
+  Lays out the entire disk cleanly: `GBOS_EFI` 512M (ESP), `GBOSSYS` 12G FAT32 (system), `GBOS_META` 64M ext4, and `GBOS_DATA` (remaining space for user apps/data). To prevent accidental data loss, it requires confirming by typing the drive's serial number.
 
 - **3) Start Live Desktop:**
   Configures a one-time live session in RAM without writing to the disk.

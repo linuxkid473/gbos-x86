@@ -9,7 +9,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 U=$ROOT/usb
 TARGET_DISK=""
 EFI_PART=""
-SYS_SIZE="10G"
+SYS_SIZE="12G"
 META_SIZE="64M"
 DATA_SIZE="64G"
 REFORMAT=0
@@ -30,7 +30,7 @@ Usage: sudo $0 --target <disk> [options]
 Options:
   --target <disk>        Target disk device (e.g. /dev/sda, /dev/sdb). REQUIRED.
   --efi-part <part>      EFI partition to use (default: auto-detected, e.g. /dev/sda2).
-  --sys-size <size>      Size of GBOSSYS partition (default: 10G).
+  --sys-size <size>      Size of GBOSSYS partition (default: 12G).
   --meta-size <size>     Size of GBOS_META partition (default: 64M).
   --data-size <size>     Size of GBOS_DATA partition (default: 64G).
   --reformat             Re-format existing gbOS86 partitions.

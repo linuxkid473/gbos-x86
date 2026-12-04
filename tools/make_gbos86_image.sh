@@ -8,7 +8,7 @@
 #
 #   looper: persistent GPT image matching install.sh layout (MODE=boot)
 #     p1 GBOS_EFI  512 MiB FAT32  EFI/BOOT/BOOTX64.EFI
-#     p2 GBOSSYS     8 GiB FAT32  /gbos: super.img, patches, MODE=boot
+#     p2 GBOSSYS    12 GiB FAT32  /gbos: super.img, patches, MODE=boot
 #     p3 GBOS_META  64 MiB ext4   Android /metadata
 #     p4 GBOS_DATA   N GiB ext4   Android /data (sparse, expands up to N GiB)
 #
@@ -244,7 +244,7 @@ if [ "$BUILD_TYPE" = "looper" ]; then
   set -e
   apk add -q mtools dosfstools sfdisk coreutils e2fsprogs >/dev/null
   cd /o; S='"$NAME"'.stage
-  EFI_MB=512; SYS_MB=8192; META_MB=64; DATA_MB='"$(( DATA_GB * 1024 ))"'
+  EFI_MB=512; SYS_MB=12288; META_MB=64; DATA_MB='"$(( DATA_GB * 1024 ))"'
   rm -f p1.fat p2.fat p3.ext4 p4.ext4
 
   # Build FAT32 partitions
