@@ -245,6 +245,34 @@ EB boot "$G" "$G/logs/boot-$BOOTN" "$BOOTN" --efi-dir "$EFI" --efi-label SYSTEM 
 check "a shared ESP without EFI/gbos86: EFI/BOOT (the other OS's loader) is never written" "[ \"\$(snap)\" = \"\$_s\" ] && grep -q 'no gbOS86 kernel' '$G/update/status.txt'"
 install_set "$B1"; X=$(rm -rf "$T/x" && mkdir -p "$T/x" && cp -r "$Bk" "$T/x/" && echo "$T/x/$(basename "$Bk")"); rm -rf "$X/files/EFI"; _s=$(snap); inbox "$X"
 check "refused: another kernel in the set but not in the bundle" "[ \$(boot) = 0 ] && [ \"\$(snap)\" = \"\$_s\" ]"
+# --- an ESP with no room for two kernels (Windows' 100 MB one): the kernel is replaced in place, kernel.prev on GBOSSYS is the copy
+esp_room() { echo $(( $(du -sk "$EFI" | cut -f1) + $1 )); }   # pretend partition size: what is there now + N KB free
+install_set "$B1"; inbox "$Bk"
+check "small ESP: the kernel is replaced in place (exit 10)" "[ \$(SYSUPDATE_TEST_EFI_SIZE_KB=\$(esp_room 1024) boot) = 10 ] && cmp -s '$T/sk/usb/out/BOOTX64.EFI' '$EFI/EFI/BOOT/BOOTX64.EFI' && cmp -s '$B1/files/EFI/BOOTX64.EFI' '$G/update/kernel.prev' && [ ! -e '$EFI/EFI/BOOT/BOOTX64.NEW' ] && grep -q 'replaced in place' '$T/boot.log'"
+boot >/dev/null; boot >/dev/null; boot >/dev/null
+check "small ESP: rollback restores the old kernel" "[ \$(SYSUPDATE_TEST_EFI_SIZE_KB=\$(esp_room 1024) boot) = 10 ] && cmp -s '$B1/files/EFI/BOOTX64.EFI' '$EFI/EFI/BOOT/BOOTX64.EFI' && [ \"\$(snap)\" = \"\$S1\" ]"
+_pc=ok
+for k in $(seq 1 30); do
+  install_set "$B1"; inbox "$Bk"; mkdir -p "$G/logs/boot-$BOOTN"; _sz=$(esp_room 1024)
+  (export SYSUPDATE_TEST_CRASH_AFTER=$k SYSUPDATE_TEST_EFI_SIZE_KB=$_sz; EB boot "$G" "$G/logs/boot-$BOOTN" "$BOOTN" --efi-dir "$EFI") > "$T/b" 2>&1; _r=$?; BOOTN=$((BOOTN + 1))
+  [ $_r = 99 ] || break
+  _r2=$(SYSUPDATE_TEST_EFI_SIZE_KB=$_sz boot)
+  case "$_r2" in 0|10) ;; *) _pc="step $k: exit $_r2"; break;; esac
+  if [ "$(snap)" != "$S1" ] || [ -f "$G/update/state" ] || [ -e "$EFI/EFI/BOOT/BOOTX64.NEW" ]; then _pc="step $k: not restored"; cat "$T/b" "$T/boot.log" >&2; break; fi
+done
+check "small ESP: power cut at each step is undone, kernel included ($k steps tried; $_pc)" "[ '$_pc' = ok ] && [ $k -ge 6 ]"
+_pc=ok
+for k in $(seq 1 30); do
+  install_set "$B1"; mkdir -p "$EFI/EFI/gbos86"; mv "$EFI/EFI/BOOT/BOOTX64.EFI" "$EFI/EFI/gbos86/"; echo other-os > "$EFI/EFI/BOOT/BOOTX64.EFI"; _s=$(snap)
+  inbox "$Bk"; mkdir -p "$G/logs/boot-$BOOTN"; _sz=$(esp_room 1024)
+  (export SYSUPDATE_TEST_CRASH_AFTER=$k SYSUPDATE_TEST_EFI_SIZE_KB=$_sz; EB boot "$G" "$G/logs/boot-$BOOTN" "$BOOTN" --efi-dir "$EFI" --efi-label SYSTEM) > "$T/b" 2>&1; _r=$?; BOOTN=$((BOOTN + 1))
+  [ $_r = 99 ] || break
+  mkdir -p "$G/logs/boot-$BOOTN"; SYSUPDATE_TEST_EFI_SIZE_KB=$_sz EB boot "$G" "$G/logs/boot-$BOOTN" "$BOOTN" --efi-dir "$EFI" --efi-label SYSTEM > "$T/boot.log" 2>&1; BOOTN=$((BOOTN + 1))
+  if [ "$(snap)" != "$_s" ] || [ -f "$G/update/state" ]; then _pc="step $k: not restored"; cat "$T/b" "$T/boot.log" >&2; break; fi
+done
+check "small dual-boot ESP: power cut at each step is undone in EFI/gbos86, EFI/BOOT untouched ($k steps tried; $_pc)" "[ '$_pc' = ok ] && [ $k -ge 6 ] && cmp -s '$T/sk/usb/out/BOOTX64.EFI' '$EFI/EFI/gbos86/BOOTX64.EFI' && [ \"\$(cat '$EFI/EFI/BOOT/BOOTX64.EFI')\" = other-os ]"
+install_set "$B1"; _s=$(snap); inbox "$Bk"
+check "refused: no room for the new kernel even in place of the old one" "[ \$(SYSUPDATE_TEST_EFI_SIZE_KB=\$(esp_room 500) boot) = 0 ] && [ \"\$(snap)\" = \"\$_s\" ] && grep -q 'in the installed kernel' '$G/update/status.txt'"
 
 # --- a new Google build that Android already ran: no automatic rollback, only on request
 mk_src "$T/sg" 16000002 vg; mk_tree "$T/tg" 16000002 vg; echo "kernel v1" > "$T/sg/usb/out/BOOTX64.EFI"
