@@ -6,7 +6,8 @@
 #   ./build.sh --looper            -> dist/gbOS86-looper-YYYYMMDD.img (persistent /data, MODE=boot)
 #   ./build.sh --looper --data-size 32
 #   ./build.sh --dualboot --target /dev/sda -> install directly to disk alongside existing Windows/Linux
-#   ./build.sh -y                  don't ask before downloading (uses standard if not specified)
+#   ./build.sh --dualboot --target /dev/nvme0n1 --efi-part /dev/nvme0n1p5   name the EFI system partition (default: found by its GPT type)
+#   ./build.sh -y                 don't ask before downloading (uses standard if not specified)
 #   ./build.sh --dry-run           show what would be downloaded and built, change nothing
 #   GBOS_SENSOR_BUILD_INPUTS=... GBOS_SENSOR_BUILD_CLANG=... ./build.sh  (default: build/sensor-hal-inputs/INPUTS if present)
 #                                  also build the experimental Latitude 7320 Sensors sub-HAL
@@ -44,9 +45,11 @@ while [ $# -gt 0 ]; do
     --allow-internal) EXTRA_FLAGS="$EXTRA_FLAGS --allow-internal";;
     --allow-root) EXTRA_FLAGS="$EXTRA_FLAGS --allow-root";;
     --reformat) EXTRA_FLAGS="$EXTRA_FLAGS --reformat";;
+    --efi-part) shift; EFI_PART="$1";;
+    --efi-part=*) EFI_PART="${1#*=}";;
     --data-size) shift; DATA_GB="$1";;
     --data-size=*) DATA_GB="${1#*=}";;
-    -h|--help) sed -n '2,18p' "$0"; exit 0;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0;;
     *) echo "Unknown option: $1"; exit 1;;
   esac
   shift
@@ -132,6 +135,8 @@ if [ -z "$BUILD_TYPE" ]; then
           printf 'Enter target drive device (e.g. /dev/sda, /dev/nvme0n1): '
           read -r TARGET_DISK
         fi
+        printf 'EFI system partition (e.g. /dev/nvme0n1p5) [default: find it by its GPT type]: '
+        read -r EFI_PART
         ;;
       3|standard)
         BUILD_TYPE="standard"
@@ -152,6 +157,8 @@ if [ -z "$BUILD_TYPE" ]; then
         AUTO_TAILOR=0
         printf 'Enter target drive device (e.g. /dev/sda, /dev/sdb): '
         read -r TARGET_DISK
+        printf 'EFI system partition (e.g. /dev/sda1) [default: find it by its GPT type]: '
+        read -r EFI_PART
         ;;
       *)
         BUILD_TYPE="looper"
@@ -340,6 +347,11 @@ if [ "$BUILD_TYPE" = "dualboot" ]; then
   say "4/4 installing gbOS86 in dual-boot mode onto $TARGET_DISK"
   [ $DRY -eq 1 ] && EXTRA_FLAGS="$EXTRA_FLAGS --dry-run"
   [ "$AUTO_TAILOR" = 1 ] && EXTRA_FLAGS="$EXTRA_FLAGS --auto"
+  if [ -n "${EFI_PART:-}" ]; then
+    case "$EFI_PART" in /dev/*[!/]) ;; *) die "--efi-part needs a partition device such as /dev/nvme0n1p5, not '$EFI_PART'";; esac
+    case "$EFI_PART" in *[[:space:]]*) die "--efi-part: '$EFI_PART' contains a space";; esac
+    EXTRA_FLAGS="$EXTRA_FLAGS --efi-part $EFI_PART"
+  fi
   [ "$(uname -s)" = Linux ] || die "--dualboot partitions a disk with Linux tools (sgdisk, lsblk): run it from Linux"
   sudo env GBOS_IPU6_CAMERA_BRIDGE="$GBOS_IPU6_CAMERA_BRIDGE" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/install_dualboot.sh --target "$TARGET_DISK" --data-size "${DATA_GB}G" $EXTRA_FLAGS
 else
