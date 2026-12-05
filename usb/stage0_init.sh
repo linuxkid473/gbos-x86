@@ -44,7 +44,7 @@ modprobe -q rtsx_pci_sdmmc 2>/dev/null && log "rtsx_pci_sdmmc loaded (Realtek SD
 # gbos/install.sh). The stick wins when present, unless the NVMe install exists and the stick's
 # gbos.cfg doesn't ask for it (MODE=install or BOOT_FROM=stick). NVMe shows up long before USB,
 # so give the stick a few seconds after GBOSSYS appears.
-# Once GBOSSYS is there, stop as soon as USB has settled instead of a fixed 6 s: no new USB device for STICK_SETTLE_S (2 s) and
+# Once GBOSSYS is there, stop as soon as USB has settled instead of a fixed 6 s: no new USB device for STICK_SETTLE_Q quarter seconds and
 # every usb-storage interface has its disk. A fixed 6 s cost every NVMe boot (and every persistent-stick boot, whose own
 # volume is GBOSSYS) ~5.7 s waiting for a stick that never comes. Still at most 6 s.
 usb_settled() {
@@ -58,19 +58,24 @@ usb_settled() {
   return 0
 }
 log "waiting for LABEL=GBOS (USB) or LABEL=GBOSSYS (NVMe) ..."
-STICK=; SYS=; n=0; usbn=; still=0
-for i in $(seq 1 60); do
+# Polled every 0.25 s once GBOSSYS is there (n and still count quarter seconds). With whole seconds and a 2 s settle the
+# check could fire at 3 s at the earliest, and a dock adding devices for ~1.5 s pushed it to 5 s (Latitude 7320 NVMe boot 16,
+# 36 USB devices). Settle: no new USB device for STICK_SETTLE_Q quarter seconds (default 6 = 1.5 s); still at most 6 s.
+STICK=; SYS=; n=0; usbn=; still=0; waited=0
+while [ $waited -lt 240 ]; do
   mdev -s
   STICK=$(findfs LABEL=GBOS 2>/dev/null)
   SYS=$(findfs LABEL=GBOSSYS 2>/dev/null)
   [ -n "$STICK" ] && break
   if [ -n "$SYS" ]; then
-    n=$((n+1)); [ $n -ge 6 ] && break
+    n=$((n+1)); [ $n -ge 24 ] && break
     _u=$(usb_settled) && _ok=1 || _ok=0
     if [ "$_u" = "$usbn" ]; then still=$((still+1)); else still=0; usbn=$_u; fi
-    [ $_ok = 1 ] && [ $still -ge ${STICK_SETTLE_S:-2} ] && { log "USB settled ($usbn devices, no GBOS stick) after $n s with GBOSSYS"; break; }
+    [ $_ok = 1 ] && [ $still -ge ${STICK_SETTLE_Q:-6} ] && { log "USB settled ($usbn devices, no GBOS stick) after $((n*250)) ms with GBOSSYS"; break; }
+    sleep 0.25; waited=$((waited+1))
+  else
+    sleep 1; waited=$((waited+4))   # before GBOSSYS shows up: whole seconds, 60 s in all as before
   fi
-  sleep 1
 done
 [ -n "$STICK$SYS" ] || fail "no GBOS (USB) or GBOSSYS (NVMe) volume after 60s (block devices: $(ls /sys/class/block | tr '\n' ' '))"
 mkdir -p /gbos
@@ -245,19 +250,33 @@ DATA=; META=
 # Find a data partition by ext4 label, else by GPT partition name (PARTNAME in sysfs) on the same disk as the system partition. A hand-made
 # or re-made partition (dual-boot users resize things in Windows/GParted) often keeps the GPT name but has no ext4 label; without this
 # fallback /data silently became tmpfs. Only a partition that already holds ext4 is used (checked by the mount below); nothing is formatted here.
+# Prints "DEVICE HOW". The system disk's own partitions come first, read directly (an ext4 label is 16 bytes at offset 1144, after the
+# magic EF53 at 1080): busybox findfs reads every block device, ~50 loop devices here, 0.37 s per call (NVMe boot 30: 0.74 s for
+# the data and metadata lookups). findfs over all devices stays as the fallback, except for GBOS_META when gbos/metadata.img exists
+# (dual boot: there is no such partition, the image is used). GBOS_SYSFS_ROOT=, GBOS_DEV_ROOT= and blk() are for tests.
+blk() { [ -b "$1" ]; }
+ext4_label() { [ "$(dd if="$1" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 53ef ] && dd if="$1" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000'; }
 find_part() {
-  _p=$(findfs LABEL=$1 2>/dev/null); [ -n "$_p" ] && { echo "$_p"; return; }
-  _pd=$(basename "$(readlink -f /sys/class/block/$(basename $DEV)/.. 2>/dev/null)" 2>/dev/null)
-  for _u in /sys/class/block/*/uevent; do
-    grep -qx "PARTNAME=$1" $_u 2>/dev/null || continue
-    _n=${_u%/uevent}; _n=${_n##*/}
-    [ "$(basename "$(readlink -f /sys/class/block/$_n/.. 2>/dev/null)" 2>/dev/null)" = "$_pd" ] && [ -b /dev/$_n ] && { echo /dev/$_n; return; }
-  done
+  _s=${GBOS_SYSFS_ROOT:-/sys}; _d=${GBOS_DEV_ROOT:-/dev}
+  _pd=$(basename "$(readlink -f $_s/class/block/$(basename $DEV)/.. 2>/dev/null)" 2>/dev/null)
+  if [ -n "$_pd" ]; then
+    for _q in $_s/class/block/$_pd/*/partition; do
+      [ -e "$_q" ] || continue; _n=${_q%/partition}; _n=${_n##*/}
+      blk $_d/$_n && [ "$(ext4_label $_d/$_n)" = "$1" ] && { echo "$_d/$_n label"; return; }
+    done
+    for _q in $_s/class/block/$_pd/*/partition; do
+      [ -e "$_q" ] || continue; _n=${_q%/partition}; _n=${_n##*/}
+      grep -qx "PARTNAME=$1" $_s/class/block/$_n/uevent 2>/dev/null && blk $_d/$_n && { echo "$_d/$_n GPT name"; return; }
+    done
+  fi
+  [ "$1" = GBOS_META ] && [ -f $G/metadata.img ] && return
+  _p=$(findfs LABEL=$1 2>/dev/null); [ -n "$_p" ] && echo "$_p label (other disk)"
 }
 if [ $FROM = nvme ]; then
   DATA=$(find_part GBOS_DATA); META=$(find_part GBOS_META)
-  [ -n "$DATA" ] && log "data partition: $DATA (label GBOS_DATA: $(findfs LABEL=GBOS_DATA 2>/dev/null || echo 'no, found by GPT name'))" \
+  [ -n "$DATA" ] && log "data partition: ${DATA%% *} (found by ${DATA#* })" \
     || log "data partition: none (no ext4 label GBOS_DATA and no GPT partition named GBOS_DATA on the system disk)"
+  DATA=${DATA%% *}; META=${META%% *}
   # A dual-boot install (installer mode 1) has no GBOS_META partition: /metadata is the 64 MB ext4 image gbos/metadata.img inside GBOSSYS.
   # loop12 is free in both layouts (0-5 and 7 are super.img, 8-11 the separate images, 6 the fake boot disk).
   if [ -n "$DATA" ] && [ -z "$META" ] && [ -f $G/metadata.img ]; then

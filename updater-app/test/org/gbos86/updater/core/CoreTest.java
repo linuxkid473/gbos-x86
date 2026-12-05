@@ -48,6 +48,25 @@ public class CoreTest {
                 && "build 16833189".equals(Feed.googleName("CL3B.260622.286.R2", 16833189))
                 && "CL3B.260622.286.R2".equals(Feed.googleName("CL3B.260622.286.R2", 0))
                 && "unknown".equals(Feed.googleName(null, 0)) && "unknown".equals(Feed.googleName("", 0)));
+        check("feed: no GBOS Update line = no number", f.number() == 0 && "update 4242".equals(f.label())
+                && "Update 4242".equals(f.title()) && "gbOS86 update 4242".equals(f.name()) && f.notes().size() == 1);
+        {   // main-repository numbering: the first note "GBOS Update #N" names the update and is not shown as a note
+            StringBuilder nb = new StringBuilder(); int n = 0; boolean put = false;
+            for (String l : new String(read("feed.good"), "US-ASCII").split("\n")) {
+                if (l.startsWith("end ") || l.startsWith("rsa3072-sha256 ")) continue;
+                if (!put && l.startsWith("note ")) { nb.append("note GBOS Update #7\n"); n++; put = true; }
+                nb.append(l).append('\n'); n++;
+            }
+            Feed g = Feed.parse(nb.append("end ").append(n).append('\n').toString());
+            check("feed: GBOS Update #7 from the first note", g.number() == 7 && "GBOS Update #7".equals(g.label())
+                    && "GBOS Update #7".equals(g.title()) && "GBOS Update #7".equals(g.name()));
+            check("feed: the number line is not listed as a note", g.notes().size() == 1 && g.notes().get(0).equals(f.notes().get(0))
+                    && g.notes.size() == 2);
+            check("feed: only an exact first note counts", Feed.numberOf("GBOS Update #0") == 0 && Feed.numberOf("GBOS Update #12 fix") == 0
+                    && Feed.numberOf("gbos update #3") == 0 && Feed.numberOf("GBOS Update #12") == 12 && Feed.numberOf(null) == 0);
+            check("label: installed seq with a remembered number", "GBOS Update #3".equals(Feed.name(202612051200L, 3))
+                    && "gbOS86 update 202612051200".equals(Feed.name(202612051200L, 0)));
+        }
         throwsWith("feed: a malformed google_version is refused", "google_version", () -> Feed.parseSigned(read("feed.badversion"), mod));
         throwsWith("feed: another key is refused", "signature", () -> Feed.parseSigned(read("feed.good"), other));
         byte[] t = read("feed.good");

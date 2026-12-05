@@ -18,6 +18,15 @@
 #   GBOS_CFG_SET="CAMERA_LIBCAMERA=both DEBUG_LOGS=1" sets gbos.cfg keys in this image only (applied last).
 #   GBOS_OPEN_ALPHA_CFG="THERMAL_HAL=1": the Open-Source Reimplementation (Alpha) keys, set by build.sh --open-source-alpha.
 #   GBOS_USB_SOURCE=/path/to/usb uses a separately staged USB payload tree.
+#   GBOS_PARTS=/path/to/parts takes Google's partition images from there instead of lapis/parts (it must be the build
+#     lapis/BUILD names: the build log prints super.layout's system_a sectors; R5 16693588 = 2219184, R4 = 2219136).
+#   --model latitude-7320 (or GBOS_MODEL=latitude-7320): a Dell Latitude 7320 Detachable image. Adds what that laptop
+#     runs and no other image gets: the camera bridge and fingerprint (GBOS_IPU6_CAMERA_BRIDGE=1), the screen-rotation
+#     sensor HAL (GBOS_SENSOR_PAYLOAD, default build/sensor-hal-inputs/out/), Intel's IPU6 camera HAL in gbos/ipu6hal/
+#     (root.tgz from GBOS_IPU6HAL_PACK, default build/ipu6hal-pack/ = tools/ipu6hal/build_pack.sh), the camera
+#     calibration (usb/camera/) and its gbos.cfg camera settings (GBOS_CFG_SET still wins). Stops if any part is missing.
+#     The proprietary parts (calibration, Intel HAL root) are never in git: they come from this computer's build/ and usb/.
+#     Without --model the image is the generic one: none of these parts, so other laptops are unaffected.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/dist"
@@ -33,6 +42,8 @@ while [ $# -gt 0 ]; do
     --data-size=*) DATA_GB="${1#*=}";;
     --data-size) shift; DATA_GB="$1";;
     -a|--auto|--host) AUTO_TAILOR=1;;
+    --model=*) GBOS_MODEL="${1#*=}";;
+    --model) shift; GBOS_MODEL="$1";;
     standard|looper|loopback)
       case "$1" in loopback) BUILD_TYPE="looper";; *) BUILD_TYPE="$1";; esac
       ;;
@@ -49,7 +60,36 @@ case "$BUILD_TYPE" in
 esac
 
 U=${GBOS_USB_SOURCE:-$ROOT/usb}
-P=$ROOT/lapis/parts
+P=${GBOS_PARTS:-$ROOT/lapis/parts}
+# build/ (ignored by git) lives in the main checkout, also when this runs from a git worktree.
+MAIN=$ROOT
+_gcd=$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null) && MAIN=$(cd "$ROOT" && cd "$_gcd/.." && pwd)
+
+# Model presets (see Usage). Each part is checked before anything is built.
+L7320_SENSOR_LIB=android.hardware.sensors@2.1-trogdor-subhal.so
+L7320_CFG="CAMERA_LIBCAMERA=both CAMERA_IDLE_STOP=15 CAMERA_INTEL_HAL=both CAMERA_INTEL_ENHANCE_FRONT=40,20"
+case "${GBOS_MODEL:-}" in
+  ''|generic) GBOS_MODEL= ;;
+  latitude-7320|latitude7320|7320)
+    GBOS_MODEL=latitude-7320
+    GBOS_IPU6_CAMERA_BRIDGE=1
+    GBOS_SENSOR_PAYLOAD=${GBOS_SENSOR_PAYLOAD:-$MAIN/build/sensor-hal-inputs/out/$L7320_SENSOR_LIB}
+    GBOS_IPU6HAL_PACK=${GBOS_IPU6HAL_PACK:-$MAIN/build/ipu6hal-pack}
+    _miss=
+    [ -s "$GBOS_SENSOR_PAYLOAD" ] ||
+      _miss="$_miss\n  rotation sensor HAL $GBOS_SENSOR_PAYLOAD (sensors/trogdor/image_payload.sh build-docker; GBOS_SENSOR_PAYLOAD=FILE)"
+    [ -s "$GBOS_IPU6HAL_PACK/root.tgz" ] ||
+      _miss="$_miss\n  Intel IPU6 HAL $GBOS_IPU6HAL_PACK/root.tgz (tools/ipu6hal/build_pack.sh; GBOS_IPU6HAL_PACK=DIR)"
+    [ -s "$U/kmod/intel-ipu6-psys.ko" ] || _miss="$_miss\n  $U/kmod/intel-ipu6-psys.ko (tools/build_ipu6_psys.sh)"
+    for _c in ov5678_ccm.txt ov5678_lsc.txt ov8856_ccm.txt ov8856_lsc.txt; do
+      [ -s "$U/camera/$_c" ] || _miss="$_miss\n  camera calibration $U/camera/$_c (tools/extract_aiqb_ccm.py)"
+    done
+    if [ -n "$_miss" ]; then
+      printf "latitude-7320 image: missing parts, nothing built:$_miss\n" >&2; exit 1
+    fi
+    ;;
+  *) echo "unknown --model '$GBOS_MODEL' (known: latitude-7320)" >&2; exit 1 ;;
+esac
 # The IPU6 camera payload is needed only for a Latitude 7320 camera bridge image (GBOS_IPU6_CAMERA_BRIDGE=1, as below); other images
 # built from the release kernel, modules (r5) and firmware (r4) have no IPU6 parts and must not stop here (issue 65).
 [ "${GBOS_IPU6_CAMERA_BRIDGE:-0}" != 1 ] || (
@@ -86,15 +126,29 @@ else
     system_a="$P/system_a.img" vendor_a="$P/vendor_a.img" product_a="$P/product_a.img" \
     system_ext_a="$P/system_ext_a.img" system_dlkm_a="$P/system_dlkm_a.img" vendor_dlkm_a="$P/vendor_dlkm_a.img"
 fi
+echo "   Google system: $(grep -m1 '^VERSION=' "$ROOT/lapis/BUILD" 2>/dev/null) expected; super.layout $(grep -m1 '^system_a ' "$STAGE/gbos/gbos/super.layout")"
 
 # 2. Everything else stage0/hook/install expect on the stick
 echo "== assembling files ($BUILD_TYPE mode)"
 cp "$U/out/BOOTX64.EFI" "$STAGE/efi/EFI/BOOT/BOOTX64.EFI"
 cp "$U/out/BOOTX64.EFI" "$STAGE/gbos/EFI/BOOT/BOOTX64.EFI"
 G="$STAGE/gbos/gbos"
-for f in hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh mask_vendor_modules.sh install.sh apex_patch.sh gbos.cfg crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp gbos_thermal_hal sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk Add-gbOS-to-Windows-BootMenu.bat; do
+for f in hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh sleepdiag.sh mask_vendor_modules.sh install.sh apex_patch.sh gbos.cfg crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp gbos_thermal_hal sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk apps_install.sh phonehub_fix.sh phonehub-tool.jar ror_clear.sh Add-gbOS-to-Windows-BootMenu.bat; do
   [ -f "$U/$f" ] && cp "$U/$f" "$G/$f"
 done
+# the tagged gbos.cfg as shipped, for the Updater app's boot options (copied before the image-only edits of gbos.cfg below)
+cp "$U/gbos.cfg" "$G/gbos.cfg.default"
+# The Updater app decides which GitHub feed every laptop on this image updates from: say which one (release.sh step 3b
+# refuses a wrong one for releases; an image only warns, so test images still build).
+_rel_repo=$(sed -n 's/^REPO=//p' "$ROOT/tools/release.conf" 2>/dev/null | head -n 1)
+if [ ! -s "$G/gbos86-updater.apk" ]; then echo "   updater app: not included (no $U/gbos86-updater.apk)"
+elif ! _st=$(python3 -I "$ROOT/tools/apk_stamp.py" "$G/gbos86-updater.apk" 2>/dev/null); then
+  echo "   WARNING: updater app has no build stamp (an old build; its feed is unknown): rebuild it with REPO=$_rel_repo updater-app/build.sh" >&2
+else
+  _ar=$(echo "$_st" | sed -n 's/.*repo=\([^ ]*\).*/\1/p')
+  if [ "$_ar" = "$_rel_repo" ]; then echo "   updater app: checks github.com/$_ar"
+  else echo "   WARNING: updater app checks github.com/$_ar for updates, not $_rel_repo (a lab or fork build)" >&2; fi
+fi
 if [ -n "${GBOS_SENSOR_PAYLOAD:-}" ]; then
   sh "$ROOT/sensors/trogdor/image_payload.sh" stage "$GBOS_SENSOR_PAYLOAD" "$G"
 fi
@@ -102,10 +156,14 @@ fi
 for d in firmware patched audio installer kmod modules surface ksu thermal display; do cp -R "$U/$d" "$G/$d"; done
 # Stage0 screen reader (Speakup + espeakup, usb/a11y/, filled by tools/fetch_a11y_tools.sh): only used when booting the stick.
 [ -d "$U/a11y/bin" ] && cp -R "$U/a11y" "$G/a11y"
+# Bundled third-party APKs (usb/apps/*.apk, installed by hook.sh at boot_completed): optional.
+if [ -d "$U/apps" ]; then cp -R "$U/apps" "$G/apps"; echo "   bundled apps included ($(ls "$U/apps"/*.apk 2>/dev/null | wc -l | tr -d ' ') apk)"; fi
 # Camera calibration (colour matrices and lens shading extracted from the Windows tuning files with
 # tools/extract_aiqb_ccm.py): proprietary, so never in git. Put it in usb/camera/ (gitignored) to include it;
 # without it both cameras work, with generic colour.
-if [ -d "$U/camera" ]; then cp -R "$U/camera" "$G/camera"; echo "   camera calibration: included ($(ls "$U/camera" | wc -l | tr -d ' ') files)"
+# Only the Latitude 7320's sensors (OV5678, OV8856) use it, so only --model latitude-7320 images carry it.
+if [ "$GBOS_MODEL" != latitude-7320 ]; then echo "   camera calibration: not included (only in --model latitude-7320 images)"
+elif [ -d "$U/camera" ]; then cp -R "$U/camera" "$G/camera"; echo "   camera calibration: included ($(ls "$U/camera" | wc -l | tr -d ' ') files)"
 else echo "   camera calibration: not included (no usb/camera/; generic camera colour)"; fi
 # Ensure both '+' and non-'+' versions exist on the FAT32 image filesystem
 for _m in "$G/modules/lib/modules/"*-gbos-whl+; do
@@ -210,6 +268,18 @@ gbos_image_cfg_set() {
     echo "   gbos.cfg: ${_k}=${_v} (GBOS_CFG_SET)"
   done
 }
+if [ "$GBOS_MODEL" = latitude-7320 ]; then
+  # gbos/ipu6hal/ as on the laptop: the wrapper and PSYS module from this tree, Intel's root from the pack.
+  mkdir -p "$G/ipu6hal"
+  cp "$GBOS_IPU6HAL_PACK/root.tgz" "$G/ipu6hal/root.tgz"
+  cp "$ROOT/tools/ipu6hal/ipu6hal-camera.sh" "$G/ipu6hal/ipu6hal-camera.sh"
+  cp "$U/kmod/intel-ipu6-psys.ko" "$G/ipu6hal/intel-ipu6-psys.ko"
+  [ ! -s "$GBOS_IPU6HAL_PACK/intel-ipu6-psys.ko.kernel" ] ||
+    cp "$GBOS_IPU6HAL_PACK/intel-ipu6-psys.ko.kernel" "$G/ipu6hal/intel-ipu6-psys.ko.kernel"
+  echo "   latitude-7320: ipu6hal/ ($(ls "$G/ipu6hal" | tr '\n' ' ')), sensors/$L7320_SENSOR_LIB, camera/ calibration"
+  # shellcheck disable=SC2086
+  gbos_image_cfg_set "$G/gbos.cfg" $L7320_CFG
+fi
 # shellcheck disable=SC2086
 [ -z "${GBOS_CFG_SET:-}" ] || gbos_image_cfg_set "$G/gbos.cfg" $GBOS_CFG_SET
 # Open-Source Reimplementation (Alpha), from build.sh --open-source-alpha: turns on the open modules, whose binaries must be on the stick.
