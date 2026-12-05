@@ -5,7 +5,7 @@ status: works | partial | pending | no
 """
 from html import escape
 
-UPDATED = '2026-11-27'
+UPDATED = '2026-11-29'
 
 STATUS = {'works': 'Works', 'partial': 'Partly works', 'pending': 'Fix pending', 'no': 'Does not work'}
 
@@ -98,6 +98,14 @@ LAPTOPS = [
          broken='',
          notes='Live USB. The touchscreen needs the <code>mei_me</code> Ice Lake iTouch id from #89 (tested with kernel #68); with kernel #66 everything else worked '
                'and the touchscreen did not react. No ANR or crash. Sleep and the pen were not tested.'),
+    dict(name='Lenovo ThinkPad X380 Yoga (20LH)', cpu='Core i5-8250U (Kaby Lake R), UHD 620', status='works',
+         works='Display (i915, 1920x1080), Wacom touchscreen, Wi-Fi (Intel 8265) and Bluetooth, sound (Conexant, generic HDA driver), keyboard, '
+               'Elan touchpad with two-finger scrolling and the TrackPoint, Wacom pen, camera (USB, uvcvideo 04f2:b614), battery, sleep and wake; '
+               'tablet mode: on-screen keyboard (Googlebook) and touchpad/TrackPoint switched off while folded (thinkpad_acpi tablet switch)',
+         broken='Auto-rotate: the ISH accelerometer/gyro work in the kernel, but the sensor HAL does not pass them to Android. Fingerprint reader (Validity 138a:009d): no driver',
+         notes='Live USB, BIOS 1.35, kernel #70. Two-finger scrolling needs <code>MOUSE_PS2_ELANTECH</code> (#101): without it the pad is a plain '
+               'PS/2 mouse (pointer only). Switching the touchpad off in tablet mode needs the tablet-mode helper from #100. '
+               'The LTE modem (Fibocom L830, cdc_mbim) was not tested.'),
     dict(name='Dell Latitude 3380', cpu='Core i5-7200U (Kaby Lake), 8 GB DDR4, 256 GB SSD', status='partial',
          works='Wi-Fi, sound, touchpad, keyboard, brightness, display, webcam (installed)',
          broken='Bluetooth',
