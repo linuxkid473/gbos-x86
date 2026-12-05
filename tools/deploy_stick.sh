@@ -22,7 +22,7 @@ put() {  # put SRC DST(relative to gbos/): copy when different (DRY=1: only list
     [ "${DRY:-0}" = 1 ] && { echo "$2" >> "$CHANGED"; return 0; }
     mkdir -p "$(dirname "$G/$2")"
     printf '  %s\n' "$2"
-    dd if="$1" of="$G/$2.part" bs=1m 2>/dev/null && mv -f "$G/$2.part" "$G/$2"
+    dd if="$1" of="$G/$2.part" bs=1048576 2>/dev/null && mv -f "$G/$2.part" "$G/$2"
     echo "$2" >> "$CHANGED"
   fi
 }
