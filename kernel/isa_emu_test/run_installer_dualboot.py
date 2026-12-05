@@ -227,7 +227,7 @@ windows_intact(nvme, 'after install')
 if parts and names[2:] == ['GBOSSYS', 'GBOS_DATA']:
     d = {p[0]: p for p in parts}
     off = lambda n: d[n][1] * 512
-    check(d['GBOSSYS'][2] * 512 == 8 * GIB, f'GBOSSYS is 8 GiB ({d["GBOSSYS"][2] * 512 // MIB} MiB)')
+    check(d['GBOSSYS'][2] * 512 == 12 * GIB, f'GBOSSYS is 12 GiB ({d["GBOSSYS"][2] * 512 // MIB} MiB)')
     check(d['GBOS_DATA'][2] * 512 > 15 * GIB, f'GBOS_DATA took the rest of the free space ({d["GBOS_DATA"][2] * 512 // MIB} MiB)')
     e = d['EFI system partition']
     out = work / 'k.efi'; out.unlink(missing_ok=True)

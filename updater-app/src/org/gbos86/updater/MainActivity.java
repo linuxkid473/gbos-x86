@@ -523,7 +523,7 @@ public class MainActivity extends Activity {
         laptopView.setText(sb.toString());
         String v = Updater.installedGoogleVersion(i);
         googleTitle.setText("Googlebook OS " + Feed.googleName(v, i.googleBuild));
-        googleDetail.setText((v != null ? v + " • " : "") + "Google build " + (i.googleBuild > 0 ? i.googleBuild : "unknown"));
+        googleDetail.setText(v != null ? "Version " + v : "Version unknown");
     }
 
     /** The Googlebook OS card: is a newer Google build published (inside a gbOS86 update), and can it be downloaded from Google? */
@@ -537,12 +537,12 @@ public class MainActivity extends Activity {
         String name = Feed.googleName(f.googleVersion, f.googleBuild);
         if (d.kind == Updater.Kind.AVAILABLE && d.needsSuper) {
             long git = d.asset == null ? 0 : d.asset.size, google = f.googleSuper.bytes * 2;
-            googleStatus.setText("Googlebook OS " + name + " is available (" + (f.googleVersion != null ? f.googleVersion + ", " : "")
-                    + "Google build " + f.googleBuild + "), with gbOS86 update " + f.seq + ". Download: about " + Util.size(google)
+            googleStatus.setText("Googlebook OS " + name + " is available" + (f.googleVersion != null ? " (version " + f.googleVersion + ")" : "")
+                    + ", with gbOS86 update " + f.seq + ". Download: about " + Util.size(google)
                     + " from Google and " + Util.size(git) + " from GitHub. It is installed at the next restart; apps and data are kept.");
             googleInstallButton.setText("Download " + name + " and install");
         } else {
-            googleStatus.setText("Googlebook OS " + name + " (Google build " + f.googleBuild + ") is published. " + d.message);
+            googleStatus.setText("Googlebook OS " + name + " is published. " + d.message);
         }
     }
 

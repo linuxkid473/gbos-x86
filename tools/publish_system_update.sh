@@ -88,7 +88,7 @@ else
     && echo "note: you have uncommitted changes under usb/; they are NOT published (the set is commit $COMMIT exactly)" >&2
 fi
 GBUILD=$(sed -n 's/^BUILD_ID=//p' "$BUILDFILE" 2>/dev/null | head -n 1)
-# the build's name (e.g. CL3B.260622.276.R5): the app shows "Googlebook OS R5" instead of a bare build number
+# the build's version (e.g. CL3B.260622.286.R2): the app shows it next to "Googlebook OS build N" (not the .R suffix: Google restarts it per branch)
 GVERSION=$(sed -n 's/^VERSION=//p' "$BUILDFILE" 2>/dev/null | head -n 1 | grep -E '^[A-Z0-9][A-Z0-9.]{0,39}$' || true)
 [ -n "$GURL" ] || GURL=$(sed -n 's/^URL=//p' "$BUILDFILE" 2>/dev/null | head -n 1)
 

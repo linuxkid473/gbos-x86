@@ -45,16 +45,13 @@ public final class Feed {
     public Asset asset(String kind) { return assets.get(kind); }
 
     /**
-     * A Google build as people name it: "R5" from a version like CL3B.260622.276.R5, else the version, else "build N".
-     * Display only (the version comes from the signed feed or from the running system's ro.build.id).
+     * A Google build as the app names it: "build N" (the build number only grows), else the version, else "unknown".
+     * Not the version's ".R5"-style suffix: Google restarts it on each new branch (.276.R5 was followed by .286.R2), so a newer
+     * build could look older. Display only (the version comes from the signed feed or from the running system's ro.build.id).
      */
     public static String googleName(String version, long build) {
-        if (version != null) {
-            Matcher m = Pattern.compile(".*\\.(R[0-9]{1,3})").matcher(version);
-            if (m.matches()) return m.group(1);
-            if (!version.isEmpty()) return version;
-        }
-        return build > 0 ? "build " + build : "unknown";
+        if (build > 0) return "build " + build;
+        return version != null && !version.isEmpty() ? version : "unknown";
     }
     public String assetUrl(Asset a) { return url + a.file; }
     public boolean canRebuildSuper() { return googleZip != null && googleSuper != null && !googleParts.isEmpty(); }
