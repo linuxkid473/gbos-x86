@@ -19,6 +19,11 @@ $HOSTCC -std=c11 -O2 -Wall -Wextra -Werror -I"$ROOT/fingerprint" \
 "$W/goodix_sim_test" | grep -q '^GOODIX_SIM_TEST_PASS$' \
   && ok "simulated sensor: stale-template cleanup policy, duplicate handling, cancel recovery" \
   || bad "Goodix simulated-sensor tests"
+$HOSTCC -std=c11 -O2 -Wall -Wextra -Werror -I"$ROOT/fingerprint" \
+  -o "$W/focaltech_test" "$ROOT/fingerprint/focaltech_test.c"
+"$W/focaltech_test" | grep -q '^FOCALTECH_UNIT_TEST_PASS$' \
+  && ok "FocalTech packet, descriptor, and template-table tests" \
+  || bad "FocalTech unit tests"
 
 sh -n "$ROOT/usb/hook.sh" "$ROOT/usb/install.sh" "$ROOT/fingerprint/build.sh" \
   "$ROOT/fingerprint/build_image.sh" \
@@ -104,6 +109,14 @@ grep -q '"--no-gbos-install"' "$ROOT/fingerprint/gbos_fp.c" &&
 printf '6383\n' > "$W/usb/1-1/idProduct"
 [ -z "$(run_service 1)" ] && ok "unmatched USB product does not start HAL" || bad "USB product scoping"
 
+printf '2808\n' > "$W/usb/1-1/idVendor"
+printf 'a99a\n' > "$W/usb/1-1/idProduct"
+printf '%s\n' "$(run_service 1)" | grep -q 'service gbos_fp /postinstall/gbos/gbos_fp' \
+  && ok "FocalTech 2808:a99a starts HAL" || bad "FocalTech service selection"
+printf 'a999\n' > "$W/usb/1-1/idProduct"
+[ -z "$(run_service 1)" ] && ok "unmatched FocalTech product does not start HAL" || bad "FocalTech USB product scoping"
+
+printf '27c6\n' > "$W/usb/1-1/idVendor"
 printf '6384\n' > "$W/usb/1-1/idProduct"
 mv "$W/gbos/gbos_fp" "$W/gbos/gbos_fp.missing"
 [ -z "$(run_service 1)" ] && ok "missing HAL binary does not start service" || bad "missing binary handling"

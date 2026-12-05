@@ -1524,7 +1524,8 @@ int main(int argc, char **argv, char **envp)
 		     probe_result);
 		return 1;
 	}
-	snprintf(hw_version, sizeof(hw_version), "27c6:%04x", dev.pid);
+	snprintf(hw_version, sizeof(hw_version), "%04x:%04x",
+		 dev.is_focaltech ? FT_VID : GOODIX_VID, dev.pid);
 	snprintf(fw_version, sizeof(fw_version), "%.8s", dev.fw_version);
 	serial[0] = 0;
 	goodix_close(&dev);
