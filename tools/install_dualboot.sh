@@ -245,6 +245,16 @@ if [ "${GBOS_IPU6_CAMERA_BRIDGE:-0}" = 1 ]; then
   else printf '\nCAMERA_BRIDGE=1\n' >> "$MNT_SYS/gbos/gbos.cfg"; fi
 fi
 
+# Open-Source Reimplementation (Alpha), from build.sh --open-source-alpha: "KEY=1 ..." gbos.cfg keys for this install only.
+for _kv in ${GBOS_OPEN_ALPHA_CFG:-}; do
+  _k=${_kv%%=*}; _v=${_kv#*=}
+  case "$_k" in ''|*[!A-Z0-9_]*) die "GBOS_OPEN_ALPHA_CFG: bad key '$_k'";; esac
+  case "$_v" in ''|*[!A-Za-z0-9]*) die "GBOS_OPEN_ALPHA_CFG: bad value for $_k";; esac
+  if grep -q "^${_k}=" "$MNT_SYS/gbos/gbos.cfg"; then sed -i "s/^${_k}=.*/${_k}=${_v}/" "$MNT_SYS/gbos/gbos.cfg"
+  else printf '\n%s=%s\n' "$_k" "$_v" >> "$MNT_SYS/gbos/gbos.cfg"; fi
+  say "gbos.cfg: ${_k}=${_v} (Open-Source Reimplementation, Alpha)"
+done
+
 # Apply hardware auto-tailoring if enabled
 if [ "$AUTO_TAILOR" = 1 ]; then
   if [ -f "$ROOT/tools/detect_hardware.sh" ]; then

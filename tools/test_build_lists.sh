@@ -38,7 +38,7 @@ check tools/deploy_stick.sh "super.img super.layout bootdisk.img firmware module
 # inputs when present (usb/gbos.cfg keeps CAMERA_BRIDGE=0 on purpose), for the USB image and the dual-boot install.
 grep -q 'GBOS_IPU6_CAMERA_BRIDGE=${GBOS_IPU6_CAMERA_BRIDGE:-1}' "$ROOT/build.sh" || { echo "FAIL: build.sh does not turn the cameras on by default"; fail=1; }
 grep -q 'build/sensor-hal-inputs/INPUTS' "$ROOT/build.sh" || { echo "FAIL: build.sh does not use the prepared sensor inputs"; fail=1; }
-grep -q 'GBOS_IPU6_CAMERA_BRIDGE="$GBOS_IPU6_CAMERA_BRIDGE" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/install_dualboot.sh' "$ROOT/build.sh" || { echo "FAIL: build.sh --dualboot drops the camera/sensor settings"; fail=1; }
+grep -q 'GBOS_IPU6_CAMERA_BRIDGE="$GBOS_IPU6_CAMERA_BRIDGE" GBOS_OPEN_ALPHA_CFG="$OPEN_ALPHA_CFG" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/install_dualboot.sh' "$ROOT/build.sh" || { echo "FAIL: build.sh --dualboot drops the camera/sensor settings"; fail=1; }
 grep -q 'image_payload.sh" stage "$GBOS_SENSOR_PAYLOAD"' "$ROOT/tools/install_dualboot.sh" || { echo "FAIL: install_dualboot.sh does not stage the sensor sub-HAL"; fail=1; }
 grep -q 'CAMERA_BRIDGE=1' "$ROOT/tools/install_dualboot.sh" || { echo "FAIL: install_dualboot.sh cannot turn the cameras on"; fail=1; }
 grep -q '"$U/camera"' "$ROOT/tools/make_gbos86_image.sh" || { echo "FAIL: make_gbos86_image.sh does not include usb/camera/"; fail=1; }
@@ -54,5 +54,20 @@ for bad in 'lower=1' 'NOVALUE' 'MODE=a;b' 'MODE=$(x)' 'MODE=a/b'; do
   ( . "$T/cfgset.sh"; gbos_image_cfg_set "$T/img.cfg" "$bad" ) >/dev/null 2>&1 && { echo "FAIL: gbos_image_cfg_set accepted '$bad'"; fail=1; }
 done
 grep -q 'gbos_image_cfg_set "$G/gbos.cfg" $GBOS_CFG_SET' "$ROOT/tools/make_gbos86_image.sh" || { echo "FAIL: make_gbos86_image.sh does not apply GBOS_CFG_SET"; fail=1; }
+# Open-Source Reimplementation (Alpha): off unless asked; one key list shared by the image and the dual-boot installer.
+grep -q -- '--open-source-alpha' "$ROOT/build.sh" && grep -q 'GBOS_OPEN_SOURCE_ALPHA' "$ROOT/build.sh" || { echo "FAIL: build.sh has no Open-Source (Alpha) option"; fail=1; }
+grep -q '^OPEN_ALPHA=${GBOS_OPEN_SOURCE_ALPHA:-}$' "$ROOT/build.sh" || { echo "FAIL: build.sh does not default the Alpha option to undecided"; fail=1; }
+grep -q '\[ "$OPEN_ALPHA" = 1 \] && OPEN_ALPHA_CFG="THERMAL_HAL=1"' "$ROOT/build.sh" || { echo "FAIL: Alpha option no longer maps to THERMAL_HAL=1 only when on"; fail=1; }
+grep -q 'GBOS_OPEN_ALPHA_CFG="$OPEN_ALPHA_CFG" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/make_gbos86_image.sh' "$ROOT/build.sh" || { echo "FAIL: build.sh does not pass the Alpha keys to the image build"; fail=1; }
+grep -q 'gbos_image_cfg_set "$G/gbos.cfg" $GBOS_OPEN_ALPHA_CFG' "$ROOT/tools/make_gbos86_image.sh" || { echo "FAIL: make_gbos86_image.sh does not apply the Alpha keys"; fail=1; }
+grep -q 'GBOS_OPEN_ALPHA_CFG' "$ROOT/tools/install_dualboot.sh" || { echo "FAIL: install_dualboot.sh does not apply the Alpha keys"; fail=1; }
+grep -q '^THERMAL_HAL=0$' "$ROOT/usb/gbos.cfg" || { echo "FAIL: usb/gbos.cfg must keep THERMAL_HAL=0 (the Alpha option sets it per image)"; fail=1; }
+# the image-only setting really flips the key in a staged copy and leaves the source alone
+cp "$ROOT/usb/gbos.cfg" "$T/alpha.cfg"
+( . "$T/cfgset.sh"; gbos_image_cfg_set "$T/alpha.cfg" THERMAL_HAL=1 ) >/dev/null 2>&1 && grep -qx 'THERMAL_HAL=1' "$T/alpha.cfg" && grep -qx 'THERMAL_HAL=0' "$ROOT/usb/gbos.cfg" ||
+  { echo "FAIL: THERMAL_HAL=1 cannot be set per image"; fail=1; }
+# nothing asked -> nothing changes: --dry-run without the flag says off, with it says on
+( cd "$ROOT" && ./build.sh --dry-run --standard 2>&1 | grep -q 'Alpha): off' ) || { echo "FAIL: build.sh --dry-run does not say the Alpha option is off by default"; fail=1; }
+( cd "$ROOT" && ./build.sh --dry-run --standard --open-source-alpha 2>&1 | grep -q 'Alpha): on (THERMAL_HAL=1' ) || { echo "FAIL: build.sh --open-source-alpha is not shown as on"; fail=1; }
 [ $fail = 0 ] && echo "test_build_lists: PASS"
 exit $fail
