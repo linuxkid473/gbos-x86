@@ -15,6 +15,8 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -22,8 +24,15 @@
 #include "binder_platform.h"
 #include "zones.h"
 
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+// GBOS_THERMAL_TRACE=1 in the environment also prints every log line (and the steps of main) to stderr, for the
+// QEMU test where there is no logd to read them from.
+static bool Trace() {
+    static const bool on = getenv("GBOS_THERMAL_TRACE") != nullptr;
+    return on;
+}
+#define LOGI(...) do { __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__); if (Trace()) { fprintf(stderr, "hal: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
+#define LOGE(...) do { __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__); if (Trace()) { fprintf(stderr, "hal ERROR: " __VA_ARGS__); fputc('\n', stderr); } } while (0)
+#define STEP(msg) do { if (Trace()) fprintf(stderr, "hal step: %s\n", msg); } while (0)
 
 namespace aidl::android::hardware::thermal {
 namespace {
@@ -253,6 +262,8 @@ class Thermal : public BnThermal {
 int main(int argc, char** argv) {
     const std::string root = argc > 1 ? argv[1] : "/sys/class/thermal";  // argv[1]: a fake tree, for tests
 
+    if (Trace()) __android_log_set_logger(__android_log_stderr_logger);  // libbinder's own log lines too
+    STEP("start");
     auto zones = gbos_thermal::ReadZones(root);
     auto cdevs = gbos_thermal::ReadCooling(root);
     if (zones.empty()) {
@@ -270,13 +281,17 @@ int main(int argc, char** argv) {
         return 1;
     }
     ABinderProcess_setThreadPoolMaxThreadCount(0);
+    STEP("making the service");
     auto thermal = ndk::SharedRefBase::make<aidl::android::hardware::thermal::Thermal>(root);
+    STEP("registering with servicemanager");
     const std::string instance =
             std::string(aidl::android::hardware::thermal::IThermal::descriptor) + "/default";
-    if (AServiceManager_addService(thermal->asBinder().get(), instance.c_str()) != STATUS_OK) {
-        LOGE("cannot register %s", instance.c_str());
+    binder_exception_t added = AServiceManager_addService(thermal->asBinder().get(), instance.c_str());
+    if (added != STATUS_OK) {
+        LOGE("cannot register %s (%d)", instance.c_str(), added);
         return 1;
     }
+    STEP("registered, serving");
     ABinderProcess_joinThreadPool();
     return 1;  // joinThreadPool does not return
 }

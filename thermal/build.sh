@@ -33,6 +33,11 @@ for f in zones thermal_hal; do
   $CXX -Wall -Wextra -Werror -I"$OUT/gen/include" -I. -c "$f.cpp" -o "$OUT/obj/$f.o"
 done
 $CXX -pie -static-libstdc++ -Wl,-z,now -Wl,--no-undefined -o "$OUT/gbos_thermal_hal" "$OUT"/obj/*.o -lbinder_ndk -llog
+# Test client for qemu_test.sh (not shipped): calls the service over Binder and prints what it answers.
+$CXX -Wall -Wextra -Werror -I"$OUT/gen/include" -I. -c test_client.cpp -o "$OUT/test_client.o"
+$CXX -pie -static-libstdc++ -Wl,-z,now -o "$OUT/thermal_test_client" "$OUT/test_client.o" \
+  $(ls "$OUT"/obj/gen_*.o) -lbinder_ndk -llog
+$BIN/x86_64-linux-android$API-clang -O2 -fPIE -pie -Wall -Wextra -Werror test_props.c -o "$OUT/thermal_test_props"
 $BIN/llvm-strip --strip-unneeded "$OUT/gbos_thermal_hal"
 cp "$OUT/gbos_thermal_hal" /work/usb/gbos_thermal_hal
 $BIN/llvm-readelf -d /work/usb/gbos_thermal_hal | grep -E 'NEEDED|FLAGS'

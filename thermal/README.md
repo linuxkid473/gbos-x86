@@ -19,6 +19,7 @@ served by a 10 s poll that runs only while a client is registered.
 | `aidl/` | AOSP's frozen thermal AIDL, version 3 (Apache-2.0, unmodified) and its `.hash` |
 | `fetch_ndk.sh` | downloads the NDK r27d (about 660 MB), checks the SHA-1, unpacks into `~/Android/ndk` |
 | `build.sh` | builds `usb/gbos_thermal_hal` in the `gbos-android-build` Docker image (NDK + the SDK's `aidl` compiler) |
+| `qemu_test.sh`, `qemu_init.sh`, `test_client.cpp`, `test_props.c` | QEMU smoke test of the real Binder service with Google's system/vendor images (local only, `lapis/parts`): boots the repo kernel, runs Android's servicemanager + this HAL in a chroot, calls IThermal over Binder. Several minutes the first time (emulated x86), under a minute after |
 | `test.sh`, `test_zones.cpp` | host test of `zones.cpp` against fake `/sys/class/thermal` trees (any C++17 compiler) |
 
 How the hook wires it (`usb/hook.sh`, `gbos_thermal_hal_select` / `gbos_thermal_hal_hide_google`): a `gbos_thermal_hal` service
