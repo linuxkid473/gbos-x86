@@ -455,6 +455,49 @@ chk "volmax PCH copy: Master 127"          "$W/pchcp/mixer_paths.xml" '<ctl name
 cp "$TPL/mixer_paths.xml" $W/pchcp/
 sh "$ROOT/usb/audio/volmax.sh" $W/nonexistent $W/pchcp/mixer_paths.xml >/dev/null && bad "volmax: exit 0 without codec files" || ok "volmax: exit 1 without codec files"
 cmp -s "$W/pchcp/mixer_paths.xml" "$TPL/mixer_paths.xml" && ok "volmax: file untouched without codec files" || bad "volmax: file changed without codec files"
+# Values per channel (Panasonic FZ-G2, ALC295 with one speaker pin, no headphone): "Master" is the speaker's own stereo amp, so dras
+# rejects the template's one-value Master Volume ("expect 2 values but only 1 specified") and it stays at 0. volmax gives every codec
+# control as many numbers as its ControlAmp chs has channels; controls outside the codec file (SOF Dmic0, ...) stay as they are.
+mkdir -p $W/fzg2/card0
+cat > "$W/fzg2/card0/codec#0" <<'EOF'
+Codec: Realtek ALC295
+Address: 0
+Node 0x02 [Audio Output] wcaps 0x41d: Stereo Amp-Out
+  Control: name="Master Playback Volume", index=0, device=0
+    ControlAmp: chs=3, dir=Out, idx=0, ofs=0
+  Amp-Out caps: ofs=0x57, nsteps=0x57, stepsize=0x02, mute=0
+  Amp-Out vals:  [0x00 0x00]
+Node 0x14 [Pin Complex] wcaps 0x40058d: Stereo Amp-Out
+  Control: name="Master Playback Switch", index=0, device=0
+    ControlAmp: chs=3, dir=Out, idx=0, ofs=0
+  Amp-Out caps: ofs=0x00, nsteps=0x00, stepsize=0x00, mute=1
+Node 0x17 [Pin Complex] wcaps 0x40058d: Mono Amp-Out
+  Control: name="Mono Out Playback Volume", index=0, device=0
+    ControlAmp: chs=1, dir=Out, idx=0, ofs=0
+  Amp-Out caps: ofs=0x40, nsteps=0x40, stepsize=0x02, mute=0
+EOF
+cat > $W/fzg2/mixer_paths.xml <<'EOF'
+<mixer>
+	<ctl name="Master Playback Switch" value="1" />
+	<ctl name="Master Playback Volume" value="87" />
+	<ctl name="Speaker Playback Switch" value="1 1" />
+	<ctl name="Mono Out Playback Volume" value="40 40" />
+	<ctl name="Dmic0 Capture Switch" value="1" />
+	<path name="Speaker">
+		<ctl name="Master Playback Switch" value="1" />
+	</path>
+</mixer>
+EOF
+msg=$(sh "$ROOT/usb/audio/volmax.sh" $W/fzg2/card0 $W/fzg2/mixer_paths.xml) && ok "volmax FZ-G2: exit 0 when changed" || bad "volmax FZ-G2: exit status"
+M=$W/fzg2/mixer_paths.xml; wellformed "$M"
+chk "volmax FZ-G2: stereo Master Volume gets two values"  "$M" '<ctl name="Master Playback Volume" value="87 87" />'
+[ "$(grep -c 'name="Master Playback Switch" value="1 1"' "$M")" = 2 ] && ok "volmax FZ-G2: Master Switch two values, also inside the path" || bad "volmax FZ-G2: Master Switch: $(grep 'Master Playback Switch' "$M")"
+chk "volmax FZ-G2: mono control keeps one value"           "$M" '<ctl name="Mono Out Playback Volume" value="40" />'
+chk "volmax FZ-G2: control not in the codec untouched"     "$M" '<ctl name="Speaker Playback Switch" value="1 1" />'
+chk "volmax FZ-G2: SOF control untouched"                  "$M" '<ctl name="Dmic0 Capture Switch" value="1" />'
+case "$msg" in *"volume maxima Master=87 Mono Out=64; values per channel: Master Playback Switch (1->2), Master Playback Volume (1->2), Mono Out Playback Volume (2->1); set in mixer_paths.xml"*)
+  ok "volmax FZ-G2: logged, the real Master keeps its own maximum (no virtual-master value from Mono Out)";; *) bad "volmax FZ-G2 message: $msg";; esac
+sh "$ROOT/usb/audio/volmax.sh" $W/fzg2/card0 $W/fzg2/mixer_paths.xml >/dev/null && bad "volmax FZ-G2: second run changed something" || ok "volmax FZ-G2: second run changes nothing"
 H=$ROOT/usb/hook.sh
 chk "hook: PCH path runs volmax.sh on a copy" "$H" 'VMSG=$(sh $G/audio/volmax.sh /proc/asound/card$CNO /tmp/gbos-audio/$AC/mixer_paths.xml) && ASRC=/tmp/gbos-audio/$AC'
 

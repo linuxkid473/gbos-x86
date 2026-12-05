@@ -47,8 +47,19 @@ MAX=$(cat "$C"/codec#* 2>/dev/null | awk '
       print k "=" vmax[k]
       if (k ~ /^(Front|Surround|Center|LFE|Side|Headphone|Speaker|Mono|Line Out|CLFE|Bass Speaker|PCM)( |\+)/ && (low < 0 || vmax[k] < low)) low = vmax[k]
     }
-    if (low > 0) print "Master Playback Volume=" low }')
-[ -n "$MAX" ] || { echo "volmax: no playback volume controls in $C/codec*; volumes left at 87"; exit 1; }
+    # The virtual master only when the codec has no real control of that name (one output: the parser names that output "Master").
+    if (low > 0 && !("Master Playback Volume" in vmax)) print "Master Playback Volume=" low }')
+# Values per channel: Google's dras applies a mixer_paths ctl only when its value lists one number per channel ("audio_route: expect 2
+# values but only 1 specified for ctl Master Playback Volume", and the control keeps its start value 0: silent). The template writes
+# "Master Playback Volume" with one value, right for the parser's virtual master (mono, no node). With only one output the parser
+# gives that output's own stereo amp the name "Master" (Panasonic FZ-G2, ALC295 with one speaker pin and no headphone: Master
+# Volume on DAC 0x02 and Master Switch on pin 0x14, both "ControlAmp: chs=3"). chs is a channel bitmask: 3 = two values, 1 or 2 = one.
+CHS=$(cat "$C"/codec#* 2>/dev/null | awk '
+  /^  Control: name="/ { n = $0; sub(/^  Control: name="/, "", n); sub(/".*/, "", n); next }
+  /^    ControlAmp: chs=/ && n != "" { c = $0; sub(/.*chs=/, "", c); sub(/,.*/, "", c); c += 0
+    if (!(n in seen)) { seen[n] = 1; print n "=" ((c == 3) ? 2 : 1) }; n = ""; next }
+  { n = "" }')
+[ -n "$MAX$CHS" ] || { echo "volmax: no playback volume controls in $C/codec*; volumes left at 87"; exit 1; }
 cp "$X" "$X.vm"
 echo "$MAX" | while IFS== read -r name v; do
   # <ctl name="NAME" value="87" /> or value="87 87": every number becomes v
@@ -58,6 +69,31 @@ echo "$MAX" | while IFS== read -r name v; do
       $0 = substr($0, 1, RSTART + 6) s substr($0, RSTART + RLENGTH - 1) }
     { print }' "$X.vm" > "$X.vm2" && mv "$X.vm2" "$X.vm"
 done
-LIST=$(echo "$MAX" | sort | sed 's/ Playback Volume//' | tr '\n' ' ' | sed 's/ $//')
+# Give every ctl of a codec control as many numbers as the control has channels: one number becomes N copies, extra numbers are dropped.
+# Only all-numeric values are touched; controls that are not in the codec file (SOF topology controls, ...) are left as they are.
+FIXED=
+if [ -n "$CHS" ]; then
+  FIXED=$(echo "$CHS" | awk -v x="$X.vm" -v out="$X.vm2" '
+    { i = index($0, "="); want[substr($0, 1, i - 1)] = substr($0, i + 1) + 0 }
+    END {
+      while ((getline line < x) > 0) {
+        if (match(line, /<ctl name="[^"]*" value="[0-9][0-9 ]*"/)) {
+          seg = substr(line, RSTART, RLENGTH); n = seg; sub(/^<ctl name="/, "", n); sub(/".*/, "", n)
+          if (n in want) {
+            v = seg; sub(/.*value="/, "", v); sub(/"$/, "", v); k = split(v, a, " ")
+            if (k != want[n]) {
+              s = a[1]; for (j = 2; j <= want[n]; j++) s = s " " a[1]
+              line = substr(line, 1, RSTART - 1) "<ctl name=\"" n "\" value=\"" s "\"" substr(line, RSTART + RLENGTH)
+              if (!(n in done)) { done[n] = 1; printf "%s%s (%d->%d)", (nf++ ? ", " : ""), n, k, want[n] }
+            }
+          }
+        }
+        print line > out
+      }
+      close(out)
+    }') && mv "$X.vm2" "$X.vm"
+fi
+LIST=$(echo "$MAX" | sort | sed 's/ Playback Volume//' | tr '\n' ' ' | sed 's/ $//'); LIST=${LIST:-none}
+CHMSG=; [ -n "$FIXED" ] && CHMSG="; values per channel: $FIXED"
 if cmp -s "$X" "$X.vm"; then rm -f "$X.vm"; echo "volmax: volume maxima $LIST; nothing to change"; exit 1; fi
-mv "$X.vm" "$X"; echo "volmax: volume maxima $LIST; set in ${X##*/}"; exit 0
+mv "$X.vm" "$X"; echo "volmax: volume maxima $LIST$CHMSG; set in ${X##*/}"; exit 0
