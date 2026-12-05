@@ -201,6 +201,11 @@ KSUD=ksud-x86_64-linux-android;                             KSUD_SHA=5324a1e8f2f
 # A build you made yourself (usb/gbos86-updater.apk present) is left alone.
 REL_UPD=https://github.com/linuxkid473/gbos-x86/releases/download/updater-r1
 UPD=gbos86-updater-2.0.apk;                                 UPD_SHA=8c5b37d921031300b92648671ca81f43eddb7a67fb395fc2c37ffc7ec235ecd8
+# Open thermal HAL (thermal/, Open-Source Reimplementation Alpha option): a prebuilt binary from release thermal-r1, pinned by sha256, so the
+# option needs no NDK. GBOS_THERMAL_BUILD=1 builds it from source instead (thermal/fetch_ndk.sh + thermal/build.sh). A usb/gbos_thermal_hal
+# you built yourself is left alone.
+REL_THM=https://github.com/linuxkid473/gbos-x86/releases/download/thermal-r1
+THM=gbos_thermal_hal;                                      THM_SHA=ddcd720f30f7838aaf5f532a2c15ac2463f4e7218825defe180d2174a9721f50
 # SwiftShader as an Android Vulkan HAL (tools/swiftshader-android/build.sh): hook.sh binds it over Google's Intel Vulkan driver on
 # laptops without an Intel GPU (AMD, NVIDIA) or on older Intel laptops (Gen <= 8 Broadwell/Haswell) lacking hardware Vulkan in Google's image.
 REL_SWR=https://github.com/linuxkid473/gbos-x86/releases/download/v38
@@ -256,11 +261,16 @@ have_swr || NEED="$NEED\n  - $SWR (software GPU driver for AMD graphics, 6 MB, f
 want_radv && NEED="$NEED\n  - $RADV (AMD GPU Vulkan driver RADV, from this project's GitHub release; GBOS_RADV=0 to skip)"
 have_ksu || NEED="$NEED\n  - $KSU_APK + $KSUD (19 MB, from the KernelSU release on GitHub)"
 have_upd || NEED="$NEED\n  - $UPD (the gbOS86 Updater app for over-the-air updates, 0.3 MB, from this project's GitHub release)"
-# Open-Source Reimplementation (Alpha): the thermal HAL binary is built here from thermal/ (NDK + the Linux SDK's aidl, in docker).
+# Open-Source Reimplementation (Alpha): the thermal HAL binary comes from release thermal-r1 (or, with GBOS_THERMAL_BUILD=1, is built here
+# from thermal/ with the NDK and the Linux SDK's aidl, in docker).
 OPEN_NDK=${GBOS_ANDROID_DIR:-$HOME/Android}/ndk/android-ndk-r27d/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
-open_alpha_need_build() { [ "$OPEN_ALPHA" = 1 ] && [ ! -x usb/gbos_thermal_hal ]; }
-if open_alpha_need_build && [ ! -x "$OPEN_NDK" ]; then
-  NEED="$NEED\n  - Android NDK r27d (about 660 MB, from dl.google.com, checked against its published SHA-1) to build the open thermal HAL"
+open_alpha_need_binary() { [ "$OPEN_ALPHA" = 1 ] && [ ! -x usb/gbos_thermal_hal ]; }
+if open_alpha_need_binary; then
+  if [ "${GBOS_THERMAL_BUILD:-0}" = 1 ]; then
+    [ -x "$OPEN_NDK" ] || NEED="$NEED\n  - Android NDK r27d (about 660 MB, from dl.google.com, checked against its published SHA-1) to build the open thermal HAL"
+  else
+    NEED="$NEED\n  - $THM (the open thermal HAL, 0.9 MB, from this project's GitHub release; GBOS_THERMAL_BUILD=1 builds it from source instead)"
+  fi
 fi
 if [ -z "$NEED" ]; then say "everything is already downloaded"; else
   printf 'This will download:%b\n' "$NEED"
@@ -375,12 +385,17 @@ if [ -n "${GBOS_SENSOR_BUILD_INPUTS:-}" ]; then
 fi
 
 if [ "$OPEN_ALPHA" = 1 ]; then
-  say "Open-Source Reimplementation (Alpha): building the thermal HAL"
-  if open_alpha_need_build; then
-    [ -x "$OPEN_NDK" ] || sh thermal/fetch_ndk.sh || die "could not get the Android NDK for the open thermal HAL (or build without it: --no-open-source-alpha)"
-    sh thermal/build.sh || die "the open thermal HAL did not build (see above; it needs docker image gbos-android-build and the Linux Android SDK in ~/Android/Sdk-linux, see thermal/README.md). Build without it: --no-open-source-alpha"
+  say "Open-Source Reimplementation (Alpha): the thermal HAL"
+  if open_alpha_need_binary; then
+    if [ "${GBOS_THERMAL_BUILD:-0}" = 1 ]; then
+      [ -x "$OPEN_NDK" ] || sh thermal/fetch_ndk.sh || die "could not get the Android NDK for the open thermal HAL (or build without it: --no-open-source-alpha)"
+      sh thermal/build.sh || die "the open thermal HAL did not build (see above; it needs docker image gbos-android-build and the Linux Android SDK in ~/Android/Sdk-linux, see thermal/README.md). Build without it: --no-open-source-alpha"
+    else
+      fetch "$REL_THM/$THM" "build/dl/$THM" "$THM_SHA"
+      cp "build/dl/$THM" usb/gbos_thermal_hal && chmod 755 usb/gbos_thermal_hal
+    fi
   else echo "    usb/gbos_thermal_hal: present"; fi
-  [ -x usb/gbos_thermal_hal ] || die "usb/gbos_thermal_hal is missing after the build"
+  [ -x usb/gbos_thermal_hal ] || die "usb/gbos_thermal_hal is missing"
 fi
 
 say "Building Goodix 27c6:6384 fingerprint HAL"

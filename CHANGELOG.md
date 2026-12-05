@@ -15,9 +15,9 @@ temperatures; it does not slow anything down.
 
 **Default: off.** When you build an image, `./build.sh` now has an option called **Open-Source Reimplementation of some
 Google modules (Alpha)**. The menu asks "Include it? [y/N]" (the default is no). You can also pass `--open-source-alpha`
-(or set `GBOS_OPEN_SOURCE_ALPHA=1`) to say yes without being asked. It builds the open thermal service, puts it in that
-image and switches it on for that image only. The first time it downloads the Android NDK (about 660 MB) and asks you
-before it does. To switch it on or off in an image you already have, set `THERMAL_HAL=1` or `0` in `gbos/gbos.cfg`.
+(or set `GBOS_OPEN_SOURCE_ALPHA=1`) to say yes without being asked. It downloads the prebuilt open thermal service (0.9 MB, from this project's
+GitHub release `thermal-r1`, checked against a pinned checksum) after the usual download question, puts it in that
+image and switches it on for that image only. Developers can build it themselves instead with `GBOS_THERMAL_BUILD=1`. To switch it on or off in an image you already have, set `THERMAL_HAL=1` or `0` in `gbos/gbos.cfg`.
 Nobody has tried it on a laptop yet, so if the screen or sound misbehaves, set it back to `0`.
 
 ---
