@@ -10,3 +10,7 @@ scrcpy.apk - invalid.lena.scrcpy 0.5 (versionCode 5), Apache-2.0, built and sign
   Mirrors/controls a second Android device (e.g. a phone) over Wireless ADB; needs Android 12+.
   Added because Google's built-in phone mirroring cannot pass the Pixel's hardware key attestation
   on this laptop (see HANDOFF 2026-11-29/30). This is the attestation-free alternative.
+
+gbos86-keytest.apk - org.gbos86.keytest (lab channel only): checks that Keystore keys bound to the screen-lock PIN/password
+  work with soft_gk and the software KeyMint. Built from tests/keytest-app on main (tests/keytest-app/build.sh), signed with a
+  throwaway test key. Open "gbOS86 Key test", tap Run, enter the PIN twice; logcat tag gbos-keytest, RESULT KEYTEST_PASS.

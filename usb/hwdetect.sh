@@ -86,7 +86,7 @@ gbos_load_tps68470_children() {
 gbos_load_soundwire_codecs() {
   [ -z "$GBOS_SDW_REQ" ] || return 0
   GBOS_SDW_REQ=1
-  if modprobe -a -q snd-soc-rt1320-sdw snd-soc-rt721-sdca snd-soc-rt711-sdca snd-soc-rt1316-sdw snd-soc-rt715-sdca 2>/dev/null; then
+  if modprobe -a -q serial-multi-instantiate snd-hda-scodec-cs35l41-spi snd-soc-rt1320-sdw snd-soc-rt721-sdca snd-soc-rt711-sdca snd-soc-rt1316-sdw snd-soc-rt715-sdca 2>/dev/null; then
     log "hwdetect: SoundWire codec modules requested ($1)"
   else
     log "hwdetect: SoundWire codec module request failed ($1)"
@@ -299,6 +299,54 @@ gbos_settle_devices() {
   done
 }
 
+# r8169 needs its PHY driver (realtek.ko, always built with it) loaded before it probes. It asks for it with
+# MODULE_SOFTDEP("pre: realtek"), which busybox modprobe ignores, and phylib's request_module() for the PHY id does nothing
+# here (as for iwlmvm above). Without it: "no dedicated PHY driver found for PHY ID 0x001cc800, maybe realtek.ko needs to be
+# added to initramfs?", probe error -49, no Ethernet (issue 61: Dell OptiPlex 3020, RTL8111/8168). Before the first coldplug pass.
+gbos_preload_phy() {
+  for d in /sys/bus/pci/devices/*; do
+    [ "$(cat $d/vendor 2>/dev/null)" = 0x10ec ] || continue
+    case "$(cat $d/class 2>/dev/null)" in
+      0x0200*) grep -q '^realtek ' /proc/modules && return 0
+               modprobe -q realtek && log "hwdetect: loaded realtek (PHY driver for r8169, Realtek Ethernet ${d##*/})" \
+                 || log "hwdetect: modprobe realtek FAILED (r8169 will find no PHY driver)"
+               return 0 ;;
+    esac
+  done
+}
+
+# Qualcomm ath11k_pci/ath12k (e.g. QCA6390 on Dell XPS 13 9310, WCN6855, WCN7850) need QRTR (AF_QIPCRTR, net-pf-42)
+# and the MHI QRTR transport (qrtr_mhi, mhi:IPCR) before probing, plus michael_mic (crypto-michael_mic) for per-peer
+# RX defrag setup when adding an AP STA. request_module() is disabled in this kernel
+# (CONFIG_STATIC_USERMODEHELPER_PATH=""), and MHI devices expose MODALIAS only in uevent (no sysfs modalias file),
+# so coldplug never loads these modules on its own (QMI init fails -517 / STA insert fails -2).
+gbos_preload_qcom_wifi() {
+  _sys=${GBOS_SYSFS_ROOT:-/sys}
+  _pm=${GBOS_PROC_MODULES:-/proc/modules}
+  for _d in "$_sys"/bus/pci/devices/*; do
+    [ "$(cat "$_d/vendor" 2>/dev/null)" = 0x17cb ] || continue
+    case "$(cat "$_d/class" 2>/dev/null)" in
+      0x0280*)
+        for _m in qrtr qrtr_mhi michael_mic; do
+          grep -q "^$_m " "$_pm" 2>/dev/null && continue
+          modprobe -q "$_m" && log "hwdetect: loaded $_m (Qualcomm Wi-Fi QMI/MHI/crypto support for ${_d##*/})" \
+            || log "hwdetect: modprobe $_m FAILED (Qualcomm Wi-Fi ${_d##*/} init/connect may fail)"
+        done
+        return 0 ;;
+    esac
+  done
+}
+
+# Preload generic USB CDC Ethernet/NCM/RNDIS class drivers before switch_root so USB cellular dongles, USB Ethernet
+# adapters, or phone tethering plugged in (or mode-switched) after Android starts can bind without /lib/modules.
+gbos_preload_usb_net() {
+  _pm=${GBOS_PROC_MODULES:-/proc/modules}
+  for _m in cdc_ether cdc_ncm rndis_host; do
+    grep -q "^$_m " "$_pm" 2>/dev/null && continue
+    modprobe -q "$_m" && log "hwdetect: loaded $_m (USB network hotplug support)" || true
+  done
+}
+
 # Driver list cache: the coldplug passes exist because drivers create devices that need further drivers (pass 2-4 on the
 # Latitude 7320: 112 -> 122 -> 123 -> 132 modules, ~4 s of settles and sysfs scans). The modules this machine ended up with
 # last boot are written to $G/logs/module-cache.txt (load order) and loaded in one modprobe before pass 1; the passes still
@@ -328,6 +376,8 @@ gbos_modcache_save() {
 
 gbos_coldplug() {
   [ -f ${GBOS_MODALIAS:-/lib/modules/$(uname -r)/modules.alias} ] || { log "hwdetect: no modules.alias, skipping coldplug"; return 1; }
+  gbos_preload_phy
+  gbos_preload_qcom_wifi
   # The PMIC children first, as in every pass (INT3472 must find them when the list loads it).
   gbos_load_tps68470_children && gbos_modcache_load
   # Not loaded by alias: ACPI video (brightness keys), battery already built in.
@@ -349,6 +399,20 @@ gbos_coldplug() {
       grep -q "^$m " /proc/modules && printf '%s ' "$m" || printf '%s(not loaded) ' "$m"; done)"
   fi
   return 0
+}
+
+# Marvell's mwifiex (88W8897: Surface Pro 4/5/6, Surface Book) names its station interface mlan0. Android's Wi-Fi stack only
+# looks for wlan0 (wifi.interface), so on a Surface Pro 5 (1807, 2026-11-25) Wi-Fi switched itself off again right after being
+# switched on, although the firmware was running ("WLAN FW is active"). Renamed while it is still down, before Android starts.
+gbos_rename_wifi() {
+  _net=${GBOS_NET:-/sys/class/net}   # not N: hook.sh's boot number
+  [ -e $_net/wlan0 ] && return 0
+  for _if in $(ls $_net 2>/dev/null | grep '^mlan'); do
+    ip link set dev $_if down 2>/dev/null
+    if ip link set dev $_if name wlan0; then log "hwdetect: Wi-Fi interface $_if renamed to wlan0 (Android looks for wlan0)"
+    else log "hwdetect: renaming Wi-Fi interface $_if to wlan0 FAILED"; fi
+    return 0
+  done
 }
 
 # Give drivers time to finish probing and pull their firmware (Wi-Fi, Bluetooth, audio DSP).
@@ -416,6 +480,7 @@ gbos_wait_devices() {
   _wd_need=$(gbos_wait_needed)
   log "hwdetect: waiting for: ${_wd_need:-nothing} (at most ${1:-15}s)"
   while [ $i -lt ${1:-15} ]; do
+    gbos_rename_wifi
     w=$(ls /sys/class/net 2>/dev/null | grep -c '^wl')
     b=$(ls /sys/class/bluetooth 2>/dev/null | wc -l)
     s=$(grep -c '\[' /proc/asound/cards 2>/dev/null)
@@ -437,6 +502,7 @@ gbos_wait_devices() {
     [ $((i % 2)) -eq 1 ] && gbos_coldplug_pass
     sleep 1; i=$((i+1))
   done
+  gbos_rename_wifi
   log "hwdetect: devices after ${i}s: wifi=$(ls /sys/class/net 2>/dev/null | grep '^wl' | tr '\n' ' ') bt=$(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ') sound=$(cat /proc/asound/cards 2>/dev/null | grep '\[' | tr -s ' ' | tr '\n' ';') backlight=$(ls /sys/class/backlight 2>/dev/null | tr '\n' ' ')"
 }
 
@@ -675,6 +741,16 @@ gbos_report_input() {
   done
   echo "== intel_hid / intel_vbtn dmesg"
   dmesg 2>/dev/null | grep -iE 'intel[-_]hid|intel[-_]vbtn|INTC10[57][018]|INT33D6|switch event|5 button|platform supports|Intel HID' | tail -n 20
+  echo "== Surface Laptop keyboard support"
+  _kmod=$(find "/lib/modules/$(uname -r)" -name 'surface_kbd.ko*' 2>/dev/null | head -n 1)
+  echo "surface_kbd module=${_kmod:-missing} loaded=$(grep -q '^surface_kbd ' "${GBOS_PROC_MODULES:-/proc/modules}" 2>/dev/null && echo yes || echo no)"
+  echo "surface_aggregator loaded=$(grep -q '^surface_aggregator ' "${GBOS_PROC_MODULES:-/proc/modules}" 2>/dev/null && echo yes || echo no)"
+  for d in "$sys"/bus/acpi/devices/MSHW0096:00 "$sys"/bus/platform/devices/MSHW0096:00; do
+    [ -e "$d" ] && echo "keyboard_transport ${d##*/}: modalias=$(cat "$d/modalias" 2>/dev/null) driver=$(readlink "$d/driver" 2>/dev/null | sed 's#.*/##')"
+  done
+  echo "== Marvell 88W8897 firmware"
+  _fw="${G:-/gbos}/firmware/mrvl/pcie8897_uapsta.bin"
+  [ -s "$_fw" ] && echo "present $_fw ($(wc -c < "$_fw") bytes)" || echo "missing $_fw"
   echo "== /proc/bus/input/devices"
   cat "${GBOS_INPUT_DEVICES:-/proc/bus/input/devices}" 2>&1
 }
@@ -722,6 +798,9 @@ gbos_hw_report() {
     # (no machine driver, DSP firmware or topology not found, codec probe errors).
     echo "== sound codecs"
     for c in /proc/asound/card*/codec#*; do [ -f "$c" ] && { echo "--- $c"; grep -E '^(Codec|Address|Vendor Id|Subsystem Id|Revision Id|Default PCM|Node 0x[0-9a-f]+ \[Pin Complex\]|  Pin Default)' "$c" | head -n 40; }; done
+    # "Pin Default" above is the BIOS value read from the codec; overrides from HDA_PINS and kernel quirks are only here.
+    echo "== HDA pin overrides (HDA_PINS=${HDA_PINS:-unset})"
+    for c in /sys/class/sound/hwC*D*; do [ -e $c/user_pin_configs ] && echo "${c##*/} user: $(tr '\n' ' ' < $c/user_pin_configs) driver: $(tr '\n' ' ' < $c/driver_pin_configs)"; done
     # PCM numbers + jack input devices are what usb/audio/gen_config.sh maps the audio HAL config from; the speaker/DAC nodes show
     # whether a codec fixup connected the second speaker pin (0x14) to the same DAC as 0x17.
     echo "== sound pcm"; cat /proc/asound/pcm 2>&1
@@ -743,11 +822,53 @@ gbos_hw_report() {
       [ -d /sys/module/$m/parameters ] && { echo "== $m parameters"; for p in /sys/module/$m/parameters/*; do echo "${p##*/}=$(cat $p 2>/dev/null)"; done; }
     done
     echo "== driver messages (wifi, graphics, camera, sensors, audio, bluetooth; first 250)"
-    dmesg | grep -iE 'iwlwifi|iwlmvm|iwlmld|\bxe [0-9a-f:.]+|\[drm|ipu[0-9]|intel-ipu|ivsc|camera|hid[_-]sensor|intel_ish|ishtp|iio|sof-audio|snd_sof|sof-firmware|soundwire|cs42l43|Bluetooth: hci|btintel|No config found|unsupported' | head -250
+    dmesg | grep -iE 'iwlwifi|iwlmvm|iwlmld|ath11k|ath12k|qrtr|mhi|usbnet|cdc_ether|cdc_ncm|rndis|qmi_wwan|\bxe [0-9a-f:.]+|\[drm|ipu[0-9]|intel-ipu|ivsc|camera|hid[_-]sensor|intel_ish|ishtp|iio|sof-audio|snd_sof|sof-firmware|soundwire|cs42l43|Bluetooth: hci|btintel|No config found|unsupported' | head -250
     gbos_report_input
     echo "== lsmod"; lsmod
   } > $L/hwdetect.txt 2>&1
   log "hwdetect: report written (hwdetect.txt)"
+}
+
+# HDA_PINS in gbos.cfg: override HD-audio pin defaults, as hdajackretask or a kernel HDA_FIXUP_PINS quirk does on Linux (issue 56).
+# Entries are "[hwCxDy:]NID=CONFIG", space separated, e.g. HDA_PINS="0x14=0x411111f0 0x1b=0x90170110" (0x14 unused, 0x1b internal
+# speaker). Without a hwCxDy: prefix an entry applies to every codec that is not an HDMI/DP one (Intel, AMD, NVIDIA vendor ids).
+# The pins go to the codec's user_pin_configs and the codec is re-probed ("reconfig"), which only works while nothing has the card
+# open: stage0, before Android's audio HAL starts. Needs CONFIG_SND_HDA_RECONFIG + CONFIG_SND_HDA_HWDEP (kernel/configure_whl.py).
+# Tests: GBOS_HDA_SYS replaces /sys/class/sound, GBOS_HDA_STATE the marker directory; gbos_hda_write is the only sysfs write.
+gbos_hda_write() { echo "$2" > "$1"; }
+gbos_hda_entry_ok() { # NID=CONFIG, both numbers (CONFIG as 0x + 1-8 hex digits)
+  _hn=${1%%=*}; _hc=${1#*=}
+  [ "$_hn" != "$1" ] && [ -n "$_hn" ] || return 1
+  case "$_hn" in *[!0-9a-fA-Fx]*) return 1 ;; esac
+  case "$_hc" in 0x?*) ;; *) return 1 ;; esac
+  case "${_hc#0x}" in *[!0-9a-fA-F]*|?????????*) return 1 ;; esac
+}
+gbos_hda_pins() {
+  [ -n "$HDA_PINS" ] || return 0
+  _hs=${GBOS_HDA_SYS:-/sys/class/sound}; _hm=${GBOS_HDA_STATE:-/dev}
+  # The card probes asynchronously (SOF loads its DSP firmware first): wait up to 10 s for a codec node.
+  _i=0; while [ $_i -lt 10 ] && ! ls -d $_hs/hwC*D* >/dev/null 2>&1; do sleep 1; _i=$((_i+1)); done
+  ls -d $_hs/hwC*D* >/dev/null 2>&1 || { log "hwdetect: HDA_PINS set, but no HD-audio codec (hwC*D*) appeared"; return 0; }
+  for _c in $_hs/hwC*D*; do
+    _cn=${_c##*/}; _v=$(cat $_c/vendor_id 2>/dev/null); _n=0
+    [ -e $_c/user_pin_configs ] || { log "hwdetect: HDA_PINS: $_cn has no user_pin_configs (kernel without SND_HDA_RECONFIG)"; continue; }
+    # hwdetect runs twice per boot (stage0, then hook.sh): once is enough.
+    [ "$(cat $_hm/.gbos_hda_pins.$_cn 2>/dev/null)" = "$HDA_PINS" ] && continue
+    for _e in $HDA_PINS; do
+      case "$_e" in
+        hw*:*) [ "${_e%%:*}" = "$_cn" ] || continue; _e=${_e#*:} ;;
+        *) case "$_v" in 0x8086*|0x1002*|0x10de*) continue ;; esac ;;
+      esac
+      gbos_hda_entry_ok "$_e" || { log "hwdetect: HDA_PINS: ignored '$_e' (want NID=CONFIG, e.g. 0x1b=0x90170110)"; continue; }
+      if gbos_hda_write $_c/user_pin_configs "${_e%%=*} ${_e#*=}"; then _n=$((_n+1))
+      else log "hwdetect: HDA_PINS: $_cn rejected pin ${_e%%=*} ${_e#*=}"; fi
+    done
+    [ $_n -gt 0 ] || continue
+    if gbos_hda_write $_c/reconfig 1; then
+      log "hwdetect: HDA_PINS: $_cn ($_v) reconfigured with $_n pin(s): $(tr '\n' ' ' < $_c/user_pin_configs 2>/dev/null)"
+      echo "$HDA_PINS" > $_hm/.gbos_hda_pins.$_cn 2>/dev/null
+    else log "hwdetect: HDA_PINS: $_cn reconfig FAILED (codec in use?)"; fi
+  done
 }
 
 # Whole thing; $1 = seconds to wait for devices (default 15).
@@ -756,10 +877,11 @@ gbos_hwdetect() {
   [ -d $G/firmware ] && echo -n $G/firmware > $GBOS_FWPATH
   if gbos_modules_mount && gbos_modopts; then
     gbos_load_soundwire_codecs "before coldplug"
-    if gbos_coldplug; then gbos_wait_devices ${1:-15}; gbos_modcache_save; fi
+    if gbos_coldplug; then gbos_preload_usb_net; gbos_wait_devices ${1:-15}; gbos_modcache_save; fi
   fi
   # The brightness keys/backlight need acpi_video when the panel has no native backlight.
   [ -d /sys/class/backlight ] && [ -z "$(ls /sys/class/backlight 2>/dev/null)" ] && modprobe -q video 2>/dev/null
+  gbos_hda_pins
   # stage0 runs this, then hook.sh again in the same shell. The report takes ~1 s (NVMe boot 30: 10.04 -> 10.98 s and again 11.80 ->
   # 12.80 s), so the second call rewrites it only when the set of loaded modules changed since the first.
   _hwm=$(cut -d' ' -f1 ${GBOS_PROC_MODULES:-/proc/modules} 2>/dev/null | sort | md5sum | cut -c1-32)
