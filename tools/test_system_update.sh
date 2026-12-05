@@ -35,7 +35,7 @@ _l1=$(grep -n '^\[ \$FROM = nvme \] && MODE=boot$' "$ROOT/usb/stage0_init.sh" | 
 _l2=$(grep -n 'GBOS_SYSUPDATE_RAN' "$ROOT/usb/stage0_init.sh" | tail -n 1 | cut -d: -f1)
 _l3=$(grep -n '^if \[ "\$HWDETECT" != 0 \]' "$ROOT/usb/stage0_init.sh" | cut -d: -f1)
 check "stage0_init.sh fallback hook sits after FROM/MODE and before hwdetect" "[ -n '$_l1' ] && [ -n '$_l2' ] && [ -n '$_l3' ] && [ $_l1 -lt ${_l2:-0} ] && [ ${_l2:-0} -lt ${_l3:-0} ]"
-check "install.sh ships sysupdate.sh, sysupdate.pub and report.pub" "grep -q '^FILES=\".* sysupdate.sh sysupdate.pub report.pub\"' '$ROOT/usb/install.sh'"
+check "install.sh ships sysupdate.sh, sysupdate.pub and report.pub" "grep -Eq '^FILES=\".* sysupdate.sh sysupdate.pub report.pub( |\")' '$ROOT/usb/install.sh'"
 check "the repo's report.pub is the placeholder or a public key, never a private key" "! grep -q PRIVATE '$ROOT/usb/report.pub' && head -n 1 '$ROOT/usb/report.pub' | grep -qx 'gbos86-report-key 1'"
 for t in deploy_stick.sh make_gbos86_image.sh install_dualboot.sh; do check "tools/$t ships sysupdate.sh" "grep -q 'sysupdate.sh sysupdate.pub' '$ROOT/tools/$t'"; done
 check "the repo's sysupdate.pub is the placeholder or a public key, never a private key" "! grep -q PRIVATE '$ROOT/usb/sysupdate.pub'"
@@ -57,9 +57,16 @@ rmdir "$ROOT/build/should-not-exist-key" 2>/dev/null
 FP() { echo "Android/desktop_system/desktop:17/CL3B.TEST/$1:user/release-keys"; }
 mk_src() { # DIR BUILD TAG: a usb/-like source with install.sh's FILES/DIRS
   _s=$1/usb; rm -rf "$1"; mkdir -p "$_s/patched" "$_s/firmware/intel" "$_s/audio" "$_s/installer/bin" "$_s/kmod" "$_s/surface" "$_s/ksu" "$_s/out" "$1/lapis"
-  cp "$ROOT/usb/install.sh" "$ROOT/usb/sysupdate.sh" "$ROOT/usb/early_patch.sh" "$ROOT/usb/hook.sh" "$_s/"
-  for f in stick_fat.sh optimize.sh aidiag.sh native_zygote.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh mask_vendor_modules.sh apex_patch.sh; do echo "true # $3" > "$_s/$f"; done
-  for f in crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk; do echo "$f $3" > "$_s/$f"; done
+  cp "$ROOT/usb/install.sh" "$ROOT/usb/sysupdate.sh" "$ROOT/usb/early_patch.sh" "$ROOT/usb/hook.sh" "$ROOT/usb/gbos.cfg" "$_s/"
+  # every other file and folder install.sh's FILES/DIRS name (read from it, so the fixture follows the real list): scripts are
+  # stubs that parse, the rest one-line placeholders; super.img/super.layout come from the tree (mk_tree).
+  for f in $(sed -n 's/^FILES="\(.*\)"$/\1/p' "$ROOT/usb/install.sh"); do
+    case $f in super.img|super.layout|install.sh|sysupdate.sh|early_patch.sh|hook.sh|sysupdate.pub|report.pub) continue;; esac
+    case $f in *.sh) echo "true # $3" > "$_s/$f";; *) echo "$f $3" > "$_s/$f";; esac
+  done
+  for d in $(sed -n 's/^DIRS="\(.*\)"$/\1/p' "$ROOT/usb/install.sh"); do
+    [ -d "$_s/$d" ] || { mkdir -p "$_s/$d"; echo "$d $3" > "$_s/$d/placeholder"; }
+  done
   cp "$PUB" "$_s/sysupdate.pub"; cp "$ROOT/usb/report.pub" "$_s/report.pub"
   printf '# gbOS86 patch manifest\n# build %s\n' "$(FP "$2")" > "$_s/patched/MANIFEST"
   echo "lib $3" > "$_s/patched/system.libz.so"
@@ -85,6 +92,7 @@ B1=$(build v1 "$T/s1" "$T/t1" 100) || bad "build v1"
 check "full bundle v1 verifies (device code + openssl)" "sh '$ROOT/tools/verify_system_update.sh' '$B1' --pub '$PUB' >/dev/null 2>&1"
 check "verify fails with another key" "! sh '$ROOT/tools/verify_system_update.sh' '$B1' --pub '$ROOT/usb/sysupdate.pub' >/dev/null 2>&1"
 check "the set lists super.img, the kernel and nested folders" "grep -q ' super.img$' '$B1/manifest' && grep -q '^k .* EFI/BOOTX64.EFI$' '$B1/manifest' && grep -qx 'd firmware/intel' '$B1/manifest'"
+check "the set ships gbos.cfg.default = the source's gbos.cfg, never gbos.cfg itself" "grep -q '^f $(sha256sum "$T/s1/usb/gbos.cfg" | cut -c1-64) [0-9]* gbos.cfg.default\$' '$B1/manifest' && ! grep -q ' gbos.cfg\$' '$B1/manifest'"
 check "the placeholder-free set carries the signing key" "cmp -s '$B1/files/sysupdate.pub' '$PUB'"
 check "camera/ is left out by default" "mkdir -p '$T/t1/camera' && echo cal > '$T/t1/camera/c.bin' && B1c=\$(build v1c '$T/s1' '$T/t1' 100) && ! grep -q ' camera/' \"\$B1c/manifest\""
 rm -rf "$T/t1/camera"
@@ -238,6 +246,34 @@ EB boot "$G" "$G/logs/boot-$BOOTN" "$BOOTN" --efi-dir "$EFI" --efi-label SYSTEM 
 check "a shared ESP without EFI/gbos86: EFI/BOOT (the other OS's loader) is never written" "[ \"\$(snap)\" = \"\$_s\" ] && grep -q 'no gbOS86 kernel' '$G/update/status.txt'"
 install_set "$B1"; X=$(rm -rf "$T/x" && mkdir -p "$T/x" && cp -r "$Bk" "$T/x/" && echo "$T/x/$(basename "$Bk")"); rm -rf "$X/files/EFI"; _s=$(snap); inbox "$X"
 check "refused: another kernel in the set but not in the bundle" "[ \$(boot) = 0 ] && [ \"\$(snap)\" = \"\$_s\" ]"
+# --- an ESP with no room for two kernels (Windows' 100 MB one): the kernel is replaced in place, kernel.prev on GBOSSYS is the copy
+esp_room() { echo $(( $(du -sk "$EFI" | cut -f1) + $1 )); }   # pretend partition size: what is there now + N KB free
+install_set "$B1"; inbox "$Bk"
+check "small ESP: the kernel is replaced in place (exit 10)" "[ \$(SYSUPDATE_TEST_EFI_SIZE_KB=\$(esp_room 1024) boot) = 10 ] && cmp -s '$T/sk/usb/out/BOOTX64.EFI' '$EFI/EFI/BOOT/BOOTX64.EFI' && cmp -s '$B1/files/EFI/BOOTX64.EFI' '$G/update/kernel.prev' && [ ! -e '$EFI/EFI/BOOT/BOOTX64.NEW' ] && grep -q 'replaced in place' '$T/boot.log'"
+boot >/dev/null; boot >/dev/null; boot >/dev/null
+check "small ESP: rollback restores the old kernel" "[ \$(SYSUPDATE_TEST_EFI_SIZE_KB=\$(esp_room 1024) boot) = 10 ] && cmp -s '$B1/files/EFI/BOOTX64.EFI' '$EFI/EFI/BOOT/BOOTX64.EFI' && [ \"\$(snap)\" = \"\$S1\" ]"
+_pc=ok
+for k in $(seq 1 30); do
+  install_set "$B1"; inbox "$Bk"; mkdir -p "$G/logs/boot-$BOOTN"; _sz=$(esp_room 1024)
+  (export SYSUPDATE_TEST_CRASH_AFTER=$k SYSUPDATE_TEST_EFI_SIZE_KB=$_sz; EB boot "$G" "$G/logs/boot-$BOOTN" "$BOOTN" --efi-dir "$EFI") > "$T/b" 2>&1; _r=$?; BOOTN=$((BOOTN + 1))
+  [ $_r = 99 ] || break
+  _r2=$(SYSUPDATE_TEST_EFI_SIZE_KB=$_sz boot)
+  case "$_r2" in 0|10) ;; *) _pc="step $k: exit $_r2"; break;; esac
+  if [ "$(snap)" != "$S1" ] || [ -f "$G/update/state" ] || [ -e "$EFI/EFI/BOOT/BOOTX64.NEW" ]; then _pc="step $k: not restored"; cat "$T/b" "$T/boot.log" >&2; break; fi
+done
+check "small ESP: power cut at each step is undone, kernel included ($k steps tried; $_pc)" "[ '$_pc' = ok ] && [ $k -ge 6 ]"
+_pc=ok
+for k in $(seq 1 30); do
+  install_set "$B1"; mkdir -p "$EFI/EFI/gbos86"; mv "$EFI/EFI/BOOT/BOOTX64.EFI" "$EFI/EFI/gbos86/"; echo other-os > "$EFI/EFI/BOOT/BOOTX64.EFI"; _s=$(snap)
+  inbox "$Bk"; mkdir -p "$G/logs/boot-$BOOTN"; _sz=$(esp_room 1024)
+  (export SYSUPDATE_TEST_CRASH_AFTER=$k SYSUPDATE_TEST_EFI_SIZE_KB=$_sz; EB boot "$G" "$G/logs/boot-$BOOTN" "$BOOTN" --efi-dir "$EFI" --efi-label SYSTEM) > "$T/b" 2>&1; _r=$?; BOOTN=$((BOOTN + 1))
+  [ $_r = 99 ] || break
+  mkdir -p "$G/logs/boot-$BOOTN"; SYSUPDATE_TEST_EFI_SIZE_KB=$_sz EB boot "$G" "$G/logs/boot-$BOOTN" "$BOOTN" --efi-dir "$EFI" --efi-label SYSTEM > "$T/boot.log" 2>&1; BOOTN=$((BOOTN + 1))
+  if [ "$(snap)" != "$_s" ] || [ -f "$G/update/state" ]; then _pc="step $k: not restored"; cat "$T/b" "$T/boot.log" >&2; break; fi
+done
+check "small dual-boot ESP: power cut at each step is undone in EFI/gbos86, EFI/BOOT untouched ($k steps tried; $_pc)" "[ '$_pc' = ok ] && [ $k -ge 6 ] && cmp -s '$T/sk/usb/out/BOOTX64.EFI' '$EFI/EFI/gbos86/BOOTX64.EFI' && [ \"\$(cat '$EFI/EFI/BOOT/BOOTX64.EFI')\" = other-os ]"
+install_set "$B1"; _s=$(snap); inbox "$Bk"
+check "refused: no room for the new kernel even in place of the old one" "[ \$(SYSUPDATE_TEST_EFI_SIZE_KB=\$(esp_room 500) boot) = 0 ] && [ \"\$(snap)\" = \"\$_s\" ] && grep -q 'in the installed kernel' '$G/update/status.txt'"
 
 # --- a new Google build that Android already ran: no automatic rollback, only on request
 mk_src "$T/sg" 16000002 vg; mk_tree "$T/tg" 16000002 vg; echo "kernel v1" > "$T/sg/usb/out/BOOTX64.EFI"

@@ -51,6 +51,29 @@ ask() { printf '%s' "$1" > $TTY; read -r REPLY < $TTY; echo "$1$REPLY" >> $L/ins
 # check SOURCE COPY: byte-for-byte compare (the page cache is dropped before verifying, so this re-reads the copy from the disk). Much
 # faster than hashing both files with busybox's software sha256 (that took minutes for the 5 GB system image).
 check() { cmp -s "$1" "$2" || die "verify failed: $2"; echo "ok $2" >> $L/install.log; }
+# super_check_stick: the stick's super.img against the sha256 its system.manifest lists, before it is copied. A damaged stick (Latitude
+# 5300, 2026-11-30: 507 MiB of zeroed blocks inside super.img) passed the size and header checks and the NVMe got the damage. Sets
+# SUPER_OK=1 when the hash matched. No manifest, or a manifest listing another size (stale, e.g. deploy_stick.sh --over-set): logged,
+# not checked. Same size but another hash: damage or a stale manifest, so it asks instead of refusing.
+SUPER_OK=0
+super_check_stick() {
+  _sw=$(awk '$1 == "f" && $4 == "super.img" { print $2 " " $3; exit }' $G/system.manifest 2>/dev/null)
+  _sz=$(stat -c %s $G/super.img 2>/dev/null || echo 0)
+  if [ -z "$_sw" ]; then echo "super.img: not in a system.manifest, checked by size and header only" >> $L/install.log; return 0; fi
+  if [ "${_sw#* }" != "$_sz" ]; then
+    echo "super.img: system.manifest lists ${_sw#* } bytes, the stick has $_sz (stale manifest), not hash-checked" >> $L/install.log; return 0
+  fi
+  say "  Checking the stick's system image (sha256, about a minute) ..."
+  _sg=$(sha256sum $G/super.img | cut -d' ' -f1)
+  if [ "$_sg" = "${_sw% *}" ]; then SUPER_OK=1; echo "ok super.img sha256 $_sg (stick, matches system.manifest)" >> $L/install.log; return 0; fi
+  say ""
+  say "The stick's system image does not match its system.manifest:"
+  say "  sha256 $_sg"
+  say "  listed ${_sw% *}"
+  say "The stick is probably damaged (write it again), or system.manifest is out of date."
+  ask "Type CONTINUE to copy it anyway, anything else cancels: "
+  [ "$REPLY" = CONTINUE ] || halt_here "Cancelled. The system image was not copied."
+}
 
 # Big items (system image, firmware, modules) are skipped on update when nothing about them changed since the last VERIFIED copy.
 # A "stamp" is a hash of an item's file names, sizes and modification times on the stick. It is saved on the SSD (gbos/.stamps/) only
@@ -79,10 +102,18 @@ m1_finish() {
 }
 is_skipped() { case " $SKIP " in *" $1 "*) return 0;; esac; return 1; }
 
-# Write the installed system's gbos.cfg from the stick's: it boots normally.
+# Write the installed system's gbos.cfg from the stick's: it boots normally. [DIR] = the installed gbos folder (tests).
+# The laptop's own settings are replaced. When they differ, the previous file is kept as gbos.cfg.before-update: the Updater app
+# (Settings > Experimental > Boot options) offers to set its options back (sysupdate.sh cfg-restore). A second Update with the same stick
+# keeps that copy, because the laptop's file then equals the new one.
 write_installed_cfg() {
-  grep -v -e '^MODE=' -e '^ACTION=' $G/gbos.cfg > /mnt/nsys/gbos/gbos.cfg
-  echo 'MODE=boot' >> /mnt/nsys/gbos/gbos.cfg
+  _wd=${1:-/mnt/nsys/gbos}
+  { grep -v -e '^MODE=' -e '^ACTION=' $G/gbos.cfg; echo 'MODE=boot'; } > "$_wd/gbos.cfg.part"
+  if [ -f "$_wd/gbos.cfg" ] && ! cmp -s "$_wd/gbos.cfg.part" "$_wd/gbos.cfg"; then
+    cp "$_wd/gbos.cfg" "$_wd/gbos.cfg.before-update" && say "  gbos.cfg: the laptop's boot options were kept (Updater app > Settings > Experimental can restore them)" \
+      || say "  could not save the previous gbos.cfg"
+  fi
+  mv -f "$_wd/gbos.cfg.part" "$_wd/gbos.cfg"
 }
 
 # Suppress kernel console printk mirroring so log messages are not echoed on screen
@@ -110,16 +141,18 @@ done
 # Cache the kernel in RAM and unmount the EFI partition so it does not keep the target disk busy
 mkdir -p /tmp && cp "$KERNEL" /tmp/BOOTX64.EFI && KERNEL=/tmp/BOOTX64.EFI
 umount /mnt/stickefi 2>/dev/null || true
-FILES="super.img super.layout hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh mask_vendor_modules.sh apex_patch.sh crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk sysupdate.sh sysupdate.pub report.pub"
+FILES="super.img super.layout hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh sleepdiag.sh mask_vendor_modules.sh apex_patch.sh crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk sysupdate.sh sysupdate.pub report.pub apps_install.sh phonehub_fix.sh phonehub-tool.jar ror_clear.sh"
 [ -f "$G/gbos_fp" ] && FILES="$FILES gbos_fp"
 # The gbOS86 Updater app (updater-app/, docs/system-update.md): optional, installed by hook.sh at boot when present.
 [ -f "$G/gbos86-updater.apk" ] && FILES="$FILES gbos86-updater.apk"
+# The tagged gbos.cfg the Updater app's boot options read (deploy_stick.sh / make_gbos86_image.sh put it on the stick; sets carry it).
+[ -f "$G/gbos.cfg.default" ] && FILES="$FILES gbos.cfg.default"
 DIRS="firmware patched audio installer kmod modules surface ksu"
 # Optional, used at boot when present: sensors/, camera/ (calibration extracted from the Windows tuning files,
 # stick only, never in git: read by installer/bin/ipu6-camera-bridge.sh), thermal/ (hook.sh's Latitude 7320
 # thermal config), display/ (hook.sh's Latitude 7320 adaptive-brightness overlay and panel curve). Without camera/
 # and thermal/ an installed system silently booted without them.
-for d in sensors camera thermal display; do [ ! -d "$G/$d" ] || DIRS="$DIRS $d"; done
+for d in sensors camera thermal display apps; do [ ! -d "$G/$d" ] || DIRS="$DIRS $d"; done
 for f in $FILES; do [ -f $G/$f ] || die "missing gbos/$f on the stick"; done
 for d in $DIRS; do [ -d $G/$d ] || die "missing gbos/$d/ on the stick"; done
 tool sfdisk --version > /dev/null 2>&1 || die "partitioning tools in gbos/installer/ don't run"
@@ -178,7 +211,8 @@ if [ "${ACTION:-install}" = update ]; then
   mount -t vfat $NEFI /mnt/nefi || die "mount EFI failed"
   # A dual-boot install keeps its kernel in the machine's own EFI partition as EFI/gbos86/BOOTX64.EFI. An EFI partition that is not ours
   # (not labelled GBOS_EFI) without that file is some other OS's: never write to it.
-  SHARED_EFI=0; [ -f /mnt/nefi/EFI/gbos86/BOOTX64.EFI ] && SHARED_EFI=1
+  # An update that replaced the kernel in place (no room for two on a small ESP) and lost power can leave EFI/gbos86 without it.
+  SHARED_EFI=0; [ -f /mnt/nefi/EFI/gbos86/BOOTX64.EFI ] || [ -d /mnt/nefi/EFI/gbos86 ] && SHARED_EFI=1
   [ "$NEFI" = "$(findfs LABEL=GBOS_EFI 2>/dev/null)" ] || [ $SHARED_EFI = 1 ] || die "$NEFI is not a gbOS86 EFI partition (no EFI/gbos86/BOOTX64.EFI); nothing was changed"
   say "Saving the installed system's logs to the stick (gbos/logs/boot-$N/nvme-logs) ..."
   save_logs /mnt/nsys/gbos 3
@@ -206,13 +240,16 @@ if [ "${ACTION:-install}" = update ]; then
   SKIP=""
   for f in $FILES; do
     case " $STAMPED " in *" $f "*) if stamp_same $f; then SKIP="$SKIP $f"; say "  $f unchanged, skipped"; continue; fi;; esac
-    cmp -s $G/$f /mnt/nsys/gbos/$f || { say "  $f"; cp $G/$f /mnt/nsys/gbos/$f || die "copy $f failed"; }
+    cmp -s $G/$f /mnt/nsys/gbos/$f && continue
+    [ "$f" = super.img ] && super_check_stick
+    say "  $f"; cp $G/$f /mnt/nsys/gbos/$f || die "copy $f failed"
   done
   for d in $DIRS; do
     case " $STAMPED " in *" $d "*) if stamp_same $d; then SKIP="$SKIP $d"; say "  $d/ unchanged, skipped"; continue; fi;; esac
     say "  $d/"; rm -rf /mnt/nsys/gbos/$d; (cd "$G" && tar -cf - "$d") | (cd /mnt/nsys/gbos && tar -xf -) || cp -r "$G/$d" /mnt/nsys/gbos/ || die "copy $d/ failed"
   done
   if [ $SHARED_EFI = 1 ]; then
+    rm -f /mnt/nefi/EFI/gbos86/BOOTX64.NEW
     cmp -s $KERNEL /mnt/nefi/EFI/gbos86/BOOTX64.EFI || { say "  kernel (EFI/gbos86)"; cp $KERNEL /mnt/nefi/EFI/gbos86/BOOTX64.EFI || die "copy kernel failed"; }
   else
     cmp -s $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI || { say "  kernel"; cp $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI || die "copy kernel failed"; }
@@ -595,6 +632,7 @@ if [ "$INSTALL_MODE" = clean ]; then
 fi
 
 say "Copying system image (super.img) ..."
+super_check_stick
 copy_large_file "$G/super.img" "/mnt/nsys/gbos/super.img" "System Image"
 
 say "Copying system configuration and scripts ..."
@@ -656,7 +694,8 @@ for f in $FILES; do
     _sz_dst=$(stat -c %s "/mnt/nsys/gbos/super.img" 2>/dev/null || echo 0)
     [ "$_sz_src" = "$_sz_dst" ] || die "verify failed: super.img size mismatch ($_sz_dst != $_sz_src)"
     cmp -n 33554432 "$G/super.img" "/mnt/nsys/gbos/super.img" || die "verify failed: super.img header"
-    echo "ok super.img" >> $L/install.log
+    # A stick image that matched its manifest is compared in full, so the copy is known to be the listed image too.
+    if [ $SUPER_OK = 1 ]; then check "$G/super.img" "/mnt/nsys/gbos/super.img"; else echo "ok super.img" >> $L/install.log; fi
   else
     check $G/$f /mnt/nsys/gbos/$f
   fi

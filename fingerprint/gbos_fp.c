@@ -951,6 +951,14 @@ static void op_authenticate(struct session *ss)
 		}
 		if (r == GOODIX_RETRY)
 			continue;
+		if (r == GOODIX_SLEPT) {	/* boot-49: the capture armed before s2idle is dead after the wake */
+			if ((r = goodix_reopen_after_sleep(&dev)) < 0) {
+				open_failed(ss, r, " after the system slept");
+				return;
+			}
+			LOGI("user %d: sensor reopened after the system slept; waiting for a finger again", ss->user);
+			continue;
+		}
 		if (r == -ECANCELED) {
 			cb_error(ss, ERR_CANCELED, 0);
 			settle_after_cancel();

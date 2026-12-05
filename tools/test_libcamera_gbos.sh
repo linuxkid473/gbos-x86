@@ -12,6 +12,8 @@ conv=$(mktemp -d)
 gcc -O2 -Wall -Wextra -Werror -o "$conv/convert" "$ROOT/tools/test_libcamera_gbos_convert.c"
 "$conv/convert" | grep -qx LIBCAMERA_GBOS_CONVERT_TEST_PASS || { rm -rf "$conv"; exit 1; }
 rm -rf "$conv"
+# The exposure-compensation hook (gbos_ev_hook.h) against a fake vendor library.
+sh "$ROOT/tools/test_libcamera_gbos_ev_hook.sh" | grep -qx LIBCAMERA_GBOS_EV_HOOK_TEST_PASS || exit 1
 NDK=${ANDROID_NDK:-$HOME/Android/Sdk/ndk/27.3.13750724}
 TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64
 if [ ! -x "$TC/bin/clang++" ] || [ ! -d "$MAIN/build/src/libcamera/include" ] ||

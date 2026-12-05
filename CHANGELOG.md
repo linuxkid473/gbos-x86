@@ -6,6 +6,64 @@ A line that starts with `#` is switched off. Remove the `#` to switch it on.
 
 ---
 
+## Battery charge limit
+
+**What it is:** gbOS86 can stop charging the battery at a level you choose (60%, 80% or 90%), so a laptop that is
+always plugged in keeps a healthier battery. Charging starts again 5% below that level.
+
+**How to switch it on:** in the **gbOS86 Updater** app, **Settings > Experimental > Boot options > Battery charge limit**,
+or in `gbos.cfg` remove the `#` from `#CHARGE_LIMIT=80` (any number from 50 to 100). It applies at the next start.
+
+Good to know:
+
+- It works on laptops whose firmware supports a charge limit (Dell, ThinkPad, ASUS and others). On other laptops nothing changes.
+- The laptop's firmware keeps the limit, so Windows and the BIOS see it too. To charge to full again, choose **100% (no limit)**.
+
+## Side buttons on the Dell Latitude 7320 Detachable
+
+- **Volume buttons:** they now work with the keyboard cover detached too. The laptop sends them through the cover
+  keyboard's own device, which Google's system turns off in tablet mode; gbOS86 now gives them a device of their own
+  ("gbOS86 volume buttons"). One click is one step; holding a button keeps changing the volume. To turn this off:
+  `VOLUME_KEYS=0` in `gbos.cfg`.
+- **Power button:** one press now turns the screen off (tested on the laptop). Before, the first press only locked the screen (Google's laptop
+  behaviour) and a second press was needed. To get Google's behaviour back: **Boot options > Power button > Lock first**,
+  or `POWER_BUTTON=lock` in `gbos.cfg`. On other laptops nothing changes unless you choose **Turn the screen off**.
+
+## Boot options in the Updater app
+
+**What it is:** if gbOS86 is installed on your laptop, you can now change the most useful settings of `gbos.cfg`
+without a second computer: open the **gbOS86 Updater** app, then **Settings > Experimental > Boot options**.
+
+You get plain switches and lists for:
+
+- **Memory:** compressed memory (zram) and its compression type
+- **Display:** display scaling and making everything smaller
+- **Device:** the device name
+- **Performance:** full CPU speed all the time
+- **Battery:** a charge limit
+- **Input:** quick touchpad flicks, input devices to ignore, the power button
+- **Latitude 7320 only:** tablet mode, the keyboard when the cover is detached, an external keyboard in tablet mode,
+  adaptive brightness, the fingerprint reader
+
+### How to use it
+
+1. Change what you want, then tap **Save**.
+2. Tap **Restart now** (or restart later). The new settings apply when the laptop starts.
+
+Good to know:
+
+- It works only on gbOS86 **installed** on the laptop, not when you run it live from the stick.
+- The app writes only the options in this list, and only values it offers. Your other lines in `gbos.cfg` stay as they are.
+  The previous file is kept as `gbos/gbos.cfg.bak`.
+- A setting you typed by hand that is not in the app's list (for example `ZRAM=60%`) shows as **Custom** and is kept
+  unless you change it.
+- **Updating with the USB stick (menu 1) replaces the laptop's `gbos.cfg` with the stick's.** It keeps the laptop's
+  previous file as `gbos/gbos.cfg.before-update`. The next time you open Boot options, the app lists your previous
+  values and asks **Restore your boot options?** Tap **Restore** (then restart), or **Keep current** to use the stick's.
+- Editing `gbos.cfg` by hand still works as before.
+
+---
+
 ## Optional zram (compressed memory)
 
 **What it is:** gbOS86 can keep some of the memory in RAM compressed. More apps then stay open in the

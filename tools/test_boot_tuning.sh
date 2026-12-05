@@ -224,6 +224,7 @@ GBOS_PROC_MODULES="$TMP/proc_modules"
 gbos_load_opmodes() { :; }
 gbos_preload_phy() { :; }   # #62's r8169 PHY preload: not under test here
 gbos_preload_qcom_wifi() { :; }
+gbos_load_tps68470_children() { :; }; gbos_modcache_load() { :; }   # tested below
 mdev() { :; }
 log() { :; }
 sleep() { echo s >> "$TMP/sleeps"; }
@@ -241,7 +242,7 @@ cp_case() {
 cp_case "5 3 0" 3 2      # settles: no sleep after the empty pass
 cp_case "0" 1 0          # nothing to load (the hook's second run): no sleep at all
 cp_case "1 1 1 1 1" 4 4  # still loading: capped at 4 passes, each followed by the settle
-unset -f sleep gbos_coldplug_pass gbos_preload_phy gbos_preload_qcom_wifi mdev gbos_settle_devices
+unset -f sleep gbos_coldplug_pass gbos_preload_phy gbos_preload_qcom_wifi mdev gbos_settle_devices gbos_load_tps68470_children gbos_modcache_load
 
 # Qualcomm Wi-Fi preload (ath11k_pci/ath12k): qrtr + qrtr_mhi + michael_mic loaded before coldplug only when PCI 0x17cb class 0x0280* exists.
 sed -n '/^gbos_preload_qcom_wifi() {/,/^}/p' "$ROOT/usb/hwdetect.sh" > "$TMP/qcom_wifi.sh"
@@ -264,6 +265,33 @@ GBOS_SYSFS_ROOT="$TMP/qcomsys" GBOS_PROC_MODULES="$TMP/qcom_proc" gbos_preload_q
 GBOS_PROC_MODULES="$TMP/qcom_proc" gbos_preload_usb_net
 [ "$(tr '\n' ' ' < "$TMP/qcom_mods")" = "cdc_ether cdc_ncm rndis_host " ] || { echo "usb_net: expected cdc_ether + cdc_ncm + rndis_host, got $(cat "$TMP/qcom_mods")" >&2; exit 1; }
 unset -f modprobe
+
+sed -n '/^gbos_coldplug() {/,/^}/p' "$ROOT/usb/hwdetect.sh" | grep -q 'gbos_load_tps68470_children && gbos_modcache_load' \
+  || { echo "coldplug: the cached driver list must load (after the PMIC children) before pass 1" >&2; exit 1; }
+grep -q 'if gbos_coldplug; then gbos_preload_usb_net; gbos_wait_devices \${1:-15}; gbos_modcache_save; fi' "$ROOT/usb/hwdetect.sh" \
+  || { echo "hwdetect: the driver list must be saved after the devices settled" >&2; exit 1; }
+
+# Driver list cache: used only with a matching key, loads in one modprobe, saved in load order, rewritten only on change.
+sed -n '/^gbos_modcache_key() {/,/^gbos_modcache_save() {/p' "$ROOT/usb/hwdetect.sh" > "$TMP/mc.sh"
+sed -n '/^gbos_modcache_save() {/,/^}/p' "$ROOT/usb/hwdetect.sh" | tail -n +2 >> "$TMP/mc.sh"
+MC="$TMP/mc"; command mkdir -p "$MC/dmi"; echo "Dell Inc." > "$MC/dmi/sys_vendor"; echo "Latitude 7320 Detachable" > "$MC/dmi/product_name"; echo 0A45 > "$MC/dmi/product_sku"
+echo "intel_hid: kernel/x.ko" > "$MC/modules.dep"
+printf 'snd_sof 1 0\nintel_hid 1 0\nwmi 1 0\n' > "$MC/proc_modules"   # newest first, as in /proc/modules
+mc_run() { ( set +e; G=$MC; GBOS_MODCACHE="$MC/cache.txt"; GBOS_DMI_DIR="$MC/dmi"; GBOS_MODDEP="$MC/modules.dep"; GBOS_PROC_MODULES="$MC/proc_modules"
+  modprobe() { echo "modprobe $*" >> "$MC/calls"; }; log() { echo "LOG $*" >> "$MC/calls"; }
+  . "$TMP/mc.sh"; "$@" ); }
+: > "$MC/calls"; mc_run gbos_modcache_load; [ ! -s "$MC/calls" ] || { echo "cache: no file must mean no action" >&2; exit 1; }
+mc_run gbos_modcache_save
+[ "$(tail -n +2 "$MC/cache.txt" | tr '\n' ' ')" = "wmi intel_hid snd_sof " ] || { echo "cache: must be saved in load order: $(cat "$MC/cache.txt")" >&2; exit 1; }
+head -1 "$MC/cache.txt" | grep -q 'Latitude_7320_Detachable' || { echo "cache: key must name the machine" >&2; exit 1; }
+: > "$MC/calls"; mc_run gbos_modcache_load
+grep -qx 'modprobe -a -q -b wmi intel_hid snd_sof' "$MC/calls" || { echo "cache: one modprobe with the list expected: $(cat "$MC/calls")" >&2; exit 1; }
+touch -d '2001-01-01' "$MC/cache.txt"; mc_run gbos_modcache_save; [ "$(date -r "$MC/cache.txt" +%Y)" = 2001 ] || { echo "cache: unchanged list must not be rewritten" >&2; exit 1; }
+echo "Latitude 5300" > "$MC/dmi/product_name"; : > "$MC/calls"; mc_run gbos_modcache_load
+if grep -q '^modprobe' "$MC/calls"; then echo "cache: another machine's list must not load" >&2; exit 1; fi
+echo "Latitude 7320 Detachable" > "$MC/dmi/product_name"; echo "changed" >> "$MC/modules.dep"; : > "$MC/calls"; mc_run gbos_modcache_load
+if grep -q '^modprobe' "$MC/calls"; then echo "cache: a list for another module tree must not load" >&2; exit 1; fi
+: > "$MC/calls"; ( MODULE_CACHE=0; mc_run gbos_modcache_load ); if grep -q '^modprobe' "$MC/calls"; then echo "cache: MODULE_CACHE=0 must turn it off" >&2; exit 1; fi
 
 # Settle after a pass: returns once the modalias count holds for two polls, at most GBOS_SETTLE_POLLS polls.
 sed -n '/^gbos_settle_devices() {/,/^}/p' "$ROOT/usb/hwdetect.sh" > "$TMP/settle.sh"
@@ -361,7 +389,26 @@ command mkdir -p "$U/drivers/usb-storage/1-1:1.0/host0/target0:0:0/0:0:0:0/block
 GBOS_SYSFS_ROOT="$TMP/usbsys" usb_settled >/dev/null || { echo "usb_settled: a stick with its disk is settled" >&2; exit 1; }
 command mkdir -p "$U/drivers/uas/2-1:1.0/host1"
 if GBOS_SYSFS_ROOT="$TMP/usbsys" usb_settled >/dev/null; then echo "usb_settled: a uas stick without its disk must not be settled" >&2; exit 1; fi
-grep -q 'STICK_SETTLE_S' "$ROOT/usb/stage0_init.sh" && grep -q 'n -ge 6' "$ROOT/usb/stage0_init.sh" || { echo "stage0: settle wait or 6 s cap missing" >&2; exit 1; }
+grep -q 'STICK_SETTLE_Q' "$ROOT/usb/stage0_init.sh" && grep -q 'n -ge 24' "$ROOT/usb/stage0_init.sh" && grep -q 'sleep 0.25' "$ROOT/usb/stage0_init.sh" || { echo "stage0: settle wait, quarter-second poll or 6 s cap missing" >&2; exit 1; }
+# The wait loop itself, with stubs: quiet USB ends it after the settle (7 polls = 1750 ms), a busy USB at the 6 s cap,
+# a stick that shows up wins, and before GBOSSYS appears it waits in whole seconds.
+sed -n '/^STICK=; SYS=; n=0; usbn=; still=0; waited=0$/,/^done$/p' "$ROOT/usb/stage0_init.sh" > "$TMP/wait.sh"
+[ -s "$TMP/wait.sh" ] || { echo "stage0: stick wait loop not found" >&2; exit 1; }
+wait_run() {  # $1 = polls before GBOSSYS appears, $2 = poll at which a stick appears (0 = never), $3 = busy USB (1/0)
+  ( set +e; calls=0; slept=
+    mdev() { calls=$((calls+1)); }
+    findfs() { case $1 in LABEL=GBOS) [ "$W_STICK" != 0 ] && [ $calls -ge $W_STICK ] && echo /dev/sdb1;; LABEL=GBOSSYS) [ $calls -gt $W_SYS ] && echo /dev/nvme0n1p5;; esac; }
+    usb_settled() { [ "$W_BUSY" = 1 ] && echo $calls || echo 30; }
+    sleep() { slept="$slept $1"; }
+    log() { echo "LOG $*"; }
+    W_SYS=$1; W_STICK=$2; W_BUSY=$3
+    . "$TMP/wait.sh"
+    echo "STICK=$STICK SYS=$SYS n=$n slept=$slept" )
+}
+o=$(wait_run 0 0 0); echo "$o" | grep -q 'after 1750 ms with GBOSSYS' || { echo "wait: quiet USB should settle at 1750 ms: $o" >&2; exit 1; }
+o=$(wait_run 0 0 1); echo "$o" | grep -q 'n=24 ' || { echo "wait: busy USB must stop at the 6 s cap: $o" >&2; exit 1; }
+o=$(wait_run 0 3 1); echo "$o" | grep -q 'STICK=/dev/sdb1' || { echo "wait: a stick that appears must win: $o" >&2; exit 1; }
+o=$(wait_run 2 0 0); echo "$o" | grep -q 'slept= 1 1 0.25' || { echo "wait: whole seconds before GBOSSYS, then quarters: $o" >&2; exit 1; }
 grep -q 'cmp -s /bin/busybox /gbos/busybox' "$ROOT/usb/stage0_init.sh" || { echo "stage0: busybox must be copied only when it changed" >&2; exit 1; }
 if grep -qx 'cp /bin/busybox /gbos/busybox 2>/dev/null' "$ROOT/usb/stage0_init.sh"; then echo "stage0: unconditional busybox copy is back" >&2; exit 1; fi
 

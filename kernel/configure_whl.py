@@ -134,7 +134,17 @@ _m('SURFACE_KBD')
 _y('VMD')
 # Laptop platform drivers (hotkeys, rfkill, fan/thermal, battery thresholds). The vendor menus gate the drivers.
 _y('X86_PLATFORM_DEVICES', 'X86_PLATFORM_DRIVERS_DELL', 'X86_PLATFORM_DRIVERS_HP', 'ACPI_VIDEO', 'RFKILL_INPUT')
-_m('INTEL_PMT_TELEMETRY', 'INTEL_PMT_CLASS')
+# INTEL_PMC_CORE (s2idle/S0ix residency and the substate blockers in debugfs) depends on INTEL_PMT_TELEMETRY, which depends on
+# INTEL_VSEC: with VSEC off all three were silently dropped (kernel #64 had no pmc_core; Latitude 7320 sleep work, 2026-11-29).
+_m('INTEL_VSEC', 'INTEL_PMT_TELEMETRY', 'INTEL_PMT_CLASS')
+# USB-C ports through the firmware's UCSI interface (ACPI USBC000/PNP0CA0; TYPEC_UCSI is built in): /sys/class/typec port roles,
+# partner and power data for Android's USB HAL. HDCP 2.x over the ME firmware (MEI client b638ab7e...) for i915 on external displays.
+# Both were absent through kernel #66 (Latitude 7320 boot 49: USBC000 and the HDCP MEI client had no driver).
+_m('UCSI_ACPI', 'INTEL_MEI_HDCP')
+# Side buttons of tablets and detachables that the firmware describes as a Windows button array (ACPI INT33D2/PNP0C40, GPIO
+# keys: volume up/down, rotation lock). Latitude 7320 Detachable: ueventd logged "Unable to find a module for acpi:INT33D2" through
+# kernel #68, so its volume buttons had no driver. gpio-keys (KEYBOARD_GPIO, built in) reports press and release, so a held key repeats.
+_m('INPUT_SOC_BUTTON_ARRAY')
 _m('DELL_LAPTOP', 'DELL_WMI', 'DELL_SMBIOS', 'DELL_WMI_DESCRIPTOR', 'THINKPAD_ACPI', 'HP_WMI', 'IDEAPAD_LAPTOP',
    'ASUS_WMI', 'ASUS_NB_WMI', 'ACER_WMI', 'SAMSUNG_LAPTOP', 'MSI_WMI', 'TOSHIBA_ACPI', 'SONY_LAPTOP',
    'FUJITSU_LAPTOP', 'PANASONIC_LAPTOP', 'LG_LAPTOP', 'INTEL_HID_EVENT', 'INTEL_VBTN', 'INTEL_WMI_SBL_FW_UPDATE',
@@ -201,7 +211,9 @@ REQUIRED = ['DRM_I915', 'TRIM_UNUSED_KSYMS', 'MODULE_SIG_PROTECT', 'ANDROID_BIND
             'SND_SOC_AMD_RENOIR_MACH', 'SND_SOC_AMD_YC_MACH', 'SND_SOC_AMD_PS', 'SND_SOC_AMD_PS_MACH',
             'SND_SOC_AMD_ACP_PCI', 'SND_AMD_ASOC_ACP70', 'SND_SOC_AMD_LEGACY_MACH', 'SERIAL_MULTI_INSTANTIATE',
             'MOUSE_PS2_ELANTECH', 'MOUSE_PS2_ELANTECH_SMBUS', 'MOUSE_ELAN_I2C_SMBUS',
-            'SND_HDA_SCODEC_MAX98390_I2C', 'SURFACE_KBD']
+            'SND_HDA_SCODEC_MAX98390_I2C', 'SURFACE_KBD',
+            'INTEL_VSEC', 'INTEL_PMT_TELEMETRY', 'INTEL_PMC_CORE',
+            'UCSI_ACPI', 'INTEL_MEI_HDCP']
 
 
 def parse(text):
