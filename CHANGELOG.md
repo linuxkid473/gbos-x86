@@ -6,6 +6,19 @@ A line that starts with `#` is switched off. Remove the `#` to switch it on.
 
 ---
 
+## Optional open thermal HAL (not tested on hardware yet)
+
+**What it is:** Google's temperature service for Android is written for Google's own laptop. On other laptops it
+keeps failing to read sensors it does not have, thousands of times per start. This is a small open replacement that
+reads whatever temperature sensors your laptop really has and stays quiet when there are none. It only reports
+temperatures; it does not slow anything down.
+
+**Default: off.** In `gbos/gbos.cfg` change `THERMAL_HAL=0` to `THERMAL_HAL=1`. It also needs the file
+`gbos/gbos_thermal_hal` on the stick, which a normal `./build.sh` image does not include yet. Nobody has tried it on a
+laptop yet, so if the screen or sound misbehaves after switching it on, set it back to `0`.
+
+---
+
 ## Optional zram (compressed memory)
 
 **What it is:** gbOS86 can keep some of the memory in RAM compressed. More apps then stay open in the
