@@ -77,7 +77,7 @@ public class CheckJob extends JobService {
         long told = Prefs.get(c).getLong("notified_seq", 0);
         if ((d.kind == Updater.Kind.AVAILABLE || d.kind == Updater.Kind.BLOCKED) && f.seq > told) {
             String text = d.message + (f.notes().isEmpty() ? "" : "\n\nWhat's new: " + String.join("; ", f.notes()));
-            Notifier.show(c, Notifier.ID_AVAILABLE, Notifier.CH_UPDATES, "gbOS86 update " + f.seq + " available", text);
+            Notifier.show(c, Notifier.ID_AVAILABLE, Notifier.CH_UPDATES, f.name() + " available", text);
             Prefs.get(c).edit().putLong("notified_seq", f.seq).apply();
         }
     }

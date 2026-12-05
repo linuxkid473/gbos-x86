@@ -468,7 +468,7 @@ public class MainActivity extends Activity {
                         if (d.kind == Updater.Kind.UP_TO_DATE) {
                             updateStatusTitle.setText("System is up to date");
                         } else if (d.kind == Updater.Kind.AVAILABLE) {
-                            updateStatusTitle.setText("Update available: seq " + f.seq);
+                            updateStatusTitle.setText("Update available: " + (f.number() > 0 ? f.label() : "seq " + f.seq));
                         } else if (d.kind == Updater.Kind.WAITING) {
                             updateStatusTitle.setText("Update ready to install");
                         } else if (d.kind == Updater.Kind.FINISHING) {
@@ -514,7 +514,7 @@ public class MainActivity extends Activity {
         Updater.Info i = info;
         if (i == null) return;
         StringBuilder sb = new StringBuilder();
-        sb.append(i.seq > 0 ? "gbOS86 update " + i.seq : "gbOS86 (installed from the USB stick)");
+        sb.append(i.seq > 0 ? Feed.name(i.seq, Prefs.numberOf(this, i.seq)) : "gbOS86 (installed from the USB stick)");
         sb.append(" • Google build ").append(i.googleBuild > 0 ? i.googleBuild : "unknown");
         if (i.freeKb >= 0) sb.append("\nFree space on system partition: ").append(Util.size(i.freeKb * 1024));
         if (!i.hasKey()) sb.append("\n⚠ No update key installed: updates are refused. Update once with the USB stick.");
@@ -538,7 +538,7 @@ public class MainActivity extends Activity {
         if (d.kind == Updater.Kind.AVAILABLE && d.needsSuper) {
             long git = d.asset == null ? 0 : d.asset.size, google = f.googleSuper.bytes * 2;
             googleStatus.setText("Googlebook OS " + name + " is available" + (f.googleVersion != null ? " (version " + f.googleVersion + ")" : "")
-                    + ", with gbOS86 update " + f.seq + ". Download: about " + Util.size(google)
+                    + ", with " + f.name() + ". Download: about " + Util.size(google)
                     + " from Google and " + Util.size(git) + " from GitHub. It is installed at the next restart; apps and data are kept.");
             googleInstallButton.setText("Download " + name + " and install");
         } else {
@@ -703,7 +703,7 @@ public class MainActivity extends Activity {
         long sup = f.googleSuper.bytes, git = d.asset == null ? 0 : d.asset.size;
         android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
         boolean metered = cm != null && cm.isActiveNetworkMetered();
-        String msg = "Update " + f.seq + " brings a new Google build (" + f.googleBuild + "). Its system image is Google's, so the app downloads "
+        String msg = f.title() + " brings a new Google build (" + f.googleBuild + "). Its system image is Google's, so the app downloads "
                 + "it from Google (dl.google.com) and rebuilds super.img on this laptop.\n\n"
                 + "• Download: " + Util.size(git) + " from GitHub, plus about " + Util.size(sup * 2) + " from Google (at most Google's "
                 + "whole file, about 7.7 GB).\n"
@@ -728,7 +728,7 @@ public class MainActivity extends Activity {
             msg += "\n\nThe new Google build is downloaded from Google and super.img is rebuilt here. Use Wi-Fi; this can take "
                     + "a long time. Keep the laptop plugged in and awake.";
         new AlertDialog.Builder(this)
-                .setTitle("Download update " + d.feed.seq + "?")
+                .setTitle("Download " + d.feed.label() + "?")
                 .setMessage(msg)
                 .setPositiveButton("Download", (x, y) -> { UpdateService.start(this, d); progressView.setText("Starting ..."); })
                 .setNegativeButton("Cancel", null)

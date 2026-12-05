@@ -26,6 +26,10 @@
 #   --no-upload         make and check everything, upload nothing      --yes   upload without asking
 #   --allow-unpushed    publish a commit the remote does not have (the app then calls the system "not in the project's sources")
 #   --notes FILE        release notes (default: the commit subjects since the previous update)
+#   --number N          name it "GBOS Update #N". Default for the main repository (REPO in tools/release.conf): one more than
+#                       the number in the published feed, 1 when none is published yet. --no-number: no name (lab, forks).
+#                       The number is the feed's first "note" line (apps already on laptops reject unknown lines and show the
+#                       note as text); the tag stays sysupdate-<seq>, and seq still orders the updates.
 #   tests: --src USBDIR --commit-id ID (a usb/-like folder instead of git), --bases-dir DIR, --google-url URL, --no-super-check
 #
 # The private key stays offline (docs/system-update.md, "The signing key"): plug the key stick in, run this, unplug it.
@@ -37,7 +41,7 @@ say() { echo "== $*"; }
 sha() { sha256sum "$1" | cut -c1-64; }
 
 KEY=; TREE=; REV=HEAD; KERNEL=; SEQ=; NBASES=3; REPO=; PARTS=; OUT=$ROOT/build/releases; UPLOAD=1; YES=0; UNPUSHED=0; NOTES=
-SRCDIR=; COMMIT_ID=; BASESDIR=; GURL=; SUPERCHECK=; SINCE=
+SRCDIR=; COMMIT_ID=; BASESDIR=; GURL=; SUPERCHECK=; SINCE=; NUMBER=auto
 while [ $# -gt 0 ]; do
   case "$1" in
     --key) KEY=$2; shift 2;; --tree) TREE=$2; shift 2;; --commit) REV=$2; shift 2;; --kernel) KERNEL=$2; shift 2;;
@@ -45,6 +49,7 @@ while [ $# -gt 0 ]; do
     --out) OUT=$2; shift 2;; --no-upload) UPLOAD=0; shift;; --yes) YES=1; shift;; --allow-unpushed) UNPUSHED=1; shift;;
     --notes) NOTES=$2; shift 2;; --src) SRCDIR=$2; shift 2;; --commit-id) COMMIT_ID=$2; shift 2;; --bases-dir) BASESDIR=$2; shift 2;;
     --google-url) GURL=$2; shift 2;; --no-super-check) SUPERCHECK=--no-super-check; shift;;
+    --number) NUMBER=$2; shift 2;; --no-number) NUMBER=; shift;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0;;
     *) die "unknown option $1 (--help)";;
   esac
@@ -70,6 +75,23 @@ fi
 echo "$REPO" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || die "--repo must be OWNER/NAME"
 TAG=sysupdate-$SEQ
 URLBASE=https://github.com/$REPO/releases/download/$TAG/
+
+# "GBOS Update #N": only the main repository's updates are numbered (the lab and forks keep their seq).
+if [ "$NUMBER" = auto ]; then
+  NUMBER=
+  _main=$(sed -n 's/^REPO=//p' "$ROOT/tools/release.conf" 2>/dev/null | tail -n 1)
+  if [ -n "$_main" ] && [ "$REPO" = "$_main" ]; then
+    # the published feed is public: its first note names the newest update (a missing feed = nothing published yet = #1)
+    if curl -fsSL --retry 3 -o "$T/oldfeed" "https://github.com/$REPO/releases/download/sysupdate-feed/gbos86-update.feed" 2>"$T/curl.err"; then
+      _last=$(sed -n '/^note /{s/^note GBOS Update #\([1-9][0-9]\{0,8\}\)$/\1/p;q}' "$T/oldfeed")
+      [ -n "$_last" ] || die "the published feed of $REPO has no \"GBOS Update #N\" line: pass --number N"
+      NUMBER=$((_last + 1))
+    elif grep -q 'error: 404' "$T/curl.err"; then NUMBER=1
+    else die "cannot read the published feed of $REPO to number this update ($(cat "$T/curl.err")): pass --number N"; fi
+  fi
+fi
+[ -z "$NUMBER" ] || echo "$NUMBER" | grep -qE '^[1-9][0-9]{0,8}$' || die "--number must be a number from 1"
+LABEL=${NUMBER:+GBOS Update #$NUMBER}
 
 if [ -n "$SRCDIR" ]; then
   SRCARGS="--src $SRCDIR --commit-id ${COMMIT_ID:-0000000000000000000000000000000000000000}"
@@ -196,12 +218,14 @@ say "feed"
   [ -n "$DELTA" ] && echo "asset delta $NAME-delta.tar $(stat -c %s "$REL/$NAME-delta.tar") $(sha "$REL/$NAME-delta.tar")"
   echo "asset manifest $NAME.manifest $(stat -c %s "$REL/$NAME.manifest") $(sha "$REL/$NAME.manifest")"
   if [ -n "$GOOGLE" ]; then echo "google_zip $GURL"; cat "$T/google"; fi
+  # the name first: the app reads the first note as the update's number (core/Feed.java number())
+  [ -z "$LABEL" ] || echo "note $LABEL"
   if [ -n "$NOTES" ]; then cat "$NOTES"
   elif [ -z "$SRCDIR" ]; then
     _pc=$(tail -n 1 "$T/bases" | cut -d' ' -f2); _pc=${_pc:+$(sed -n 's/^commit \([0-9a-f]\{40\}\)$/\1/p' "$_pc")}
     if [ -n "$_pc" ] && git -C "$ROOT" cat-file -e "$_pc^{commit}" 2>/dev/null; then git -C "$ROOT" log --format=%s "$_pc..$COMMIT" -- usb
     else git -C "$ROOT" log --format=%s -n 10 "$COMMIT" -- usb; fi
-  fi | tr -cd '\40-\176\n' | cut -c1-200 | grep . | head -n 20 | sed 's/^/note /'
+  fi | tr -cd '\40-\176\n' | cut -c1-200 | grep . | grep -v '^GBOS Update #' | head -n $([ -n "$LABEL" ] && echo 19 || echo 20) | sed 's/^/note /'
 } > "$T/feed.body"
 # one file, so replacing it on GitHub is never half done: the signed text (up to "end N"), then its signature as the last line
 { cat "$T/feed.body"; echo "end $(wc -l < "$T/feed.body")"; } > "$T/feed.signed"
@@ -216,7 +240,7 @@ echo "release $TAG on github.com/$REPO:"
 for _f in "$REL"/*.tar "$REL/$NAME.manifest" "$REL/gbos86-update.feed"; do
   printf '  %-60s %8s KB\n' "$(basename "$_f")" "$(( $(stat -c %s "$_f") / 1024 ))"
 done
-echo "  set $SETID, seq $SEQ, Google build $GB, commit $COMMIT"
+echo "  ${LABEL:+$LABEL: }set $SETID, seq $SEQ, Google build $GB, commit $COMMIT"
 [ -n "$DELTA" ] && echo "  delta covers seq $(cat "$T/baseseqs")" || echo "  no delta (no earlier update to build it from)"
 [ -n "$GOOGLE" ] && echo "  new-Google-build laptops can rebuild super.img from $GURL (Settings > General > Google builds in the app; on by default)"
 echo "  files: $REL"
@@ -227,11 +251,11 @@ if [ $YES = 0 ]; then
   [ "$_a" = yes ] || { echo "not uploaded"; exit 0; }
 fi
 say "uploading"
-_nf=$T/notes; { echo "gbOS86 system update $SEQ (Google build $GB, commit $COMMIT)."; echo
+_nf=$T/notes; { echo "${LABEL:+$LABEL: }gbOS86 system update $SEQ (Google build $GB, commit $COMMIT)."; echo
   echo "Installed by the gbOS86 Updater app on the laptop. The files are signed; the laptop checks them before installing."
-  sed -n 's/^note /- /p' "$REL/gbos86-update.feed"; } > "$_nf"
+  sed -n 's/^note /- /p' "$REL/gbos86-update.feed" | grep -v '^- GBOS Update #'; } > "$_nf"
 # shellcheck disable=SC2046
-gh release create "$TAG" --repo "$REPO" --title "gbOS86 system update $SEQ" --notes-file "$_nf" --latest=false \
+gh release create "$TAG" --repo "$REPO" --title "${LABEL:-gbOS86 system update $SEQ}" --notes-file "$_nf" --latest=false \
   "$REL"/*.tar "$REL/$NAME.manifest" "$REL/gbos86-update.feed" || die "creating release $TAG failed"
 # the feed moves only after the release it points to is complete
 gh release view sysupdate-feed --repo "$REPO" >/dev/null 2>&1 \

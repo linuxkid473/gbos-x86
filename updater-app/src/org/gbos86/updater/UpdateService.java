@@ -69,7 +69,7 @@ public class UpdateService extends Service {
                 }, State.cancel);
                 State.message = r;
                 State.done = true;
-                Notifier.show(this, Notifier.ID_DONE, Notifier.CH_UPDATES, "gbOS86 update " + d.feed.seq + " is ready",
+                Notifier.show(this, Notifier.ID_DONE, Notifier.CH_UPDATES, d.feed.name() + " is ready",
                         "Restart the laptop to install it. It is checked again before anything changes.");
             } catch (Util.Cancelled e) {
                 State.message = "Stopped. Tap \"Download and install\" again to continue (the download resumes"
@@ -78,7 +78,7 @@ public class UpdateService extends Service {
             } catch (Exception e) {
                 State.message = "Failed: " + e.getMessage();
                 State.failed = true;
-                Notifier.show(this, Notifier.ID_DONE, Notifier.CH_UPDATES, "gbOS86 update " + d.feed.seq + " failed", String.valueOf(e.getMessage()));
+                Notifier.show(this, Notifier.ID_DONE, Notifier.CH_UPDATES, d.feed.name() + " failed", String.valueOf(e.getMessage()));
             } finally {
                 State.running = false;
                 stopForeground(STOP_FOREGROUND_REMOVE);
