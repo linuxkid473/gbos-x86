@@ -177,6 +177,11 @@ FW=gbos86-firmware-12dfe670-sof2026.09.2-r4.tar.xz;        FW_SHA=8ad4ce620194e6
 REL_KSU=https://github.com/tiann/KernelSU/releases/download/v3.3.1
 KSU_APK=KernelSU_v3.3.1_32680-release.apk;                  KSU_APK_SHA=b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450
 KSUD=ksud-x86_64-linux-android;                             KSUD_SHA=5324a1e8f2f3c74dc69624c4cd973fb9bc1d5da3614a2f2e694583f73bd13cbd
+# The gbOS86 Updater app (updater-app/): over-the-air system updates (docs/system-update.md). The APK is built by updater-app/build.sh and
+# signed with the project's app key (never committed); release updater-r1 holds the signed build, so images built here get it too.
+# A build you made yourself (usb/gbos86-updater.apk present) is left alone.
+REL_UPD=https://github.com/linuxkid473/gbos-x86/releases/download/updater-r1
+UPD=gbos86-updater-2.0.apk;                                 UPD_SHA=8c5b37d921031300b92648671ca81f43eddb7a67fb395fc2c37ffc7ec235ecd8
 # SwiftShader as an Android Vulkan HAL (tools/swiftshader-android/build.sh): hook.sh binds it over Google's Intel Vulkan driver on
 # laptops without an Intel GPU (AMD, NVIDIA) or on older Intel laptops (Gen <= 8 Broadwell/Haswell) lacking hardware Vulkan in Google's image.
 REL_SWR=https://github.com/linuxkid473/gbos-x86/releases/download/v38
@@ -204,6 +209,7 @@ have_mods() {
   }
 }
 have_swr() { [ -f usb/patched/vulkan.swiftshader.so ]; }
+have_upd() { [ -f usb/gbos86-updater.apk ]; }
 want_radv() { [ -n "$RADV_SHA" ] && [ "${GBOS_RADV:-1}" != 0 ] && [ ! -f usb/patched/vulkan.radv.so ]; }
 have_ksu() { [ -f usb/ksu/manager.apk ] && [ -f usb/ksu/ksud ]; }
 have_parts() {
@@ -230,6 +236,7 @@ have_mods || NEED="$NEED\n  - $MODS (14 MB, from this project's GitHub release)"
 have_swr || NEED="$NEED\n  - $SWR (software GPU driver for AMD graphics, 6 MB, from this project's GitHub release)"
 want_radv && NEED="$NEED\n  - $RADV (AMD GPU Vulkan driver RADV, from this project's GitHub release; GBOS_RADV=0 to skip)"
 have_ksu || NEED="$NEED\n  - $KSU_APK + $KSUD (19 MB, from the KernelSU release on GitHub)"
+have_upd || NEED="$NEED\n  - $UPD (the gbOS86 Updater app for over-the-air updates, 0.3 MB, from this project's GitHub release)"
 if [ -z "$NEED" ]; then say "everything is already downloaded"; else
   printf 'This will download:%b\n' "$NEED"
 fi
@@ -306,6 +313,11 @@ if ! have_ksu; then
   fetch "$REL_KSU/$KSUD" "usb/ksu/ksud" "$KSUD_SHA"
   chmod 755 usb/ksu/ksud
 else say "    KernelSU manager + ksud: present"; fi
+if ! have_upd; then
+  # Over-the-air updates need the app; a failed download is a warning (the image still boots, updates then come from the stick).
+  if ( fetch "$REL_UPD/$UPD" "usb/gbos86-updater.apk" "$UPD_SHA" ); then :
+  else printf '\nWARNING: no Updater app in this image; over-the-air updates will not be offered (update with the stick instead).\n'; fi
+else say "    Updater app: present"; fi
 
 # Latitude 7320 cameras: check the payload only now, after step 3/4 put the module tree and firmware in usb/ (a fresh clone has
 # neither before; issue 65). The release modules (r5) and firmware (r4) have no IPU6 driver or ipu6_fw.bin, so without a kernel
