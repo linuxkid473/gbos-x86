@@ -198,7 +198,7 @@ mkdir -p "$MNT_SYS/EFI/BOOT" "$MNT_SYS/gbos/logs"
 # The same files and folders usb/install.sh copies to an internal disk (tools/test_build_lists.sh keeps them in step).
 for f in hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh \
          tablet_mode.sh hwdetect.sh sensordiag.sh mask_vendor_modules.sh install.sh apex_patch.sh gbos.cfg \
-         crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk; do
+         crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp gbos_thermal_hal sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk; do
   [ -f "$U/$f" ] && cp "$U/$f" "$MNT_SYS/gbos/$f"
 done
 
@@ -244,6 +244,16 @@ if [ "${GBOS_IPU6_CAMERA_BRIDGE:-0}" = 1 ]; then
   if grep -q '^CAMERA_BRIDGE=' "$MNT_SYS/gbos/gbos.cfg"; then sed -i 's/^CAMERA_BRIDGE=.*/CAMERA_BRIDGE=1/' "$MNT_SYS/gbos/gbos.cfg"
   else printf '\nCAMERA_BRIDGE=1\n' >> "$MNT_SYS/gbos/gbos.cfg"; fi
 fi
+
+# Open-Source Reimplementation (Alpha), from build.sh --open-source-alpha: "KEY=1 ..." gbos.cfg keys for this install only.
+for _kv in ${GBOS_OPEN_ALPHA_CFG:-}; do
+  _k=${_kv%%=*}; _v=${_kv#*=}
+  case "$_k" in ''|*[!A-Z0-9_]*) die "GBOS_OPEN_ALPHA_CFG: bad key '$_k'";; esac
+  case "$_v" in ''|*[!A-Za-z0-9]*) die "GBOS_OPEN_ALPHA_CFG: bad value for $_k";; esac
+  if grep -q "^${_k}=" "$MNT_SYS/gbos/gbos.cfg"; then sed -i "s/^${_k}=.*/${_k}=${_v}/" "$MNT_SYS/gbos/gbos.cfg"
+  else printf '\n%s=%s\n' "$_k" "$_v" >> "$MNT_SYS/gbos/gbos.cfg"; fi
+  say "gbos.cfg: ${_k}=${_v} (Open-Source Reimplementation, Alpha)"
+done
 
 # Apply hardware auto-tailoring if enabled
 if [ "$AUTO_TAILOR" = 1 ]; then

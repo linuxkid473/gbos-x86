@@ -392,6 +392,40 @@ gbos_latitude_thermal_config() {
   [ "$_tc_done" -gt 0 ] && log "hook: Latitude 7320 thermal config installed ($_tc_done path(s))"
 }
 
+# Open thermal HAL (thermal/ in the repo, usb/gbos_thermal_hal on the stick), off unless THERMAL_HAL=1 in gbos.cfg. Google's Pixel
+# thermal HAL reads zones that don't exist on a PC and retried thousands of times per boot (HANDOFF.md 2026-12-03). The open
+# one answers from /sys/class/thermal and stays quiet when there is nothing to read. Both register android.hardware.thermal.
+# IThermal/default, so Google's service is switched off by emptying its .rc (gbos_thermal_hal_hide_google). Not a bind over
+# the binary: that .rc service has no seclabel and a stick file has no domain transition, so ours gets an explicit one, as soft_gk does.
+# gbos_thermal_hal_select sets GBOS_THERMAL_HAL_RC (the gbos.rc service block) and leaves it empty when Google's HAL stays.
+gbos_thermal_hal_select() {
+  GBOS_THERMAL_HAL_RC=
+  [ "${THERMAL_HAL:-0}" = 1 ] || { log "hook: thermal HAL: Google's (THERMAL_HAL=0)"; return 0; }
+  if [ ! -x "$G/gbos_thermal_hal" ]; then
+    log "hook: THERMAL_HAL=1 but gbos/gbos_thermal_hal is missing or not executable: Google's thermal HAL stays"
+    return 0
+  fi
+  GBOS_THERMAL_HAL_RC="# Open thermal HAL (thermal/thermal_hal.cpp) in place of Google's vendor.thermal-hal (hidden below).
+service gbos_thermal_hal /postinstall/gbos/gbos_thermal_hal
+    class hal
+    user system
+    group system
+    priority -10
+    seclabel u:r:hal_thermal_default:s0
+    interface aidl android.hardware.thermal.IThermal/default"
+  log "hook: thermal HAL: open gbos_thermal_hal selected (THERMAL_HAL=1)"
+}
+# $1 = new root. Empties Google's thermal-service rc (its service and the property trigger that starts it).
+gbos_thermal_hal_hide_google() {
+  [ -n "${GBOS_THERMAL_HAL_RC:-}" ] || return 0
+  : > /tmp/empty.rc
+  if mount --bind /tmp/empty.rc "$1/vendor/etc/init/android.hardware.thermal-service.pixel.rc"; then
+    log "hook: thermal HAL: Google's android.hardware.thermal-service.pixel not started"
+  else
+    log "hook: thermal HAL: cannot hide Google's thermal-service rc, both HALs will try to register IThermal/default"
+  fi
+}
+
 gbos_configure_kvm_trace() {
   GBOS_KVM_TRACE_SETUP=
   GBOS_KVM_TRACE_ON=
@@ -1026,6 +1060,7 @@ fi
   fi
   gbos_tablet_mode_config
   gbos_sysupdate_rc
+  gbos_thermal_hal_select
   gbos_ath11k_wifi_tuning
   FPRC=
   if [ "${FINGERPRINT:-1}" != 0 ]; then
@@ -1348,6 +1383,8 @@ service gbos_soft_gk /postinstall/gbos/soft_gk
     seclabel u:r:hal_gatekeeper_default:s0
     interface aidl android.hardware.gatekeeper.IGatekeeper/default
 
+$GBOS_THERMAL_HAL_RC
+
 $FPRC
 
 $GBOS_ATH11K_PS_RC
@@ -1638,6 +1675,7 @@ if [ "${KEEP_LAPIS_POWER_LIMITS:-0}" != 1 ] && [ -f "$LR" ] && gbos_filter_lapis
 fi
 gbos_latitude_thermal_config /new "$G/thermal/latitude7320_thermal_info_config.json" \
   "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" || true
+gbos_thermal_hal_hide_google /new
 # Gatekeeper is Trusty-backed (VSOCK:200) and enroll never returns, so setting a lock-screen
 # password hangs LockSettingsService (and every Settings screen waiting on it). Keep the VINTF
 # declaration but don't start the Trusty service: gbos_soft_gk (gbos.rc above) registers
