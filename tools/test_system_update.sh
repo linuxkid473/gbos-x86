@@ -413,6 +413,13 @@ echo "# v6" >> "$T/s2/usb/hook.sh"
 PUBLISH --tree "$T/t3" --src "$T/s2/usb" --commit-id 6666666666666666666666666666666666666666 --seq 600 --since 400 > "$T/p6.log" 2>&1 || { cat "$T/p6.log"; bad "publish --since 400"; }
 check "publish --since 400: only 400 is covered" "[ \$(grep -c '^base ' '$T/rel/600/gbos86-update.feed') = 1 ] && grep -qx \"base \$(sha256sum '$T/rel/bases/400.manifest' | cut -c1-64)\" '$T/rel/600/gbos86-update.feed'"
 check "publish: refuses a malformed --since" "! PUBLISH --tree '$T/t3' --src '$T/s2/usb' --seq 700 --since 2026-11-20 >/dev/null 2>&1"
+# "GBOS Update #N" (main repository naming): the first note names the update, the tag and seq stay as they are
+check "publish: no number for another repository by default" "! grep -q '^note GBOS Update #' '$T/rel/600/gbos86-update.feed'"
+cp "$T/rel/600/"*.manifest "$T/rel/bases/600.manifest"; echo "# v8" >> "$T/s2/usb/hook.sh"
+PUBLISH --tree "$T/t3" --src "$T/s2/usb" --commit-id 8888888888888888888888888888888888888888 --seq 800 --number 4 > "$T/p8.log" 2>&1 || { cat "$T/p8.log"; bad "publish --number 4"; }
+F8=$T/rel/800/gbos86-update.feed
+check "publish --number 4: the first note is 'GBOS Update #4', once, and the feed still verifies" "[ \"\$(sed -n '/^note /{p;q}' '$F8')\" = 'note GBOS Update #4' ] && [ \$(grep -c '^note GBOS Update #' '$F8') = 1 ] && grep -qx 'seq 800' '$F8' && feedverify '$F8' && grep -q 'GBOS Update #4: set ' '$T/p8.log'"
+check "publish: refuses a bad --number" "! PUBLISH --tree '$T/t3' --src '$T/s2/usb' --seq 900 --number 0 >/dev/null 2>&1 && ! PUBLISH --tree '$T/t3' --src '$T/s2/usb' --seq 900 --number x >/dev/null 2>&1"
 echo tampered >> "$T/parts/vendor_a.img"
 check "super_parts.py refuses partitions that are not the ones in super.img" "! python3 -I '$ROOT/tools/super_parts.py' '$T/t3/super.img' '$T/t3/super.layout' --parts '$T/parts' >/dev/null 2>&1"
 

@@ -55,7 +55,34 @@ public final class Feed {
     }
     public String assetUrl(Asset a) { return url + a.file; }
     public boolean canRebuildSuper() { return googleZip != null && googleSuper != null && !googleParts.isEmpty(); }
-    public List<String> notes() { return Collections.unmodifiableList(notes); }
+    /** What the user reads: the notes without the "GBOS Update #N" line (that one names the update, see number()). */
+    public List<String> notes() {
+        List<String> r = new ArrayList<>(notes);
+        if (number() > 0) r.remove(0);
+        return Collections.unmodifiableList(r);
+    }
+
+    /**
+     * Main-repository updates are numbered "GBOS Update #1", "#2", ... (tools/publish_system_update.sh). The number travels as
+     * the first note line, not as a line of its own, because this parser rejects unknown lines and apps already on laptops
+     * (Updater 2.0) must keep reading the feed; they show it as the first note. 0 = no number (lab and older updates).
+     * seq stays what orders updates and names their files.
+     */
+    public long number() { return numberOf(notes.isEmpty() ? null : notes.get(0)); }
+    public static long numberOf(String note) {
+        if (note == null) return 0;
+        Matcher m = LABEL.matcher(note);
+        return m.matches() ? Long.parseLong(m.group(1)) : 0;
+    }
+    /** "GBOS Update #N", or "update SEQ" for an update without a number. */
+    public static String label(long seq, long number) { return number > 0 ? "GBOS Update #" + number : "update " + seq; }
+    /** The same at the start of a sentence: "GBOS Update #N" or "Update SEQ". */
+    public static String title(long seq, long number) { return number > 0 ? "GBOS Update #" + number : "Update " + seq; }
+    /** The same in a notification or the laptop card: "GBOS Update #N" or "gbOS86 update SEQ". */
+    public static String name(long seq, long number) { return number > 0 ? "GBOS Update #" + number : "gbOS86 update " + seq; }
+    public String label() { return label(seq, number()); }
+    public String title() { return title(seq, number()); }
+    public String name() { return name(seq, number()); }
 
     /** Checks the signature with the installed key (768 hex digits), then parses. */
     public static Feed parseSigned(byte[] file, String modulusHex) throws FeedException {
@@ -81,6 +108,7 @@ public final class Feed {
     private static final Pattern URL = Pattern.compile("https://[A-Za-z0-9.-]+(/[A-Za-z0-9._~%+-]+)*/");
     private static final Pattern GURL = Pattern.compile("https://dl\\.google\\.com(/[A-Za-z0-9._~%+-]+)+");
     private static final Pattern PART = Pattern.compile("[a-z][a-z0-9_]{0,30}");
+    private static final Pattern LABEL = Pattern.compile("GBOS Update #([1-9][0-9]{0,8})");
 
     static Feed parse(String text) throws FeedException {
         String[] lines = text.split("\n", -1);

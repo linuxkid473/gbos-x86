@@ -152,6 +152,14 @@ in `build/releases/<seq>/`). It needs `gh`, the GitHub CLI, logged in once with 
   the app always reads `https://github.com/OWNER/NAME/releases/download/sysupdate-feed/gbos86-update.feed`. The feed moves only after
   the new release is complete. Don't delete `sysupdate-feed`.
 
+**Names: GBOS Update #N.** Updates on the main repository (`REPO` in `tools/release.conf`) are named **GBOS Update #1, #2, ...**
+(decided 2026-12-05). The publish script reads the number of the published feed and adds one (no feed yet: #1); `--number N` sets
+it, `--no-number` leaves it out (the lab repository and forks keep their seq). The name is the release title and the feed's **first
+`note` line**, `note GBOS Update #N`, not a line of its own: the feed format is strict, and apps already on laptops (Updater 2.0)
+reject an unknown line but show a note as text. Newer apps take that note as the update's name ("GBOS Update #3 is available",
+notifications, the laptop card) and leave it out of the notes list. The tag stays `sysupdate-<seq>`, and `seq` still orders updates,
+names the bundles and is what the laptop records as installed; the app remembers which number each seq it saw had.
+
 **A new Google build** (after porting it as in [porting.md](../porting.md)): publish the same way. Laptops on the older Google build need
 the new `super.img`. They get it with the stick (menu 1), or, with the app's experimental setting, by rebuilding it from Google's own
 download. For that the feed names Google's `recovery.zip` (`URL` in the commit's `lapis/BUILD`) and the size and sha256 of each partition
