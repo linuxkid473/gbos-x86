@@ -16,6 +16,7 @@
 #   sh tools/make_gbos86_image.sh [--type standard|looper] [--data-size N_GB] [--auto] [OUT_DIR]
 #   GBOS_DEBUG_LOGS=1 enables full logcat and verbose startup diagnostics in the image.
 #   GBOS_CFG_SET="CAMERA_LIBCAMERA=both DEBUG_LOGS=1" sets gbos.cfg keys in this image only (applied last).
+#   GBOS_OPEN_ALPHA_CFG="THERMAL_HAL=1": the Open-Source Reimplementation (Alpha) keys, set by build.sh --open-source-alpha.
 #   GBOS_USB_SOURCE=/path/to/usb uses a separately staged USB payload tree.
 #   GBOS_PARTS=/path/to/parts takes Google's partition images from there instead of lapis/parts (it must be the build
 #     lapis/BUILD names: the build log prints super.layout's system_a sectors; R5 16693588 = 2219184, R4 = 2219136).
@@ -132,7 +133,7 @@ echo "== assembling files ($BUILD_TYPE mode)"
 cp "$U/out/BOOTX64.EFI" "$STAGE/efi/EFI/BOOT/BOOTX64.EFI"
 cp "$U/out/BOOTX64.EFI" "$STAGE/gbos/EFI/BOOT/BOOTX64.EFI"
 G="$STAGE/gbos/gbos"
-for f in hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh sleepdiag.sh mask_vendor_modules.sh install.sh apex_patch.sh gbos.cfg crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk apps_install.sh phonehub_fix.sh phonehub-tool.jar ror_clear.sh Add-gbOS-to-Windows-BootMenu.bat; do
+for f in hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh sleepdiag.sh mask_vendor_modules.sh install.sh apex_patch.sh gbos.cfg crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp gbos_thermal_hal sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk apps_install.sh phonehub_fix.sh phonehub-tool.jar ror_clear.sh Add-gbOS-to-Windows-BootMenu.bat; do
   [ -f "$U/$f" ] && cp "$U/$f" "$G/$f"
 done
 # the tagged gbos.cfg as shipped, for the Updater app's boot options (copied before the image-only edits of gbos.cfg below)
@@ -281,6 +282,12 @@ if [ "$GBOS_MODEL" = latitude-7320 ]; then
 fi
 # shellcheck disable=SC2086
 [ -z "${GBOS_CFG_SET:-}" ] || gbos_image_cfg_set "$G/gbos.cfg" $GBOS_CFG_SET
+# Open-Source Reimplementation (Alpha), from build.sh --open-source-alpha: turns on the open modules, whose binaries must be on the stick.
+# shellcheck disable=SC2086
+if [ -n "${GBOS_OPEN_ALPHA_CFG:-}" ]; then
+  case " $GBOS_OPEN_ALPHA_CFG " in *" THERMAL_HAL=1 "*) [ -x "$G/gbos_thermal_hal" ] || { echo "THERMAL_HAL=1 requested but $G/gbos_thermal_hal is missing"; exit 1; };; esac
+  gbos_image_cfg_set "$G/gbos.cfg" $GBOS_OPEN_ALPHA_CFG
+fi
 
 cp "$ROOT/kernel/out/busybox" "$STAGE/gbos/busybox"
 

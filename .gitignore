@@ -90,3 +90,6 @@ ov5678_lsc.txt
 
 # Claude Code session worktrees (local only)
 .claude/worktrees/
+# open thermal HAL: build product of thermal/build.sh (Docker + NDK), not committed
+/usb/gbos_thermal_hal
+/thermal/out/

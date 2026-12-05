@@ -9,6 +9,8 @@
 #   ./build.sh --dualboot --target /dev/nvme0n1 --efi-part /dev/nvme0n1p5   name the EFI system partition (default: found by its GPT type)
 #   ./build.sh -y                 don't ask before downloading (uses standard if not specified)
 #   ./build.sh --dry-run           show what would be downloaded and built, change nothing
+#   ./build.sh --open-source-alpha include the Open-Source Reimplementation of some Google modules (Alpha, off by default;
+#                                  today: the thermal HAL, thermal/). GBOS_OPEN_SOURCE_ALPHA=1 does the same.
 #   GBOS_SENSOR_BUILD_INPUTS=... GBOS_SENSOR_BUILD_CLANG=... ./build.sh  (default: build/sensor-hal-inputs/INPUTS if present)
 #                                  also build the experimental Latitude 7320 Sensors sub-HAL
 #
@@ -29,12 +31,16 @@ DRY=0
 BUILD_TYPE=""
 DATA_GB=64
 AUTO_TAILOR=""
+# Open-Source Reimplementation of some Google modules (Alpha): "" = not decided (the menu asks), 0 = no, 1 = yes.
+OPEN_ALPHA=${GBOS_OPEN_SOURCE_ALPHA:-}
 
 # Parse command line options
 while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) YES=1;;
     --dry-run) DRY=1;;
+    --open-source-alpha|--opensource-alpha) OPEN_ALPHA=1;;
+    --no-open-source-alpha|--no-opensource-alpha) OPEN_ALPHA=0;;
     -a|--auto|--host) AUTO_TAILOR=1;;
     --no-auto|--generic) AUTO_TAILOR=0;;
     --standard) BUILD_TYPE="standard";;
@@ -49,7 +55,7 @@ while [ $# -gt 0 ]; do
     --efi-part=*) EFI_PART="${1#*=}";;
     --data-size) shift; DATA_GB="$1";;
     --data-size=*) DATA_GB="${1#*=}";;
-    -h|--help) sed -n '2,19p' "$0"; exit 0;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0;;
     *) echo "Unknown option: $1"; exit 1;;
   esac
   shift
@@ -165,8 +171,21 @@ if [ -z "$BUILD_TYPE" ]; then
         AUTO_TAILOR=1
         ;;
     esac
+    if [ -z "$OPEN_ALPHA" ]; then
+      echo
+      echo "Open-Source Reimplementation of some Google modules (Alpha): replaces closed Google parts with open code"
+      echo "written from public Android sources. Today: the thermal HAL (needs the Android NDK, about 660 MB, one-off). Not tested"
+      echo "on a real laptop yet; switch it off again later with THERMAL_HAL=0 in gbos/gbos.cfg."
+      printf 'Include it? [y/N] '
+      read -r oa
+      case "$oa" in y|Y|yes) OPEN_ALPHA=1;; *) OPEN_ALPHA=0;; esac
+    fi
   fi
 fi
+case "$OPEN_ALPHA" in 1|0) ;; '') OPEN_ALPHA=0;; *) echo "GBOS_OPEN_SOURCE_ALPHA must be 0 or 1, not '$OPEN_ALPHA'"; exit 1;; esac
+# gbos.cfg keys the Alpha option turns on, for this image only (usb/gbos.cfg keeps them off). A new open module adds its key here.
+OPEN_ALPHA_CFG=
+[ "$OPEN_ALPHA" = 1 ] && OPEN_ALPHA_CFG="THERMAL_HAL=1"
 
 # r7 = the module tree built with kernel #68 (usb/out/BOOTX64.EFI), as the Latitude 7320 runs it (lab update 55, 2026-12-03): 451
 # modules, r5's plus the 7320's camera/PMIC drivers (TPS68470, INT3472, IPU6, OV5675/OV8856, DW9714), USB-C (ucsi_acpi), HDCP
@@ -186,6 +205,11 @@ KSUD=ksud-x86_64-linux-android;                             KSUD_SHA=5324a1e8f2f
 # A build you made yourself (usb/gbos86-updater.apk present) is left alone.
 REL_UPD=https://github.com/linuxkid473/gbos-x86/releases/download/updater-r1
 UPD=gbos86-updater-2.0.apk;                                 UPD_SHA=8c5b37d921031300b92648671ca81f43eddb7a67fb395fc2c37ffc7ec235ecd8
+# Open thermal HAL (thermal/, Open-Source Reimplementation Alpha option): a prebuilt binary from release thermal-r1, pinned by sha256, so the
+# option needs no NDK. GBOS_THERMAL_BUILD=1 builds it from source instead (thermal/fetch_ndk.sh + thermal/build.sh). A usb/gbos_thermal_hal
+# you built yourself is left alone.
+REL_THM=https://github.com/linuxkid473/gbos-x86/releases/download/thermal-r1
+THM=gbos_thermal_hal;                                      THM_SHA=ddcd720f30f7838aaf5f532a2c15ac2463f4e7218825defe180d2174a9721f50
 # SwiftShader as an Android Vulkan HAL (tools/swiftshader-android/build.sh): hook.sh binds it over Google's Intel Vulkan driver on
 # laptops without an Intel GPU (AMD, NVIDIA) or on older Intel laptops (Gen <= 8 Broadwell/Haswell) lacking hardware Vulkan in Google's image.
 REL_SWR=https://github.com/linuxkid473/gbos-x86/releases/download/v38
@@ -251,6 +275,17 @@ have_swr || NEED="$NEED\n  - $SWR (software GPU driver for AMD graphics, 6 MB, f
 want_radv && NEED="$NEED\n  - $RADV (AMD GPU Vulkan driver RADV, from this project's GitHub release; GBOS_RADV=0 to skip)"
 have_ksu || NEED="$NEED\n  - $KSU_APK + $KSUD (19 MB, from the KernelSU release on GitHub)"
 have_upd || NEED="$NEED\n  - $UPD (the gbOS86 Updater app for over-the-air updates, 0.3 MB, from this project's GitHub release)"
+# Open-Source Reimplementation (Alpha): the thermal HAL binary comes from release thermal-r1 (or, with GBOS_THERMAL_BUILD=1, is built here
+# from thermal/ with the NDK and the Linux SDK's aidl, in docker).
+OPEN_NDK=${GBOS_ANDROID_DIR:-$HOME/Android}/ndk/android-ndk-r27d/toolchains/llvm/prebuilt/linux-x86_64/bin/clang
+open_alpha_need_binary() { [ "$OPEN_ALPHA" = 1 ] && [ ! -x usb/gbos_thermal_hal ]; }
+if open_alpha_need_binary; then
+  if [ "${GBOS_THERMAL_BUILD:-0}" = 1 ]; then
+    [ -x "$OPEN_NDK" ] || NEED="$NEED\n  - Android NDK r27d (about 660 MB, from dl.google.com, checked against its published SHA-1) to build the open thermal HAL"
+  else
+    NEED="$NEED\n  - $THM (the open thermal HAL, 0.9 MB, from this project's GitHub release; GBOS_THERMAL_BUILD=1 builds it from source instead)"
+  fi
+fi
 if [ -z "$NEED" ]; then say "everything is already downloaded"; else
   printf 'This will download:%b\n' "$NEED"
 fi
@@ -265,6 +300,9 @@ if [ -n "${GBOS_SENSOR_BUILD_INPUTS:-}" ]; then
 else
   echo "Experimental Sensors sub-HAL: not included (set GBOS_SENSOR_BUILD_INPUTS to the prepared compact build inputs)."
 fi
+if [ "$OPEN_ALPHA" = 1 ]; then
+  echo "Open-Source Reimplementation (Alpha): on ($OPEN_ALPHA_CFG in this image; --no-open-source-alpha to leave it out). Not tested on hardware yet."
+else echo "Open-Source Reimplementation (Alpha): off (--open-source-alpha or GBOS_OPEN_SOURCE_ALPHA=1 to include it)."; fi
 echo "Goodix fingerprint HAL: will build from the local Android image if the kernel build setup is there (else left out with a warning), enabled only for USB 27c6:6384 (set FINGERPRINT=0 to opt out at boot)."
 # Latitude 7320 cameras (IPU6 bridge, DMI-gated, so other laptops are unaffected): on in images built here.
 # usb/gbos.cfg keeps CAMERA_BRIDGE=0; GBOS_IPU6_CAMERA_BRIDGE=0 ./build.sh builds without it. Left unset, a kernel/module/firmware
@@ -360,6 +398,20 @@ if [ -n "${GBOS_SENSOR_BUILD_INPUTS:-}" ]; then
   sh sensors/trogdor/image_payload.sh build-docker "$GBOS_SENSOR_BUILD_INPUTS" "$SENSOR_PAYLOAD" "${GBOS_SENSOR_BUILD_CLANG:-}"
 fi
 
+if [ "$OPEN_ALPHA" = 1 ]; then
+  say "Open-Source Reimplementation (Alpha): the thermal HAL"
+  if open_alpha_need_binary; then
+    if [ "${GBOS_THERMAL_BUILD:-0}" = 1 ]; then
+      [ -x "$OPEN_NDK" ] || sh thermal/fetch_ndk.sh || die "could not get the Android NDK for the open thermal HAL (or build without it: --no-open-source-alpha)"
+      sh thermal/build.sh || die "the open thermal HAL did not build (see above; it needs docker image gbos-android-build and the Linux Android SDK in ~/Android/Sdk-linux, see thermal/README.md). Build without it: --no-open-source-alpha"
+    else
+      fetch "$REL_THM/$THM" "build/dl/$THM" "$THM_SHA"
+      cp "build/dl/$THM" usb/gbos_thermal_hal && chmod 755 usb/gbos_thermal_hal
+    fi
+  else echo "    usb/gbos_thermal_hal: present"; fi
+  [ -x usb/gbos_thermal_hal ] || die "usb/gbos_thermal_hal is missing"
+fi
+
 say "Building Goodix 27c6:6384 fingerprint HAL"
 # It needs the kernel build setup (docker images gbos-erofs and gbos-kbuild, volume gbos-ksrc with clang), which an image build from
 # the release kernel does not have (issue 65). Without it the image just has no gbos_fp (make_gbos86_image.sh copies it only if
@@ -379,12 +431,12 @@ if [ "$BUILD_TYPE" = "dualboot" ]; then
     EXTRA_FLAGS="$EXTRA_FLAGS --efi-part $EFI_PART"
   fi
   [ "$(uname -s)" = Linux ] || die "--dualboot partitions a disk with Linux tools (sgdisk, lsblk): run it from Linux"
-  sudo env GBOS_IPU6_CAMERA_BRIDGE="$GBOS_IPU6_CAMERA_BRIDGE" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/install_dualboot.sh --target "$TARGET_DISK" --data-size "${DATA_GB}G" $EXTRA_FLAGS
+  sudo env GBOS_IPU6_CAMERA_BRIDGE="$GBOS_IPU6_CAMERA_BRIDGE" GBOS_OPEN_ALPHA_CFG="$OPEN_ALPHA_CFG" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/install_dualboot.sh --target "$TARGET_DISK" --data-size "${DATA_GB}G" $EXTRA_FLAGS
 else
   say "4/4 building the image ($BUILD_TYPE)"
   MAKE_FLAGS="--type $BUILD_TYPE --data-size $DATA_GB"
   [ "$AUTO_TAILOR" = 1 ] && MAKE_FLAGS="$MAKE_FLAGS --auto"
-  GBOS_IPU6_CAMERA_BRIDGE="$GBOS_IPU6_CAMERA_BRIDGE" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/make_gbos86_image.sh $MAKE_FLAGS
+  GBOS_IPU6_CAMERA_BRIDGE="$GBOS_IPU6_CAMERA_BRIDGE" GBOS_OPEN_ALPHA_CFG="$OPEN_ALPHA_CFG" GBOS_SENSOR_PAYLOAD="$SENSOR_PAYLOAD" sh tools/make_gbos86_image.sh $MAKE_FLAGS
   echo
   echo "Done. Flash the .img in dist/ to a USB stick or target drive (balenaEtcher, Rufus, or dd), then boot it."
 fi
