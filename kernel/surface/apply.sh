@@ -15,10 +15,17 @@
 #               not this one, so on the Surface Laptop 3 (Intel) 00:16.4 gets no driver and ipts never starts (HANDOFF 2026-11-27).
 #               Ported from linux-surface's "mei: me: Add Icelake device ID for iTouch" (Dorian Stoll); its id names are newer
 #               than this tree's.
+#   0005, 0006  hid: Intel Touch Host Controller (ITHC) driver, drivers/hid/ithc (CONFIG_HID_ITHC): touchscreen and pen on the
+#               Surface Pro 8 / 9 (and the other Tiger Lake to Raptor Lake Surfaces). The touch chip sits on the THC at 00:10.6
+#               (8086:a0d0 Tiger Lake, 8086:51d0 Alder Lake-P); ithc drives it in legacy mode and registers it as a hidraw node
+#               that iptsd reads, like IPTS. 0005 turns off MSI source-id checking for the Lakefield/Tiger Lake THC ids only
+#               (their interrupts carry another requester id). Meteor Lake and newer THCs are not in ithc's table: they stay with
+#               the kernel's own intel-thc-hid (INTEL_QUICKSPI/QUICKI2C, e.g. the Surface Laptop 7 touchpad).
+#               Surface Pro 9 (i5-1235U): touch and pen work with it (issue 103, MrDanMak, boot-17: 045E:0C52).
 #
-# Source: github.com/linux-surface/linux-surface patches/6.18/0003-mwifiex.patch and 0005-ipts.patch at commit 4c057ebc8f38
-# (2026-11-23), GPL-2.0, authors as in each patch. The one commit of those series this tree does not need (btusb LE scan
-# interval) is left out.
+# Source: github.com/linux-surface/linux-surface patches/6.18/0003-mwifiex.patch, 0005-ipts.patch and 0006-ithc.patch at commit
+# 4c057ebc8f38 (2026-11-23), GPL-2.0, authors as in each patch. The one commit of those series this tree does not need (btusb LE
+# scan interval) is left out. 0006-ithc.patch is split into its two commits, unchanged.
 set -e
 P=${P:-/host/kernel/surface}
 SRC=${SRC:-/build/src}
@@ -42,6 +49,8 @@ apply_once $P/0001-mwifiex-Add-quirk-resetting-the-PCI-bridge-on-MS-Sur.patch
 apply_once $P/0002-mwifiex-pcie-disable-bridge_d3-for-Surface-gen4.patch
 apply_once $P/0003-hid-Add-support-for-Intel-Precise-Touch-and-Stylus.patch
 apply_once $P/0004-hid-ipts-Fix-size-of-synthesized-HID-data-report.patch
+apply_once $P/0005-iommu-intel-Disable-source-id-verification-for-ITHC.patch
+apply_once $P/0006-hid-Add-support-for-Intel-Touch-Host-Controller.patch
 
 python3 - drivers/iommu/intel/iommu.c <<'EOF'
 import sys

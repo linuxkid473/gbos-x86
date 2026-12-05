@@ -10,6 +10,11 @@
 #     SP5 on 2026-11-24); iptsd's own preset still names the older N-trig id 1B96:001F, which is kept as a second entry.
 #   Surface Laptop 3 (Intel, Ice Lake): touchscreen and pen, the same ipts driver (needs the mei_me id 0x34E4 from apply.sh), as
 #     045E:0984 (seen 2026-11-27). Its IPTS (EDS v2) reports the screen size itself, so its config file has no settings.
+#   Surface Pro 9 (Intel, Alder Lake): touchscreen and pen on the Intel Touch Host Controller, through the ithc driver
+#     (kernel/surface/apply.sh), as 045E:0C52 (HID_ID=0001:0000045E:00000C52, seen 2026-12-03, issue 103). It runs with the shared
+#     iptsd.conf, the config it was tested with.
+#   Surface Pro 8 (Intel, Tiger Lake): the same THC/ithc path (8086:a0d0 at 00:10.6, confirmed from Windows in issue 103). Its touch
+#     id 045E:0C37 comes from public ithc/iptsd reports, not yet from a gbos log; it uses the same shared iptsd.conf as the SP9.
 # iptsd (static build of a fork, surface/iptsd) reads the raw frames from the hidraw node and creates multitouch (and pen) uinput
 # devices. Each known device has its own iptsd config in surface/ (DEVICES below). Log: logs/boot-N/iptsd.txt.
 # Exits at once without surface/iptsd on the stick, and after WAIT seconds (default 120) when no such hidraw node ever appears (every
@@ -28,7 +33,9 @@ LOG=$L/iptsd.txt
 DEVICES="0000045E:00000C9F,touchpad,iptsd.conf 0000045E:0000001F,touchscreen,iptsd-surface-pro-5.conf
          00001B96:0000001F,touchscreen,iptsd-surface-pro-5.conf
          00001B96:00000979,touchscreen,iptsd-surface-laptop-1.conf
-         0000045E:00000984,touchscreen,iptsd-surface-laptop-3.conf"
+         0000045E:00000984,touchscreen,iptsd-surface-laptop-3.conf
+         0000045E:00000C52,touchscreen,iptsd.conf
+         0000045E:00000C37,touchscreen,iptsd.conf"
 [ -x $S/iptsd ] && [ -x $S/iptsd-check-device ] || exit 0
 if [ -f $S/Vendor_045e_Product_0c9f.idc ] && [ ! -f /data/system/devices/idc/Vendor_045e_Product_0c9f.idc ]; then
   mkdir -p /data/system/devices/idc 2>/dev/null
