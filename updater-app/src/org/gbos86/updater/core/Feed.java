@@ -39,7 +39,7 @@ public final class Feed {
     public final List<String> notes = new ArrayList<>();
 
     public static final class FeedException extends Exception {
-        FeedException(String m) { super(m); }
+        public FeedException(String m) { super(m); }
     }
 
     public Asset asset(String kind) { return assets.get(kind); }
@@ -86,19 +86,27 @@ public final class Feed {
 
     /** Checks the signature with the installed key (768 hex digits), then parses. */
     public static Feed parseSigned(byte[] file, String modulusHex) throws FeedException {
-        if (file.length < 100 || file.length > 65536) throw new FeedException("the update feed has a wrong size");
-        if (file[file.length - 1] != '\n') throw new FeedException("the update feed is cut off");
+        return parse(signedBody(file, modulusHex, "the update feed"));
+    }
+
+    /**
+     * The text before the last line "rsa3072-sha256 <signature>" once that signature checks out against the installed key (the
+     * format of every signed file the app reads: this feed, GoogleDelta's feed).
+     */
+    static String signedBody(byte[] file, String modulusHex, String what) throws FeedException {
+        if (file.length < 100 || file.length > 65536) throw new FeedException(what + " has a wrong size");
+        if (file[file.length - 1] != '\n') throw new FeedException(what + " is cut off");
         int last = file.length - 2;
         while (last >= 0 && file[last] != '\n') last--;
-        if (last < 0) throw new FeedException("the update feed is not signed");
+        if (last < 0) throw new FeedException(what + " is not signed");
         String sigLine = new String(file, last + 1, file.length - last - 2, StandardCharsets.US_ASCII);
         Matcher m = Pattern.compile("rsa3072-sha256 ([0-9a-f]{768})").matcher(sigLine);
-        if (!m.matches()) throw new FeedException("the update feed has no signature line");
+        if (!m.matches()) throw new FeedException(what + " has no signature line");
         byte[] body = new byte[last + 1];
         System.arraycopy(file, 0, body, 0, body.length);
         if (modulusHex == null || !Util.rsaVerify(body, m.group(1), modulusHex))
-            throw new FeedException("the update feed's signature is wrong (not signed with this laptop's update key)");
-        return parse(new String(body, StandardCharsets.US_ASCII));
+            throw new FeedException(what + "'s signature is wrong (not signed with this laptop's update key)");
+        return new String(body, StandardCharsets.US_ASCII);
     }
 
     private static final Pattern SEQ = Pattern.compile("[1-9][0-9]{0,11}");

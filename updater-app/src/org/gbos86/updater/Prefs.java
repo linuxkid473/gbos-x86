@@ -45,4 +45,10 @@ final class Prefs {
         String s = source(c);
         return validSource(s) ? "https://github.com/" + s + "/releases/download/sysupdate-feed/gbos86-update.feed" : null;
     }
+
+    /** The signed list of Google delta OTAs (GoogleDelta), next to the feed. */
+    static String googleDeltaUrl(Context c) {
+        String s = source(c);
+        return validSource(s) ? "https://github.com/" + s + "/releases/download/sysupdate-feed/gbos86-google-delta.feed" : null;
+    }
 }

@@ -944,6 +944,9 @@ cmd_request() {
   _hd=$(sed -n 's/^hide \([01]\)$/\1/p' "$W/req" | head -n 1)
   # the app's modification warning the user accepted with "Install anyway" (codes: Updater.warningCodes), kept in update/history.txt
   _aw=$(sed -n 's/^accepted_warning \([a-z,]\{1,100\}\)$/\1/p' "$W/req" | head -n 1)
+  _pn=$(sed -n 's/^part \([a-z][a-z0-9_]\{0,35\}\)$/\1/p' "$W/req" | head -n 1)
+  _pbytes=$(sed -n 's/^bytes \([1-9][0-9]\{0,12\}\)$/\1/p' "$W/req" | head -n 1)
+  _prt=$(sed -n 's/^runtime \([01]\)$/\1/p' "$W/req" | head -n 1)
   SU_STATUSF=$W/progress
   respond() { { echo "gbos86-sysupdate-response 1"; echo "id $_id"; echo "state $1"; shift; cat; } > "$_rs.part"; chown "$_uid:$_uid" "$_rs.part"; chmod 600 "$_rs.part"; mv -f "$_rs.part" "$_rs"; }
   echo "working" | respond running
@@ -997,6 +1000,20 @@ cmd_request() {
       else echo "no changes from the app" | respond failed; exit 1; fi
       _o=$( ( if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" cfg-write "$W/cfgchg"; else sh "$0" cfg-write "$W/cfgchg"; fi ) 2>&1); _r=$?
       if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | su_cfg_failmsg | respond failed; fi;;
+    super-part)
+      # one partition of the installed super.img (and, runtime 1, gbos/installer/ota) for the app's Google-delta path, into the app's
+      # own files/<path>/ (a folder the app made; owner and mode set to the app's)
+      case "/$_rel/" in */../*|*/./*|//) echo "bad path" | respond failed; exit 1;; esac
+      _base=$(realpath "$_ad/files" 2>/dev/null); _real=$(realpath "$_base/$_rel" 2>/dev/null)
+      case "$_real" in "$_base"/?*) ;; *) echo "the folder must be in the app's own files" | respond failed; exit 1;; esac
+      [ -d "$_real" ] && [ ! -L "$_real" ] && [ "$(stat -c %u "$_real")" = "$_uid" ] || { echo "not the app's folder" | respond failed; exit 1; }
+      [ -n "$_pn" ] && [ -n "$_pbytes" ] || { echo "part and bytes needed" | respond failed; exit 1; }
+      echo "reading $_pn from super.img ..." | respond running
+      _o=$( ( set -- super-part "$G" "$_pn" "$_pbytes" "$_real/$_pn.img"; [ "$_prt" = 1 ] && set -- "$@" "$_real/ota"
+              if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" "$@"; else sh "$0" "$@"; fi ) 2>&1); _r=$?
+      chown -R "$_uid:$_uid" "$_real/$_pn.img" "$_real/ota" 2>/dev/null; chmod 600 "$_real/$_pn.img" 2>/dev/null
+      [ -d "$_real/ota" ] && chmod -R u+rwX,go-rwx "$_real/ota" 2>/dev/null
+      if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | tail -n 3 | respond failed; fi;;
     cfg-restore|cfg-restore-dismiss)
       # the boot options menu 1 kept (gbos.cfg.before-update): set them back, or (dismiss) stop offering them; no input from the app
       _o=$( ( set -- cfg-restore; [ "$_act" = cfg-restore-dismiss ] && set -- cfg-restore --dismiss
@@ -1555,6 +1572,36 @@ cmd_cfg_restore() {
   cmd_cfg_read --gbos "$G"
 }
 
+# super-part G NAME BYTES OUT [RUNTIME_OUT]: the first BYTES of logical partition NAME (e.g. system_a) of the installed super.img,
+# found through super.layout, to the file OUT; with RUNTIME_OUT also a copy of gbos/installer/ota (AOSP's ota_extractor, from the
+# signed set). For the app's Google-delta path (GoogleDelta.java): the app applies Google's delta OTA to these partitions itself,
+# as its own user; this only reads Google's public partitions out of super.img. BYTES is at most the partition's size.
+cmd_super_part() {
+  su_gbos "$1"; _sn=$2; _sb=$3; _so=$4; _sr=${5:-}
+  case "$_sn" in [a-z]*) ;; *) su_die "bad partition name";; esac
+  echo "$_sn" | grep -qE '^[a-z][a-z0-9_]{0,35}$' || su_die "bad partition name"
+  echo "$_sb" | grep -qE '^[1-9][0-9]{0,12}$' || su_die "bad size"
+  [ -f "$G/super.img" ] && [ -f "$G/super.layout" ] || su_die "no installed super.img/super.layout"
+  _sl=$(awk -v n="$_sn" '$1 == n { print $2, $3; exit }' "$G/super.layout")
+  [ -n "$_sl" ] || su_die "super.layout has no partition $_sn"
+  _ss=${_sl% *}; _sc=${_sl#* }
+  [ "$_sb" -le $((_sc * 512)) ] || su_die "$_sn is $((_sc * 512)) bytes, $_sb asked"
+  [ $(((_ss + _sc) * 512)) -le "$(stat -c %s "$G/super.img")" ] || su_die "super.layout does not fit super.img"
+  rm -f "$_so"
+  if [ $((_ss % 2048)) = 0 ]; then
+    dd if="$G/super.img" bs=1048576 skip=$((_ss / 2048)) 2>/dev/null | head -c "$_sb" > "$_so" || su_die "reading $_sn failed"
+  else
+    dd if="$G/super.img" bs=512 skip="$_ss" 2>/dev/null | head -c "$_sb" > "$_so" || su_die "reading $_sn failed"
+  fi
+  [ "$(stat -c %s "$_so")" = "$_sb" ] || { rm -f "$_so"; su_die "reading $_sn: short"; }
+  echo "part $_sn $_sb"
+  if [ -n "$_sr" ]; then
+    [ -f "$G/installer/ota/bin/ota_extractor" ] || su_die "this system has no gbos/installer/ota (the app falls back to Google's full image)"
+    rm -rf "$_sr"; cp -r "$G/installer/ota" "$_sr" || su_die "copying installer/ota failed"
+    echo "runtime $(sed -n 1p "$_sr/VERSION" 2>/dev/null)"
+  fi
+}
+
 # ---------------------------------------------------------------------------------------------------------------- main
 _cmd=${1:-}; [ $# -gt 0 ] && shift
 case "$_cmd" in stage|cancel|boot-ok|cfg-write|cfg-restore) su_stick_rw "$_cmd" "$@";; esac
@@ -1578,5 +1625,6 @@ case "$_cmd" in
   cfg-read) cmd_cfg_read "$@";;
   cfg-write) cmd_cfg_write "$@";;
   cfg-restore) cmd_cfg_restore "$@";;
+  super-part) [ $# -ge 4 ] || su_die "usage: super-part G NAME BYTES OUT [RUNTIME_OUT]"; cmd_super_part "$@";;
   *) echo "usage: sh sysupdate.sh {stage BUNDLE|cancel|status|verify BUNDLE} (see the top of this file and docs/system-update.md)" >&2; exit 2;;
 esac
