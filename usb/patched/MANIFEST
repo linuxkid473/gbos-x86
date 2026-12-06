@@ -6,10 +6,11 @@
 # build Android/desktop_system/desktop:17/CL3B.260622.286.R2/16833189:user/release-keys
 early /new/system/lib64/libz.so 371f70d6a9392327cb36838d0cbc7af7388d1689c25d91cd343af8e58433683b patched/system.libz.so
 early /new/vendor/lib64/libz.so e45aecb65cbb40f0c3070b05aa9d974076d401ed6f2aff3081af26a14e812590 patched/vendor.libz.so
-early /new/system/lib64/libcrypto.so 0ee96c7e0cb1ffca5520d2eaca02b4fa2ccff5a8fcb753a491e85555a91c9f2a patched/system.libcrypto.so
-early /new/vendor/lib64/libcrypto.so 70cc371baf9925d5f1f857d03177d5193caf60bb13bb2012b4336657adcf48e7 patched/vendor.libcrypto.so
+early /new/system/lib64/libcrypto.so 0ee96c7e0cb1ffca5520d2eaca02b4fa2ccff5a8fcb753a491e85555a91c9f2a patched/libcrypto.so
+early /new/vendor/lib64/libcrypto.so 70cc371baf9925d5f1f857d03177d5193caf60bb13bb2012b4336657adcf48e7 patched/libcrypto.so
 bind /new/system/lib64/libkm_compat.so be92d0a47d07a4a928ad1395f470195870dfdd16825866b7eaf3dd670d9b2461 libkm_compat.so
-apex lib64/libcrypto.so dc4f73623434eaaaa7cf4628571b5a990cd9a14f1c1cd42a4c4f57a06dac394f patched/conscrypt.libcrypto.so
+apex lib64/libcrypto.so dc4f73623434eaaaa7cf4628571b5a990cd9a14f1c1cd42a4c4f57a06dac394f patched/libcrypto.so
+apex lib64/libcrypto.so cfb27e3d77b464755736bf7dd4a8de1f36c800521fe435c9fc4bb15291cc709e patched/libcrypto.so
 watch system_ext:etc/vintf/manifest.xml e111dd3c1ad4040e1ff1563e0237243a275d1f88a3a6d708d09637ae50d837e7
 watch vendor:etc/audio/sof-soundwire_cs42l43_cs35l56/CS35L56.xml 7339ee62ca886f54cb0257871a40815e626166e21dad2852cf701cdc93cb14be
 watch vendor:etc/audio/sof-soundwire_cs42l43_cs35l56/audio_config.xml bf5a9c130f81a651e26e48ecdfb89e2f6d04411240498bc7b7c27a84595bda67
