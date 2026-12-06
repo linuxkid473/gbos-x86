@@ -891,6 +891,17 @@ if [ "${BLOCK_OTA:-1}" != 0 ] && [ -f /new/system/etc/hosts ]; then
   mount --bind /tmp/gbos_hosts /new/system/etc/hosts && log "hook: OTA hosts blocked (BLOCK_OTA=0 in gbos.cfg to allow)" || log "hook: OTA hosts block failed"
 fi
 
+# BLOCK_OTA also hides the offer itself. Google's SetupWizard (SetupWizardPrebuilt, OtaCheckTask / CompatCheckinAndUpdate; class keg
+# in build 16833189) shows its "System update" step when the first human user has both Gservices values update_url and
+# update_required_setup from check-in, and the downgrade-OTA check needs the same two. The hosts block above only stops the
+# download, so the wizard still asked (Latitude 5300, 2026-11-30). GoogleServicesFramework's GservicesProvider keeps a local
+# "override" table that wins over check-in (update URI .../override; a null value deletes an override): an empty value for both
+# makes the wizard log "OtaCheckTask finished: No OTA update available or required" and go on. Play services' own SystemUpdate
+# reads the same keys. Written by a root service at boot_completed (root passes the provider's WRITE_GSERVICES check), retried
+# while GSF starts, and kept in GSF's database. BLOCK_OTA=0 deletes the two overrides again. Log: logs/boot-N/gservices-ota.txt.
+if [ "${BLOCK_OTA:-1}" != 0 ]; then GBOS_GSERVICES_OTA_BIND="update_url:s: --bind update_required_setup:s:"
+else GBOS_GSERVICES_OTA_BIND="update_url:n: --bind update_required_setup:n:"; fi
+
 # Fake crossystem (no ChromeOS firmware on this laptop)
 [ -f $G/crossystem ] && mount --bind $G/crossystem /new/vendor/bin/crossystem && log "hook: crossystem faked"
 
@@ -1466,6 +1477,14 @@ $GBOS_SYSUPDATE_RC
 
 $GBOS_APPS_RC
 
+# Gservices overrides for the SetupWizard's OTA step (BLOCK_OTA, see above): retried while GoogleServicesFramework starts.
+service gbos_gservices_ota /system/bin/sh -c "for t in 1 2 3 4 5 6 7 8 9 10 11 12; do date; content update --uri content://com.google.android.gsf.gservices/override --bind $GBOS_GSERVICES_OTA_BIND && echo ok && break; sleep 10; done > /postinstall/gbos/logs/boot-$N/gservices-ota.txt 2>&1"
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
 # Capture camera probe state as soon as Android finishes booting.
 service gbos_cameradiag /system/bin/sh -c ". /postinstall/gbos/hwdetect.sh; ( date; gbos_report_camera_bus_devices; gbos_report_camera_media_graph; gbos_report_camera_debug ) > /postinstall/gbos/logs/boot-$N/camera.txt 2>&1"
     user root
@@ -1519,6 +1538,7 @@ $GBOS_POWERBTN_START
 $GBOS_TABLET_MODE_START
 $GBOS_SYSUPDATE_START
 $GBOS_APPS_START
+    start gbos_gservices_ota
 $GBOS_PHONEHUB_START
 $GBOS_SENSOR_TRIAL_START
     start gbos_cameradiag
