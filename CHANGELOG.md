@@ -6,19 +6,19 @@ A line that starts with `#` is switched off. Remove the `#` to switch it on.
 
 ---
 
-## Optional open thermal HAL (not tested on hardware yet)
+## Open thermal HAL is now the default (not tested on hardware yet)
 
 **What it is:** Google's temperature service for Android is written for Google's own laptop. On other laptops it
-keeps failing to read sensors it does not have, thousands of times per start. This is a small open replacement that
-reads whatever temperature sensors your laptop really has and stays quiet when there are none. It only reports
-temperatures; it does not slow anything down.
+keeps failing to read sensors it does not have, thousands of times per start. gbOS86 now uses a small open
+replacement that reads whatever temperature sensors your laptop really has and stays quiet when there are none. It only
+reports temperatures; it does not slow anything down.
 
-**Default: off.** When you build an image, `./build.sh` now has an option called **Open-Source Reimplementation of some
-Google modules (Alpha)**. The menu asks "Include it? [y/N]" (the default is no). You can also pass `--open-source-alpha`
-(or set `GBOS_OPEN_SOURCE_ALPHA=1`) to say yes without being asked. It downloads the prebuilt open thermal service (0.9 MB, from this project's
-GitHub release `thermal-r1`, checked against a pinned checksum) after the usual download question, puts it in that
-image and switches it on for that image only. Developers can build it themselves instead with `GBOS_THERMAL_BUILD=1`. To switch it on or off in an image you already have, set `THERMAL_HAL=1` or `0` in `gbos/gbos.cfg`.
-Nobody has tried it on a laptop yet, so if the screen or sound misbehaves, set it back to `0`.
+**On by default** in images built with `./build.sh`: it downloads the prebuilt open service (0.9 MB, release
+`thermal-r1`, checked against a pinned checksum) after the usual download question and puts it in the image. The build
+menu asks "Include it? [Y/n]"; `--no-open-source-alpha` (or `GBOS_OPEN_SOURCE_ALPHA=0`) leaves it out. To go back to
+Google's version on a laptop that already has it, set `THERMAL_HAL=0` in `gbos/gbos.cfg`. A stick or install that does
+not have the file keeps Google's version (and says so in the log). Nobody has tried it on a laptop yet, so if the screen
+or sound misbehaves, set it to `0`.
 
 ## Fingerprint and keyboard backlight
 

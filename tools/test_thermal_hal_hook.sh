@@ -19,7 +19,7 @@ hide() { ( cd "$T" && gbos_thermal_hal_hide_google "$1" ); }
 reset() { rm -f "$T/log" "$T/mounts"; : > "$T/log"; : > "$T/mounts"; GBOS_THERMAL_HAL_RC=stale; }
 G=$T/gbos; mkdir -p "$G"
 
-# 1. default (THERMAL_HAL unset or 0): nothing selected, nothing mounted
+# 1. THERMAL_HAL unset (an old gbos.cfg without the key) or 0: nothing selected, nothing mounted
 reset; unset THERMAL_HAL; gbos_thermal_hal_select; hide /new
 [ -z "$GBOS_THERMAL_HAL_RC" ] || bad "selected without THERMAL_HAL=1"
 [ ! -s "$T/mounts" ] || bad "mounted without THERMAL_HAL=1"
@@ -54,7 +54,7 @@ reset; gbos_thermal_hal_select; FAIL_MOUNT=1 hide /new; FAIL_MOUNT=0
 grep -q 'cannot hide Google.s thermal-service rc' "$T/log" || bad "failed hide not logged"
 
 # 5. static wiring
-grep -Eq '^THERMAL_HAL=0$' "$ROOT/usb/gbos.cfg" || bad "usb/gbos.cfg must carry an uncommented THERMAL_HAL=0 (default off)"
+grep -Eq '^THERMAL_HAL=1$' "$ROOT/usb/gbos.cfg" || bad "usb/gbos.cfg must carry an uncommented THERMAL_HAL=1 (the open HAL is the default; a stick whose gbos.cfg lacks the key stays on Google's)"
 grep -Fq '$GBOS_THERMAL_HAL_RC' "$ROOT/usb/hook.sh" || bad "gbos.rc heredoc does not include GBOS_THERMAL_HAL_RC"
 grep -Eq '^ *gbos_thermal_hal_select$' "$ROOT/usb/hook.sh" || bad "hook.sh never calls gbos_thermal_hal_select"
 grep -Eq '^gbos_thermal_hal_hide_google /new$' "$ROOT/usb/hook.sh" || bad "hook.sh never calls gbos_thermal_hal_hide_google"
