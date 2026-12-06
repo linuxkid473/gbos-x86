@@ -652,7 +652,7 @@ gbos_gpu_decide() {
         return 0
       else
         GPU_SW=1
-        log "hook: software rendering: on (auto; Intel GPU driver $intel bound, but Gen <= 8 lacks Vulkan in image; using SwiftShader)"
+        log "hook: software rendering: on (auto; Intel GPU driver $intel bound, but Gen <= 8 lacks Vulkan in image; hasvk or SwiftShader)"
         return 0
       fi
     fi
@@ -682,13 +682,16 @@ gbos_gpu_bind() {
   if [ "$(sha256sum "$3" | cut -d' ' -f1)" != "$4" ]; then log "hook: software rendering: $1 NOT replaced (unexpected original, new Google build?)"; return 1; fi
   mount --bind "$G/patched/$2" "$3" && log "hook: software rendering: $1 replaced" || { log "hook: software rendering: $1 bind FAILED"; return 1; }
 }
-# radv or swiftshader: which Vulkan driver to use (GPU_VULKAN=radv|swiftshader forces one; auto = RADV only if the stick has it and amdgpu is bound).
+# radv, hasvk or swiftshader: which Vulkan driver to use (GPU_VULKAN=radv|hasvk|swiftshader forces one). auto = RADV when the stick has
+# it and amdgpu is bound; hasvk (Mesa's Vulkan driver for Intel Gen 7/7.5/8: Haswell, Broadwell; tools/radv-android/build.sh with
+# VK=intel_hasvk) when the stick has it and i915 drives an Intel GPU older than Gen 9; otherwise SwiftShader.
 gbos_gpu_vulkan() {
   case "${GPU_VULKAN:-auto}" in
-    swiftshader) echo swiftshader; return 0;;
-    radv) echo radv; return 0;;
+    swiftshader|radv|hasvk) echo "$GPU_VULKAN"; return 0;;
   esac
-  if [ -f "$G/patched/vulkan.radv.so" ] && gbos_gpu_cards | grep -q ' amdgpu$'; then echo radv; else echo swiftshader; fi
+  if [ -f "$G/patched/vulkan.radv.so" ] && gbos_gpu_cards | grep -q ' amdgpu$'; then echo radv
+  elif [ -f "$G/patched/vulkan.hasvk.so" ] && gbos_gpu_cards | grep -q ' i915$' && ! gbos_gpu_intel_has_vulkan i915; then echo hasvk
+  else echo swiftshader; fi
 }
 # (a) gralloc: minigbm gets a backend for DRM driver "amdgpu" (linear dumb buffers); libgbm (camera/codec HALs) likewise.
 # (b) SwiftShader over the Intel Vulkan driver. Without (a) or (b) nothing can draw, so any failure there cancels the prop changes.
@@ -696,14 +699,17 @@ gbos_gpu_enable() {
   V=${NEWROOT:-/new}/vendor
   gbos_gpu_bind "gralloc (libminigbm_gralloc, amdgpu backend)" libminigbm_gralloc.amdgpu.so $V/lib64/libminigbm_gralloc.so $GBOS_GRALLOC_SHA || GPU_SW=0
   gbos_gpu_bind "libgbm (amdgpu backend)" libgbm.amdgpu.so $V/lib64/libgbm.so $GBOS_LIBGBM_SHA
-  # RADV (Mesa's AMD Vulkan driver, tools/radv-android/build.sh) when it is on the stick and an amdgpu card is bound; otherwise (or when it
-  # cannot be bound) SwiftShader. GPU_VULKAN in gbos.cfg: auto (default), radv, swiftshader.
-  # GPU_VK records which one is bound: with RADV the GPU renders, so only SwiftShader counts as software rendering for the UI
-  # (ro.gbos.software_rendering below: optimize.sh turns the animations off only then; issue 53).
+  # RADV or hasvk (Mesa, real GPU; see gbos_gpu_vulkan) when chosen and bindable; otherwise SwiftShader. GPU_VK says which one draws
+  # (the CPU stays on Google's power default unless it is SwiftShader; only SwiftShader counts as software rendering for the UI:
+  # ro.gbos.software_rendering below, optimize.sh turns the animations off only then; issue 53). GPU_VULKAN in gbos.cfg: auto
+  # (default), radv, hasvk, swiftshader.
   GPU_VK=
-  if [ "$(gbos_gpu_vulkan)" = radv ] && gbos_gpu_bind "Vulkan driver (RADV, AMD GPU)" vulkan.radv.so $V/lib64/hw/vulkan.intel.so $GBOS_VKINTEL_SHA; then GPU_VK=radv
-  elif gbos_gpu_bind "Vulkan driver (SwiftShader, CPU)" vulkan.swiftshader.so $V/lib64/hw/vulkan.intel.so $GBOS_VKINTEL_SHA; then GPU_VK=swiftshader
-  else GPU_SW=0
+  case "$(gbos_gpu_vulkan)" in
+    radv) gbos_gpu_bind "Vulkan driver (RADV, AMD GPU)" vulkan.radv.so $V/lib64/hw/vulkan.intel.so $GBOS_VKINTEL_SHA && GPU_VK=radv;;
+    hasvk) gbos_gpu_bind "Vulkan driver (hasvk, Intel Gen 7.5/8 GPU)" vulkan.hasvk.so $V/lib64/hw/vulkan.intel.so $GBOS_VKINTEL_SHA && GPU_VK=hasvk;;
+  esac
+  if [ -z "$GPU_VK" ]; then
+    gbos_gpu_bind "Vulkan driver (SwiftShader, CPU)" vulkan.swiftshader.so $V/lib64/hw/vulkan.intel.so $GBOS_VKINTEL_SHA && GPU_VK=swiftshader || GPU_SW=0
   fi
 }
 # --- end software rendering ---
@@ -714,7 +720,8 @@ gbos_gpu_decide ${GPU_WAIT:-25}
 # CPU governor/EPP after boot (gbos_cpu_power in optimize.sh, CPURC below): "performance" only when the CPU draws every frame or
 # CPU_PERFORMANCE=1 in gbos.cfg; otherwise Google's powertool default. ro.gbos.cpu_performance=1 (vendor build.prop) tells optimize.sh.
 CPUPERF=0
-if [ "$GPU_SW" = 1 ] || [ "${CPU_PERFORMANCE:-0}" = 1 ]; then CPUPERF=1; fi
+# (hasvk: the Intel GPU draws, so Google's default stays)
+if { [ "$GPU_SW" = 1 ] && [ "${GPU_VK:-}" != hasvk ]; } || [ "${CPU_PERFORMANCE:-0}" = 1 ]; then CPUPERF=1; fi
 log "hook: CPU after boot: $([ $CPUPERF = 1 ] && echo "performance (software rendering=${GPU_SW:-0}, CPU_PERFORMANCE=${CPU_PERFORMANCE:-0})" || echo "Google's powertool default")"
 
 # Set up DRM device nodes cleanly before switch_root
@@ -1547,6 +1554,16 @@ service gbos_optimize /system/bin/sh /postinstall/gbos/optimize.sh
     seclabel u:r:shell:s0
     oneshot
 
+# Touchpad desktop defaults (optimize.sh touchpad): again once the first real user's storage is unlocked, for a user made after boot.
+service gbos_touchpad /system/bin/sh /postinstall/gbos/optimize.sh touchpad
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+on property:sys.user.10.ce_available=true
+    start gbos_touchpad
+
 # Android 17 zygote_next (Native Framework Prototype): its subspecies children die in "Reinitialization" here, so isolated app processes
 # (Chrome GPU/sandboxed, WebView) never start: blank app windows. usb/native_zygote.sh keeps the framework flag off and logs zygote_next's
 # open fds to logs/boot-N/native-zygote.txt. The script runs for the whole boot (it re-applies the flag every minute), so it is oneshot.
@@ -1851,12 +1868,14 @@ DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_c
   echo "log.tag.touchpad-inhibitor=ERROR"
   # Read by optimize.sh (gbos_cpu_power): keep the CPU at "performance" after boot.
   if [ "${CPUPERF:-0}" = 1 ]; then echo "ro.gbos.cpu_performance=1"; fi
+  # Read by optimize.sh (gbos_touchpad_defaults): TOUCHPAD_DEFAULTS=0 keeps Google's touchpad defaults.
+  [ "${TOUCHPAD_DEFAULTS:-1}" = 0 ] && echo "ro.gbos.touchpad_defaults=0"
   if [ "$GPU_SW" = 1 ]; then
     echo "ro.surface_flinger.supports_background_blur=0"
     # Read by optimize.sh: animations and window blur are only switched off while the CPU composites (hardware GPUs keep Google's defaults).
     # Not with RADV: GPU_SW=1 also covers amdgpu with a hardware Vulkan driver (gralloc, HWC props), and setting this there zeroed the
     # animation scales on every boot (issue 53, Ryzen AI 7 350 / Radeon 860M).
-    [ "$GPU_VK" = radv ] || echo "ro.gbos.software_rendering=1"
+    case "$GPU_VK" in radv|hasvk) ;; *) echo "ro.gbos.software_rendering=1";; esac
     echo "persist.sys.sf.disable_blurs=1"
     echo "ro.launcher.blur.appLaunch=0"
     # Hardware cursor & overlay planes:
@@ -1969,29 +1988,87 @@ if [ -f "$_kbi" ]; then
     log "hook: keyboard backlight: Google's IDC kept (its LED exists, or no *::kbd_backlight LED: $(ls /sys/class/leds 2>/dev/null | tr '\n' ' '))"
   fi
 fi
-# Native bridge selection (NATIVE_BRIDGE=auto|berberis|houdini, default auto).
-# On AMD CPUs, Intel Houdini (libhoudini.so) fails to initialize (0x00010002), breaking all
-# arm64-only apps such as SettingsIntelligence. Setting NATIVE_BRIDGE=berberis in gbos.cfg
-# also switches Intel CPUs to Google's Berberis (libndk_translation.so, already in the image
-# via berberis_arm_or_arm64.rc), avoiding Houdini spinlock deadlocks/ANRs on ARM64 games/apps.
-_nb_want=
-case "${NATIVE_BRIDGE:-auto}" in
-  berberis|libndk_translation.so) _nb_want=berberis ;;
-  houdini|libhoudini.so)          _nb_want=houdini ;;
-  *) grep -q 'AuthenticAMD' /proc/cpuinfo 2>/dev/null && _nb_want=berberis ;;
-esac
-if [ "$_nb_want" = berberis ] && [ -f /new/system/lib64/libndk_translation.so ]; then
+# --- native bridge (ARM apps) ---
+# Google's image runs ARM-only apps through a native bridge and has two: Intel's Houdini (libhoudini.so, the image's
+# default) and Google's Berberis (libndk_translation.so, activated by berberis_arm_or_arm64.rc). On AMD CPUs Houdini fails
+# to initialize (0x00010002), breaking every arm64-only app such as SettingsIntelligence (Settings search), so auto picks
+# Berberis there. NATIVE_BRIDGE in gbos.cfg: auto (default), houdini, ndk (try the other one when an ARM app fails).
+gbos_native_bridge_pick() {
+  case "${NATIVE_BRIDGE:-auto}" in
+    houdini|libhoudini.so) echo houdini;;
+    ndk|berberis|libndk_translation.so) echo ndk;;   # berberis / the library names: main's earlier spelling (XPS 13 9310, bb0ad6c)
+    *) if grep -q 'AuthenticAMD' "${CPUINFO:-/proc/cpuinfo}" 2>/dev/null; then echo ndk; else echo houdini; fi;;
+  esac
+}
+# $1 = root of the mounted Android partitions (/new). Rewrites ro.dalvik.vm.native.bridge in the prop files that name the
+# other bridge (bind-mounted copies; the erofs images are untouched).
+gbos_native_bridge_apply() {
+  _nb_want=$(gbos_native_bridge_pick)
+  case "$_nb_want" in ndk) _nb_lib=libndk_translation.so; _nb_old=libhoudini.so;; *) _nb_lib=libhoudini.so; _nb_old=libndk_translation.so;; esac
+  if [ ! -f "$1/system/lib64/$_nb_lib" ] && [ ! -f "$1/vendor/lib64/$_nb_lib" ]; then
+    log "hook: native bridge: $_nb_lib not in this image, left as it is (NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
+    return 1
+  fi
   _nb_i=0
-  for _nb_f in /new/system/build.prop /new/system/etc/prop.default /new/system_ext/etc/build.prop /new/product/etc/build.prop /new/vendor/default.prop /new/vendor/build.prop /new/odm/etc/build.prop; do
-    if [ -f "$_nb_f" ] && grep -q '^ro\.dalvik\.vm\.native\.bridge=libhoudini\.so$' "$_nb_f" 2>/dev/null; then
-      _nb_i=$((_nb_i + 1))
-      sed 's/^ro\.dalvik\.vm\.native\.bridge=libhoudini\.so$/ro.dalvik.vm.native.bridge=libndk_translation.so/' "$_nb_f" > "/tmp/nb_prop_${_nb_i}.prop" \
-        && mount --bind "/tmp/nb_prop_${_nb_i}.prop" "$_nb_f" \
-        && log "hook: native bridge: switched to libndk_translation.so (Berberis, mode=${NATIVE_BRIDGE:-auto}) in $_nb_f"
-    fi
+  for _nb_f in "$1/system/build.prop" "$1/system/etc/prop.default" "$1/system_ext/etc/build.prop" "$1/product/etc/build.prop" "$1/vendor/default.prop" "$1/vendor/build.prop" "$1/odm/etc/build.prop"; do
+    [ -f "$_nb_f" ] && grep -q "^ro\.dalvik\.vm\.native\.bridge=$_nb_old\$" "$_nb_f" 2>/dev/null || continue
+    _nb_i=$((_nb_i + 1))
+    sed "s/^ro\.dalvik\.vm\.native\.bridge=$_nb_old\$/ro.dalvik.vm.native.bridge=$_nb_lib/" "$_nb_f" > "${TMPDIR:-/tmp}/nb_prop_${_nb_i}.prop" \
+      && mount --bind "${TMPDIR:-/tmp}/nb_prop_${_nb_i}.prop" "$_nb_f" \
+      && log "hook: native bridge: switched to $_nb_lib in ${_nb_f#$1} (NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
   done
-  [ "$_nb_i" = 0 ] && log "hook: native bridge: ro.dalvik.vm.native.bridge=libhoudini.so not found in checked prop files"
-fi
+  [ "$_nb_i" = 0 ] && log "hook: native bridge: $_nb_lib (no prop file named $_nb_old; NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
+  return 0
+}
+# --- end native bridge ---
+gbos_native_bridge_apply /new
+# --- grow data (tested by tools/test_grow_data.sh) ---
+# A persistent (looper) stick written with Rufus/Etcher/dd keeps the image's GBOS_DATA size, so most of a bigger stick is unused.
+# Before stage0 mounts /data (hook.sh runs first), grow GBOS_DATA to the end of the disk and resize its ext4 (offline).
+# Only on a USB disk (never the internal NVMe/eMMC/SATA), only when GBOS_DATA is the last partition and at least 1 GiB is free
+# after it. /data here is plain ext4 (stage0 mounts it, no metadata encryption), so this also works after the first start.
+# Idea from Project Churro (tools/grow-data.sh, run by hand there); our own code. DATA_GROW=0 in gbos.cfg turns it off.
+# Tools: sfdisk, partx, e2fsck, resize2fs from gbos/installer (tools/fetch_installer_tools.sh). GBOS_SYSFS_ROOT=, X= are for tests.
+gbos_grow_data() {
+  [ "${DATA_GROW:-auto}" = 0 ] && return 0
+  _gs=${GBOS_SYSFS_ROOT:-/sys}
+  _gx=${X:-$G/installer/lib/ld-musl-x86_64.so.1 --library-path $G/installer/lib $G/installer/bin}
+  _gd=$(basename "$(readlink -f "$_gs/class/block/$(basename "$DEV")/.." 2>/dev/null)" 2>/dev/null)
+  [ -n "$_gd" ] && [ -e "$_gs/class/block/$_gd/size" ] || return 0
+  case "$(readlink -f "$_gs/class/block/$_gd" 2>/dev/null)" in */usb*) ;; *) return 0;; esac
+  _gp=; _gend=0
+  for _q in "$_gs"/class/block/"$_gd"/*/partition; do
+    [ -e "$_q" ] || continue; _q=${_q%/partition}
+    _e=$(( $(cat "$_q/start") + $(cat "$_q/size") ))
+    [ "$_e" -gt "$_gend" ] && _gend=$_e
+    grep -qx "PARTNAME=GBOS_DATA" "$_q/uevent" 2>/dev/null && { _gp=${_q##*/}; _gpe=$_e; _gn=$(cat "$_q/partition"); }
+  done
+  [ -n "$_gp" ] || return 0
+  [ "$_gpe" = "$_gend" ] || { log "grow data: GBOS_DATA ($_gp) is not the last partition on $_gd, left as it is"; return 0; }
+  # free 512-byte sectors after it, less the 33 of the backup GPT
+  _gfree=$(( $(cat "$_gs/class/block/$_gd/size") - _gend - 33 ))
+  [ "$_gfree" -ge 2097152 ] || return 0
+  for _t in sfdisk partx e2fsck resize2fs; do
+    [ -n "${X:-}" ] || [ -x "$G/installer/bin/$_t" ] || { log "grow data: $_gd has $((_gfree / 2048)) MiB free after GBOS_DATA but gbos/installer/bin/$_t is missing"; return 1; }
+  done
+  log "grow data: $_gp on USB disk $_gd: $((_gfree / 2048)) MiB free after it, growing"
+  # the image's backup GPT sits where the image ended: move it to the disk's end first, then grow partition N to the end
+  $_gx/sfdisk --relocate gpt-bak-std "/dev/$_gd" >> $L/grow-data.txt 2>&1
+  echo ", +" | $_gx/sfdisk --no-reread --no-tell-kernel -N "$_gn" "/dev/$_gd" >> $L/grow-data.txt 2>&1 \
+    || { log "grow data: sfdisk FAILED (grow-data.txt), $_gp left as it was"; return 1; }
+  $_gx/partx -u -n "$_gn" "/dev/$_gd" >> $L/grow-data.txt 2>&1 || log "grow data: partx -u FAILED (the kernel sees the old size until a restart)"
+  $_gx/e2fsck -f -p "/dev/$_gp" >> $L/grow-data.txt 2>&1
+  _grc=$?
+  [ "$_grc" -le 1 ] || { log "grow data: e2fsck rc=$_grc, ext4 not resized (grow-data.txt)"; return 1; }
+  if $_gx/resize2fs "/dev/$_gp" >> $L/grow-data.txt 2>&1; then
+    log "grow data: $_gp now $(( $(cat "$_gs/class/block/$_gp/size" 2>/dev/null || echo 0) / 2048 )) MiB, ext4 resized"
+  else
+    log "grow data: resize2fs FAILED (grow-data.txt): the partition is bigger, the ext4 is not; the next start tries again"
+    return 1
+  fi
+}
+# --- end grow data ---
+[ "${FROM:-}" = nvme ] && gbos_grow_data
 # On non-Intel GPUs (GPU_SW=1, e.g. amdgpu), Intel VA-API (iHD_drv_video.so) cannot open the
 # DRM render node and libdesktop_camera_common panics with Option::unwrap() on None in
 # HardwareJpegDecoderVaapi. Disable hardware JPEG decoding so the USB camera HAL falls back

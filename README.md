@@ -117,7 +117,12 @@ without changing the source config with `GBOS_DEBUG_LOGS=1 sh tools/make_gbos86_
 2. **Binary patches** for the hottest code (`usb/patched/`, bind-mounted by `hook.sh`, and only
    applied when the original's sha256 matches):
    - `libz.so`: `adler32_z` always takes its scalar path (was ~50% of all emulation).
-   - `libcrypto.so` ×3 (system, vendor, Conscrypt APEX): SHA-NI SHA-256 → scalar SHA-256 (was ~50%).
+   - `libcrypto.so` (system, vendor, every APEX copy): replaced by our own BoringSSL built from Google's source
+     (`tools/boringssl-android/build.sh`, the exact upstream commit Google's build used) for Haswell and newer. It picks its
+     code paths at run time, so no SHA-NI/VAES/GFNI emulation at all (SHA-256 alone was ~50%). FIPS build: Android's
+     `boringssl_self_test64` passes. `tools/boringssl-android/qemu_test.py` runs that self-test and BoringSSL's 1943 tests
+     on a Haswell CPU model. Only used when its exports match Google's copy (`compare_exports.py`); otherwise
+     `port_build.py` falls back to the old SHA-NI redirect patch (`tools/sha_redirect.py`).
 
    **When they are bound.** `usb/early_patch.sh` (sourced from `gbos.cfg`) wraps `chroot` in stage0 and binds the
    system/vendor `libz` + `libcrypto` just before the first `dmctl` call. Without it, every `dmctl` process
@@ -299,6 +304,14 @@ MSI Modern 15 B7M (Ryzen 5 7530U, Barcelo, RADV RENOIR), and video previews in P
 HEVC clips (the software HEVC decoder fails), the pointer renders as a red square, and the built-in touchpad is absent; AMD pinctrl/GPIO is now enabled in the generic kernel profile, but that touchpad change still needs hardware verification. See `HANDOFF.md`.
 `tools/test_gpu_select.sh` tests only the driver-selection logic.
 
+**hasvk (Intel Haswell / Broadwell GPUs, experimental, never run on such a GPU).** Google's Intel driver (ANV) needs Gen 9 (Skylake) or newer,
+so Gen 7.5/8 GPUs fell back to SwiftShader (the CPU draws). `VK=intel_hasvk tools/radv-android/build.sh` builds Mesa's Vulkan driver for those
+(same Mesa commit and NDK; it first builds Mesa's OpenCL shader compilers for the host, with Debian's LLVM 19) into `build/hasvk/vulkan.hasvk.so`.
+Copy it to `usb/patched/`; with `GPU_VULKAN=auto` `hook.sh` binds it over `vulkan.intel.so` when `i915` drives a pre-Gen 9 GPU, and the CPU stays on
+Google's power default since the GPU draws. The rest of software-GPU mode (no blur, GL composition, `ro.hwui.use_vulkan=false`) stays as for RADV.
+`GPU_VULKAN=swiftshader` goes back. `tools/swiftshader-android/qemu/run.py build/hasvk/vulkan.hasvk.so --load-only` checks that it loads in
+Google's userspace (QEMU has no Intel GPU, so it finds no device there).
+
 `GPU_SOFTWARE` in `gbos.cfg`: `auto` (default; never changes anything while an Intel GPU is present), `1` (force, for testing on Intel), `0` (never).
 Expect a working desktop; use a lower `RESOLUTION` if it crawls. The AMD CPU side (Ryzen) has been tested on one MSI Modern 15 B7M (Ryzen 5 7530U).
 `tools/test_gpu_select.sh` tests the decision logic and `tools/swiftshader-android/qemu/run.py` smoke-tests the
@@ -341,7 +354,7 @@ driver inside Google's userspace under QEMU.
 | `kernel/ashmem_shim/` | C memfd ashmem shim |
 | `kernel/isa_emu_test/` | QEMU tests: the emulator (16 instructions), `run_isa_qemu.py` and `run_ksu_qemu.py` (KernelSU in the kernel), hwdetect, `run_installer_emmc.py` (installer on an emulated eMMC) and `run_installer_sata.py` (on emulated SATA disks) |
 | `isa-emu/` | emulator core + host known-answer tests |
-| `tools/` | image extraction (`lp_extract.py`), ISA scanner (`isa_scan.py`), binary patchers, and the new-build porting tools (`port_build.sh`, `check_new_build.sh`, see [`porting.md`](porting.md)) |
+| `tools/` | image extraction (`lp_extract.py`), ISA scanner (`isa_scan.py`), binary patchers, and the new-build porting tools (`port_build.sh`, `check_new_build.sh`, `ota_check.py`/`ota_apply.py` for Google delta updates, see [`porting.md`](porting.md); `google_delta_feed.py` lists Google's deltas for the Updater app, see [`docs/system-update.md`](docs/system-update.md); `qemu_boot_test.py` boots the whole system in QEMU/KVM to Google's desktop) |
 | `lapis/BUILD` | the Google build this repo is ported to (id, version, download URL) |
 | `lapis/` | download script, ISA scan results, QEMU userspace harness |
 
@@ -391,7 +404,7 @@ When installing onto a drive with existing operating systems (Windows or Linux),
   >
   > The installer preserves all existing OS partitions and the shared EFI system partition. It creates `GBOSSYS` (8 GB FAT32) and `GBOS_DATA` (ext4) within the unallocated space.
   > - **Linux / GRUB:** Automatically adds `Googlebook OS (gbOS86)` to your GRUB menu (via `custom.cfg`) without menu duplicates.
-  > - **Windows Boot Manager:** The installer copies `Add-gbOS-to-Windows-BootMenu.bat` into the EFI partition (`\EFI\gbos86\`); simply right-click and run it as Administrator in Windows to add gbOS86 to the Windows boot menu.
+  > - **Startup menu (rEFInd):** Windows Boot Manager (the blue menu) cannot start the gbOS86 kernel (0xc000007b). The installer copies `Setup-Boot-Menu.bat`, `Restart-to-gbOS86.bat` and a `refind` folder into the EFI partition (`\EFI\gbos86\`; they are also in `gbos/` on the stick). Run `Setup-Boot-Menu.bat` as Administrator in Windows from a folder that also holds `refind`: it installs rEFInd 0.14.2 (`tools/fetch_refind.sh`, sha256-pinned) to `\EFI\refind\`, puts it first in the UEFI startup order, keeps a "Googlebook OS (gbOS86)" F12 entry, and removes gbOS86 items from the blue menu. The menu (Windows default, 5 s) is `\EFI\refind\refind.conf`; your edits survive re-running the script. `Restart-to-gbOS86.bat` restarts straight into gbOS86 once.
 
 - **2) Full clean install (Erases entire disk):**
   Lays out the entire disk cleanly: `GBOS_EFI` 512M (ESP), `GBOSSYS` 12G FAT32 (system), `GBOS_META` 64M ext4, and `GBOS_DATA` (remaining space for user apps/data). To prevent accidental data loss, it requires confirming by typing the drive's serial number.

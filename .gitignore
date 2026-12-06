@@ -4,6 +4,7 @@
 # Google images and extracted trees: GBs, over GitHub's 100 MB file limit. Rebuilt from Google's
 # recovery image (see README "Building from scratch").
 /lapis/parts/
+/lapis/parts-*/
 /lapis/probe/
 /lapis/apex/
 /lapis/patched/
@@ -20,7 +21,7 @@
 # Build intermediates. The deployable results ARE tracked:
 #   usb/out/BOOTX64.EFI   current kernel + stage0 initramfs
 #   usb/kmod/*.ko         Bluetooth modules
-#   usb/installer/        Alpine partitioning tools (tools/fetch_installer_tools.sh)
+#   usb/installer/        Alpine partitioning tools (tools/fetch_installer_tools.sh), installer/ota (tools/fetch_ota_runtime.sh)
 #   usb/patched/*.so      patched Google libraries (libz, libcrypto)
 #   usb/libkm_compat.so   patched Google library
 #   usb/soft_gk           software Gatekeeper
@@ -70,6 +71,8 @@ __pycache__/
 /usb/patched/vulkan.swiftshader.so
 # RADV Android HAL (13 MB): built by tools/radv-android/build.sh, copied to usb/patched/ by hand or fetched by build.sh once released
 /usb/patched/vulkan.radv.so
+# hasvk Android HAL (22 MB, Intel Gen 7.5/8): VK=intel_hasvk tools/radv-android/build.sh, copied to usb/patched/ by hand
+/usb/patched/vulkan.hasvk.so
 
 
 # KernelSU's userspace (19 MB): fetched by build.sh from the KernelSU release on GitHub
