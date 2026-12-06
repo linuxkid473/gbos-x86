@@ -9,8 +9,8 @@
 #   ./build.sh --dualboot --target /dev/nvme0n1 --efi-part /dev/nvme0n1p5   name the EFI system partition (default: found by its GPT type)
 #   ./build.sh -y                 don't ask before downloading (uses standard if not specified)
 #   ./build.sh --dry-run           show what would be downloaded and built, change nothing
-#   ./build.sh --open-source-alpha include the Open-Source Reimplementation of some Google modules (Alpha, off by default;
-#                                  today: the thermal HAL, thermal/). GBOS_OPEN_SOURCE_ALPHA=1 does the same.
+#   ./build.sh --no-open-source-alpha  leave out the Open-Source Reimplementation of some Google modules (Alpha, ON by default;
+#                                  today: the thermal HAL, thermal/). GBOS_OPEN_SOURCE_ALPHA=0 does the same.
 #   GBOS_SENSOR_BUILD_INPUTS=... GBOS_SENSOR_BUILD_CLANG=... ./build.sh  (default: build/sensor-hal-inputs/INPUTS if present)
 #                                  also build the experimental Latitude 7320 Sensors sub-HAL
 #
@@ -31,7 +31,7 @@ DRY=0
 BUILD_TYPE=""
 DATA_GB=64
 AUTO_TAILOR=""
-# Open-Source Reimplementation of some Google modules (Alpha): "" = not decided (the menu asks), 0 = no, 1 = yes.
+# Open-Source Reimplementation of some Google modules (Alpha), on by default: "" = not decided (the menu asks, default yes), 0 = no, 1 = yes.
 OPEN_ALPHA=${GBOS_OPEN_SOURCE_ALPHA:-}
 
 # Parse command line options
@@ -176,15 +176,16 @@ if [ -z "$BUILD_TYPE" ]; then
       echo "Open-Source Reimplementation of some Google modules (Alpha): replaces closed Google parts with open code"
       echo "written from public Android sources. Today: the thermal HAL (needs the Android NDK, about 660 MB, one-off). Not tested"
       echo "on a real laptop yet; switch it off again later with THERMAL_HAL=0 in gbos/gbos.cfg."
-      printf 'Include it? [y/N] '
+      printf 'Include it? [Y/n] '
       read -r oa
-      case "$oa" in y|Y|yes) OPEN_ALPHA=1;; *) OPEN_ALPHA=0;; esac
+      case "$oa" in n|N|no|NO) OPEN_ALPHA=0;; *) OPEN_ALPHA=1;; esac
     fi
   fi
 fi
-case "$OPEN_ALPHA" in 1|0) ;; '') OPEN_ALPHA=0;; *) echo "GBOS_OPEN_SOURCE_ALPHA must be 0 or 1, not '$OPEN_ALPHA'"; exit 1;; esac
-# gbos.cfg keys the Alpha option turns on, for this image only (usb/gbos.cfg keeps them off). A new open module adds its key here.
-OPEN_ALPHA_CFG=
+case "$OPEN_ALPHA" in 1|0) ;; '') OPEN_ALPHA=1;; *) echo "GBOS_OPEN_SOURCE_ALPHA must be 0 or 1, not '$OPEN_ALPHA'"; exit 1;; esac
+# gbos.cfg keys the Alpha option sets, for this image only: on matches usb/gbos.cfg, off writes the Google setting so the image says what it has.
+# A new open module adds its key here.
+OPEN_ALPHA_CFG="THERMAL_HAL=0"
 [ "$OPEN_ALPHA" = 1 ] && OPEN_ALPHA_CFG="THERMAL_HAL=1"
 
 # r7 = the module tree built with kernel #68 (usb/out/BOOTX64.EFI), as the Latitude 7320 runs it (lab update 55, 2026-12-03): 451
@@ -302,7 +303,7 @@ else
 fi
 if [ "$OPEN_ALPHA" = 1 ]; then
   echo "Open-Source Reimplementation (Alpha): on ($OPEN_ALPHA_CFG in this image; --no-open-source-alpha to leave it out). Not tested on hardware yet."
-else echo "Open-Source Reimplementation (Alpha): off (--open-source-alpha or GBOS_OPEN_SOURCE_ALPHA=1 to include it)."; fi
+else echo "Open-Source Reimplementation (Alpha): off ($OPEN_ALPHA_CFG in this image; it is on by default, drop --no-open-source-alpha or GBOS_OPEN_SOURCE_ALPHA=0 to include it)."; fi
 echo "Goodix fingerprint HAL: will build from the local Android image if the kernel build setup is there (else left out with a warning), enabled only for USB 27c6:6384 (set FINGERPRINT=0 to opt out at boot)."
 # Latitude 7320 cameras (IPU6 bridge, DMI-gated, so other laptops are unaffected): on in images built here.
 # usb/gbos.cfg keeps CAMERA_BRIDGE=0; GBOS_IPU6_CAMERA_BRIDGE=0 ./build.sh builds without it. Left unset, a kernel/module/firmware

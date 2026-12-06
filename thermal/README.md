@@ -2,7 +2,7 @@
 
 `android.hardware.thermal.IThermal/default` (AIDL version 3, what the Lapis image declares), written from AOSP's public
 `hardware/interfaces/thermal/aidl` and the kernel's sysfs thermal documentation. It replaces Google's
-`android.hardware.thermal-service.pixel` when `THERMAL_HAL=1` is set in `usb/gbos.cfg`. Off by default. `./build.sh --open-source-alpha` (the "Open-Source Reimplementation (Alpha)" question in the build menu, or `GBOS_OPEN_SOURCE_ALPHA=1`) downloads the prebuilt binary from release `thermal-r1` (pinned sha256 in `build.sh`; `GBOS_THERMAL_BUILD=1` builds it with `thermal/build.sh` instead, fetching the NDK after asking) and sets `THERMAL_HAL=1` in that image only.
+`android.hardware.thermal-service.pixel` when `THERMAL_HAL=1` is set in `usb/gbos.cfg`. On by default (since 2026-12-06; a stick without the binary keeps Google's HAL). `./build.sh` (the "Open-Source Reimplementation (Alpha)" question in the build menu, default yes; `--no-open-source-alpha` or `GBOS_OPEN_SOURCE_ALPHA=0` opts out) downloads the prebuilt binary from release `thermal-r1` (pinned sha256 in `build.sh`; `GBOS_THERMAL_BUILD=1` builds it with `thermal/build.sh` instead, fetching the NDK after asking) and sets `THERMAL_HAL=1` (or `0` when opted out) in that image.
 **Not tested on hardware.** Clean room: nothing here comes from Google's binaries, only the image's file names and VINTF manifest.
 
 What it does: reads `/sys/class/thermal/thermal_zone*` (temperature, trip points) and `cooling_device*` (fans, `Processor`).
