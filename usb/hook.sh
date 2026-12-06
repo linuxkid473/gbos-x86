@@ -1830,6 +1830,19 @@ if [ "$DEVICE_MODEL" = "auto" ]; then
     DEVICE_MODEL=""
   fi
 fi
+# Auto-detect real laptop serial from DMI if set to auto
+if [ "$DEVICE_SERIAL" = "auto" ]; then
+  _ser=$(cat /sys/class/dmi/id/product_serial 2>/dev/null | tr -d '\000\r\n' | sed -e 's/[^a-zA-Z0-9]//g')
+  case "$_ser" in
+    ''|'None'|'Defaultstring'|'SystemSerialNumber'|'TobefilledbyOEM') _ser="" ;;
+  esac
+  if [ -n "$_ser" ]; then
+    DEVICE_SERIAL="$_ser"
+    command -v log >/dev/null 2>&1 && log "hook: auto-detected device serial: $DEVICE_SERIAL"
+  else
+    DEVICE_SERIAL=""
+  fi
+fi
 DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_color_display=|^ro.surface_flinger.has_HDR_display='
 [ "$GPU_SW" = 1 ] && DROP="$DROP|^ro.surface_flinger.supports_background_blur=|^persist.sys.sf.disable_blurs=|^ro.launcher.blur.appLaunch=|^ro.vendor.hwc.use_overlay_planes=|^vendor.hwc.drm.use_overlay_planes=|^vendor.hwc.drm.scale_with_gpu=|^vendor.hwc.drm.enable_color_pipeline=|^ro.hwui.use_vulkan=|^ro.surface_flinger.default_composition_pixel_format=|^debug.renderengine.backend=|^debug.renderengine.graphite=|^debug.renderengine.graphite_desktop_optin=|^debug.renderengine.vulkan=|^ro.hwui.render_ahead=|^ro.surface_flinger.max_frame_buffer_acquired_buffers=|^debug.sf.enable_gl_backpressure="   # blur on the CPU is far too slow
 # drm_hwcomposer logs at VERBOSE on every frame on i915 ("Missing optional LOG_GAMMA_LUT property, falling back to
@@ -1838,6 +1851,7 @@ DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_c
 [ "${DRMHWC_VERBOSE:-0}" != 1 ] && DROP="$DROP|^log.tag.drmhwc=|^persist.log.tag.drmhwc="
 [ -n "$DENSITY" ] && DROP="$DROP|^ro.sf.lcd_density="
 [ -n "$DEVICE_MODEL" ] && DROP="$DROP|^ro.product.model=|^ro.product.vendor.model=|^ro.product.marketname=|^ro.product.vendor.marketname="
+[ -n "$DEVICE_SERIAL" ] && DROP="$DROP|^ro.serialno=|^ro.boot.serialno="
 { grep -v -E "$DROP" /new/vendor/build.prop
   echo "ro.surface_flinger.has_wide_color_display=false"
   echo "ro.surface_flinger.has_HDR_display=false"
@@ -1913,6 +1927,10 @@ DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_c
     echo "ro.product.vendor.model=$DEVICE_MODEL"
     echo "ro.product.marketname=$DEVICE_MODEL"
     echo "ro.product.vendor.marketname=$DEVICE_MODEL"
+  fi
+  if [ -n "$DEVICE_SERIAL" ]; then
+    echo "ro.serialno=$DEVICE_SERIAL"
+    echo "ro.boot.serialno=$DEVICE_SERIAL"
   fi
   case "${WIFI_COUNTRY:-}" in
     [A-Z][A-Z]) echo "ro.boot.wificountrycode=$WIFI_COUNTRY" ;;
