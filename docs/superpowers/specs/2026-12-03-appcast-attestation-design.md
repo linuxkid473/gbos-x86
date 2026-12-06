@@ -29,11 +29,52 @@ it is not an attack on a third party and ships no Google binary or key.
   to present a hardware-backed, Google-rooted attestation, and this box can only
   produce a software-rooted one.
 
-Crucial unknown: is the first hard stop **laptop-side** (the laptop's own GMS
-gives up locally because it cannot build/attach a chain — which is what boot 46
-literally shows) or **phone-side** (the Pixel receives a chain and rejects it as
-software-rooted)? We have never driven App Cast far enough on the 7320 to see
-the phone-side verdict. This gap decides whether approach 1 can win.
+Crucial unknown — is the first hard stop laptop-side or phone-side? **RESOLVED
+(2026-12-03, corrected): it is a phone-side attestation wall, but in the
+CompanionDeviceManager SecureChannel, not keystore2/Play Integrity.** Four Pixel 6
+(oriole) bug reports, lab 57, flag `45832059=0` live, trace it in two stages:
+
+Stage 1 — 21:39 and 21:57 reports (before clearing stale associations):
+
+- No keystore2 / Play Integrity / DroidGuard failure near the App Cast flow; the
+  boot-46 `Failed to get certificate chain` signature did not reproduce. App Cast
+  is **enabled** on the phone (`MULTIDEVICE_SYNC_APP_CAST ENABLED`,
+  `CrossDeviceState ENABLED`, BetterTogether up to date).
+- The flow **self-aborted at the account-association step** before reaching any
+  attestation exchange: `ambient.streaming/.core.CompanionDeviceSetupActivity`
+  action `ACCOUNT_ASSOCIATION` launched twice and finished in ~50 ms each;
+  `DtdiDeviceMap: availableDevices 0`. Cause: **4 stale duplicate `profile=null`
+  "ASUS Googlebook 14" associations (mId 4–7)** clogging the companion-device list.
+  This is why the first reads said "not an attestation wall" — the flow never got
+  that far.
+
+Stage 2 — 23:09 report (after clearing the stale associations on the phone with
+`debug.cdm.cdmservice.removal_time_window 1` + `cmd companiondevice
+remove-inactive-associations`, keeping watch id=1 / buds id=2): the flow
+progressed and hit the **real wall**.
+
+- A QR → "Link devices" → App Cast approval makes **two** self-managed
+  associations: **id=8 "os seus dispositivos" profile=`COMPANION_DEVICE_APP_STREAMING`**
+  (the account/role enrolment) and **id=9 "ASUS Googlebook 14" profile=null** (the
+  laptop device).
+- The phone attaches a CDM transport to **id=9** and opens a Ukey2 SecureChannel.
+  During `exchangeAttestation`, **system_server** (uid 1000,
+  `com.android.server.companion.securechannel`) verifies the **laptop's**
+  peer-device attestation via the AVF and fails:
+  `AVF: Unable to parse/validate Android Attestation certificate(s)` →
+  `AttestationVerificationPeerDeviceVerifier.validateCertificateChain` →
+  `PKIXCertPathValidator.validate` fails → `verifyAttestation result: 4` →
+  `CDM_SecureChannel: AttestationVerificationException: Failed to verify remote
+  attestation` → `Detaching transport for association id=[9]`.
+- No secure transport to the laptop ⇒ App Cast cannot stream; the phone's
+  Link-devices window hangs (what the owner sees).
+
+So this **is Wall B** — the phone rejects the laptop's software-rooted km_compat
+attestation chain — but located in **AOSP's CDM framework on the phone**, not in
+keystore2, Play Integrity, or a GMS Phenotype-gated path. The receiver-side flag
+`45832059` ("don't wait for attestation") sits in GMS and cannot affect this
+system_server check. A forged/leaked hardware root (OhMyKeymint etc.) *would*
+satisfy PKIX here, which is exactly why it stays a refused anti-goal.
 
 ## Goals
 
@@ -158,11 +199,46 @@ go-ahead at that point since it touches the phone.
 
 ## What's left to the builder
 
-- The exact keystore2 error and whether the Pixel renders a verdict — produced by
-  the step-0 spike, written into this doc before the real build.
-- The specific flag id or patch site — chosen from the spike logs per the
-  decision tree.
-- Whether 1c (Trusty VM) is even worth a serious attempt — gated on the spike.
+The wall is now identified (see the resolved block): the phone's CDM SecureChannel
+rejects the laptop's software-rooted peer-device attestation chain (`id=9`,
+AVF `result: 4`). The question is no longer *where* it stops but *which honest fix
+clears it*:
+
+- **1c — Trusty VM (honest laptop-side, back on the table).** If the Trusty
+  security VM answered, KeyMint could produce a Google-hardware-rooted chain and
+  the phone's `AttestationVerificationPeerDeviceVerifier` PKIX check would pass
+  legitimately — the one honest laptop-only path, and it would also fix Widevine
+  L1 etc. **Investigated 2026-12-03 (NVMe boots 13/14, lab 48; see HANDOFF):** the
+  VM is not just "spinning". `hook.sh` starts `trusty_security_protected_vm_launcher`;
+  the launcher falls back to a **non-protected** crosvm/KVM VM (protected
+  unsupported, no pKVM on x86), `Loaded ELF kernel`, then the guest dies early and
+  **silent** — crosvm (`crosvm_security`) is a zombie by boot_completed, and the
+  guest has no `console=`/`earlycon` so it emits nothing we can read. Boot still
+  completes (software KeyMint via `rkp_only=0`). **The feasibility question is
+  whether non-protected is viable at all**, since this guest is wired for a
+  protected pKVM environment (`--allow-ffa` "only settable on a protected vm",
+  `enableHypervisorSpecificAuthMethod`, `IVmAttestation`, pvmfw boot) that x86 KVM
+  does not provide; genuine Google desktop hw sets `protected_vm.supported=1`
+  (hook hides it). Answering it needs the **guest console** — an instrumentation
+  boot capturing the guest serial + crosvm exit to `logs/boot-N/trusty-vm.txt`
+  (console cmdline is baked into the launcher/virtmgr; `early_vms.xml` is only
+  name/cid/path — so capture means a guest `console=hvc0`/`earlycon` injection or
+  a hand-rolled crosvm with `--serial type=file`). High effort/risk; the likely
+  ceiling is the pKVM question.
+- **Approach 2 — phone-side (owner's own phone).** Soften/skip the CDM
+  peer-device attestation verification for the owner's laptop. Note this check is
+  **AOSP `com.android.server.companion.securechannel` in system_server**, not a
+  GMS flag — so 2a (a GMS Phenotype flag) likely does **not** reach it; it needs a
+  framework-level override (a `device_config`/`AttestationVerificationManager`
+  toggle if one exists) or a system patch. The phone already carries ReVanced GMS
+  components (`app.revanced.android.gms.auth.proximity.securechannelservice`), so
+  it is already modded — worth probing whether that framework check is reachable.
+- **Confirm/benchmark with dual capture** if a laptop-side change is tried:
+  laptop `logs/boot-N/appcast.txt` (APPCAST_DEBUG, lab ≥57) + phone cross-device
+  tags at VERBOSE (`tools/pixel_appcast_capture.sh`, `docs/appcast-dual-capture.md`),
+  watching for the `id=9` SecureChannel to reach `verifyAttestation result: 1`.
+- Any **leaked-keybox / forged root** path (OhMyKeymint) is a refused anti-goal
+  even though it would satisfy the PKIX check.
 
 ## Deployment & testing
 
