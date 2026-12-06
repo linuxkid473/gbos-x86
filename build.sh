@@ -187,8 +187,12 @@ case "$OPEN_ALPHA" in 1|0) ;; '') OPEN_ALPHA=0;; *) echo "GBOS_OPEN_SOURCE_ALPHA
 OPEN_ALPHA_CFG=
 [ "$OPEN_ALPHA" = 1 ] && OPEN_ALPHA_CFG="THERMAL_HAL=1"
 
-REL=https://github.com/linuxkid473/gbos-x86/releases/download/v40   # r5 = the module tree of kernel #42 (release v40: tag to be created, upload build/dl/$MODS)
-MODS=gbos86-modules-6.18.21-gbos-whl-r5.tar.xz;            MODS_SHA=67b1b97f64efc2017df685357adc1299e96b047963e3a22a3c20bd87f002db46
+# r7 = the module tree built with kernel #68 (usb/out/BOOTX64.EFI), as the Latitude 7320 runs it (lab update 55, 2026-12-03): 451
+# modules, r5's plus the 7320's camera/PMIC drivers (TPS68470, INT3472, IPU6, OV5675/OV8856, DW9714), USB-C (ucsi_acpi), HDCP
+# (mei_hdcp), intel_pmc_core/PMT, rtw89_8852bt(e), soc_button_array, amd-pmc and mwifiex_sdio. r5 (kernel #42) has no clk-tps68470,
+# and on a Latitude 7320 hwdetect.sh then loaded no driver at all (no i915: black screen, SurfaceFlinger "no suitable EGLConfig").
+REL=https://github.com/linuxkid473/gbos-x86/releases/download/v43   # release v43: upload build/dl/$MODS
+MODS=gbos86-modules-6.18.21-gbos-whl-r7.tar.xz;            MODS_SHA=4da2ab0299d308fcef6e4ec899c6b4c27fd15612ac32b3253ac118b9a673f054
 REL_FW=https://github.com/linuxkid473/gbos-x86/releases/download/v35
 FW=gbos86-firmware-12dfe670-sof2026.09.2-r4.tar.xz;        FW_SHA=8ad4ce620194e6555fe747bff95eb75b74c3c8f198ff7e3d5280c02f37bb1463
 # KernelSU's userspace (the kernel part is built into the kernel, see kernel/kernelsu/): the manager app and the daemon.
@@ -225,11 +229,12 @@ sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' '
 # The module tree has to be the one built with usb/out/BOOTX64.EFI: its directory is named after the kernel's release (usb/hwdetect.sh binds
 # gbos/modules/lib/modules/$(uname -r)) and a tree from another build is rejected by the kernel (module signature, symbol CRCs).
 KREL=$(grep -a -m1 -o '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*-gbos-whl+\{0,1\} (' usb/out/BOOTX64.EFI 2>/dev/null | sed 's/ ($//')
+# ucsi_acpi.ko is new in r7, so a checkout that still holds r5 or r6 fetches r7.
 have_mods() {
   [ -n "$KREL" ] && {
-    [ -f "usb/modules/lib/modules/$KREL/kernel/drivers/iio/accel/hid-sensor-accel-3d.ko" ] || \
-    [ -f "usb/modules/lib/modules/${KREL}+/kernel/drivers/iio/accel/hid-sensor-accel-3d.ko" ] || \
-    [ -f "usb/modules/lib/modules/${KREL%+}/kernel/drivers/iio/accel/hid-sensor-accel-3d.ko" ]
+    [ -f "usb/modules/lib/modules/$KREL/kernel/drivers/usb/typec/ucsi/ucsi_acpi.ko" ] || \
+    [ -f "usb/modules/lib/modules/${KREL}+/kernel/drivers/usb/typec/ucsi/ucsi_acpi.ko" ] || \
+    [ -f "usb/modules/lib/modules/${KREL%+}/kernel/drivers/usb/typec/ucsi/ucsi_acpi.ko" ]
   }
 }
 have_swr() { [ -f usb/patched/vulkan.swiftshader.so ]; }
@@ -242,7 +247,16 @@ have_parts() {
 }
 fetch() { # url dest sha
   mkdir -p "$(dirname "$2")"
-  curl -fL --retry 5 -C - -o "$2" "$1" || die "download failed: $1"
+  # Already on disk and verified (an earlier run, or a hand-run curl after a dropped connection): don't download again.
+  if [ -s "$2" ] && [ "$(sha "$2")" = "$3" ]; then
+    say "    $2 already here (sha256 ok, not downloaded again)"
+    return 0
+  fi
+  # --http1.1: mobile/hotspot links drop HTTP/2 streams mid-transfer (curl 92, "stream was not closed cleanly").
+  # --retry-all-errors: also retry the resets and partial-transfer errors, not just the 5xx family.
+  # A failed download keeps the partial file, so re-running resumes instead of starting over.
+  curl -fL --http1.1 --retry 8 --retry-all-errors --retry-delay 5 -C - -o "$2" "$1" \
+    || die "download failed: $1 (partial $2 kept: run again to resume)"
   [ "$(sha "$2")" = "$3" ] || { rm -f "$2"; die "checksum mismatch for $1 (file deleted, run again)"; }
 }
 
@@ -292,7 +306,7 @@ else echo "Open-Source Reimplementation (Alpha): off (--open-source-alpha or GBO
 echo "Goodix fingerprint HAL: will build from the local Android image if the kernel build setup is there (else left out with a warning), enabled only for USB 27c6:6384 (set FINGERPRINT=0 to opt out at boot)."
 # Latitude 7320 cameras (IPU6 bridge, DMI-gated, so other laptops are unaffected): on in images built here.
 # usb/gbos.cfg keeps CAMERA_BRIDGE=0; GBOS_IPU6_CAMERA_BRIDGE=0 ./build.sh builds without it. Left unset, a kernel/module/firmware
-# payload that lacks the IPU6 parts (release modules r5, firmware r4) only turns them off with a warning; =1 makes it an error.
+# payload that lacks the IPU6 parts (release firmware r4) only turns them off with a warning; =1 makes it an error.
 CAMERA_EXPLICIT=${GBOS_IPU6_CAMERA_BRIDGE:+1}
 GBOS_IPU6_CAMERA_BRIDGE=${GBOS_IPU6_CAMERA_BRIDGE:-1}
 if [ "$GBOS_IPU6_CAMERA_BRIDGE" = 1 ]; then
@@ -358,8 +372,8 @@ if ! have_upd; then
 else say "    Updater app: present"; fi
 
 # Latitude 7320 cameras: check the payload only now, after step 3/4 put the module tree and firmware in usb/ (a fresh clone has
-# neither before; issue 65). The release modules (r5) and firmware (r4) have no IPU6 driver or ipu6_fw.bin, so without a kernel
-# built here (kernel/build_kernel.sh) and tools/fetch_firmware.sh the bridge cannot work: left unset, it is then turned off.
+# neither before; issue 65). The release firmware (r4) has no ipu6_fw.bin (the modules r7 have the IPU6 driver), so without
+# tools/fetch_firmware.sh the bridge cannot work: left unset, it is then turned off.
 if [ "$GBOS_IPU6_CAMERA_BRIDGE" = 1 ]; then
   say "Latitude 7320 cameras: checking the kernel, modules and firmware"
   if (

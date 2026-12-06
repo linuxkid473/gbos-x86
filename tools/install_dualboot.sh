@@ -197,12 +197,12 @@ mkdir -p "$MNT_SYS/EFI/BOOT" "$MNT_SYS/gbos/logs"
 
 # The same files and folders usb/install.sh copies to an internal disk (tools/test_build_lists.sh keeps them in step).
 for f in hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh \
-         tablet_mode.sh hwdetect.sh sensordiag.sh mask_vendor_modules.sh install.sh apex_patch.sh gbos.cfg \
-         crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp gbos_thermal_hal sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk; do
+         tablet_mode.sh hwdetect.sh sensordiag.sh sleepdiag.sh mask_vendor_modules.sh install.sh apex_patch.sh gbos.cfg \
+         crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp gbos_thermal_hal sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk apps_install.sh phonehub_fix.sh phonehub-tool.jar ror_clear.sh; do
   [ -f "$U/$f" ] && cp "$U/$f" "$MNT_SYS/gbos/$f"
 done
 
-for d in firmware patched audio installer kmod modules surface ksu sensors camera thermal display; do
+for d in firmware patched audio installer kmod modules surface ksu sensors camera thermal display apps ipu6hal; do
   [ -d "$U/$d" ] && { mkdir -p "$MNT_SYS/gbos/$d"; cp -R "$U/$d/." "$MNT_SYS/gbos/$d/"; }
 done
 # Latitude 7320 sensor sub-HAL built by build.sh (GBOS_SENSOR_PAYLOAD), as tools/make_gbos86_image.sh stages it.

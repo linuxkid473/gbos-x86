@@ -91,8 +91,15 @@ compose() {
   src_of() { # path -> source file (tracked source first, then the tree)
     if [ "$MODE" != tree ] && grep -qxF "$1" "$T/tracked"; then echo "$SRC/$1"; elif [ -f "$TREE/$1" ]; then echo "$TREE/$1"; fi
   }
+  # gbos.cfg.default: the source's gbos.cfg with its #@ tags (the Updater app's boot options read them; the laptop's own gbos.cfg is
+  # never part of a set). From a stick (tree mode) the copy deploy_stick.sh / make_gbos86_image.sh put there.
+  if [ "$MODE" != tree ]; then
+    SETFILES=$(echo $SETFILES gbos.cfg.default | tr ' ' '\n' | sort -u)
+    _cfgsrc=$(src_of gbos.cfg); [ -n "$_cfgsrc" ] || die "the set needs gbos.cfg (for gbos.cfg.default): not in the source"
+  fi
   for _f in $SETFILES; do
     _s=$(src_of "$_f")
+    [ "$_f" = gbos.cfg.default ] && [ "$MODE" != tree ] && _s=$_cfgsrc
     [ "$_f" = sysupdate.pub ] && [ -n "$PUB_FILE" ] && _s=$PUB_FILE
     [ -n "$_s" ] || die "the set needs $_f: not in the source and not in $TREE"
     printf '%s\t%s\n' "$_f" "$_s" >> "$T/list"

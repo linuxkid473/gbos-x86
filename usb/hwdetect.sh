@@ -118,6 +118,70 @@ gbos_tablet_switch_opts() {
   log "hwdetect: intel_hid enable_sw_tablet_mode=${TABLET_SWITCH:-2} (Latitude 7320 Detachable, chassis_type $(cat "$sys/class/dmi/id/chassis_type" 2>/dev/null))" >&2
 }
 
+# Latitude 7320 Detachable side buttons: the firmware can send them to Intel HID (\_SB.HIDD) as 5-button-array notifies
+# (power 0xCE/0xCF, and per the DSDT 0xC6/0xC7; NEVT/BTNV, HANDOFF.md 2026-12-02). intel_hid only makes its "Intel HID 5
+# button array" input when HEBC reports the array or the DMI is in its own list; neither here, so the notifies were dropped
+# silently. On the laptop (update 47) only the power button arrives there; volume comes as i8042 keys (gbos_volkeys_load). enable_5_button_array=1 forces the array (intel_hid then also enables the firmware's buttons with BTNE, as
+# Windows' Intel HID Event Filter does). Off unless BUTTON_ARRAY=1 (gbos.cfg): the array's keymap reports 0xCE as an instant
+# press+release and ignores 0xCF, so Android never sees the power button held (no long press, 2026-12-03); without the array
+# intel_hid's "Intel HID events" input reports 0xCE down and 0xCF up at their real times. Read-only parameter: in modprobe.d
+# before coldplug. A MODOPTS "intel_hid.enable_5_button_array=" wins. Prints the modprobe.d line (if any).
+gbos_button_array_opts() {
+  sys=${GBOS_SYSFS_ROOT:-/sys}
+  [ "$(cat "$sys/class/dmi/id/sys_vendor" 2>/dev/null)" = "Dell Inc." ] || return 0
+  [ "$(cat "$sys/class/dmi/id/product_name" 2>/dev/null)" = "Latitude 7320 Detachable" ] || return 0
+  case " $MODOPTS " in *" intel_hid.enable_5_button_array="*) log "hwdetect: intel_hid button array from MODOPTS" >&2; return 0 ;; esac
+  [ "${BUTTON_ARRAY:-0}" = 1 ] || { log "hwdetect: intel_hid button array left to the firmware (power button on Intel HID events; BUTTON_ARRAY=1 forces it)" >&2; return 0; }
+  echo "options intel_hid enable_5_button_array=1"
+  log "hwdetect: intel_hid enable_5_button_array=1 (Latitude 7320 Detachable side buttons)" >&2
+}
+
+# Latitude 7320 Detachable volume buttons: the EC sends them as i8042 scan codes on "AT Translated Set 2 keyboard", the
+# keyboard cover's device, and Google's DesktopInputDeviceController (desktop-services.jar) disables that internal full
+# keyboard in the TABLET device state ("Disable device: 0, on state 3", then InputReader "Ignoring disabled device";
+# HANDOFF.md 2026-12-02). gbos/kmod/gbos-volkeys.ko (kernel/gbos_volkeys) moves volume up/down/mute off that device to
+# "gbOS86 volume buttons", which has no letter keys, so Android leaves it enabled. VOLUME_KEYS=0 (gbos.cfg) = not loaded.
+gbos_volkeys_load() {
+  sys=${GBOS_SYSFS_ROOT:-/sys}
+  [ "$(cat "$sys/class/dmi/id/sys_vendor" 2>/dev/null)" = "Dell Inc." ] || return 0
+  [ "$(cat "$sys/class/dmi/id/product_name" 2>/dev/null)" = "Latitude 7320 Detachable" ] || return 0
+  [ "${VOLUME_KEYS:-1}" = 0 ] && { log "hwdetect: VOLUME_KEYS=0: volume buttons stay on the i8042 keyboard"; return 0; }
+  [ -f "$G/kmod/gbos-volkeys.ko" ] || { log "hwdetect: gbos-volkeys.ko missing, volume buttons stay on the i8042 keyboard"; return 0; }
+  grep -q '^gbos_volkeys ' /proc/modules 2>/dev/null && return 0
+  if ${GBOS_INSMOD:-insmod} "$G/kmod/gbos-volkeys.ko" 2>/dev/null; then
+    log "hwdetect: gbos-volkeys loaded (Latitude 7320 volume buttons on their own input device)"
+  else
+    log "hwdetect: gbos-volkeys load FAILED: $(dmesg 2>/dev/null | grep -i 'volkeys' | tail -1)"
+  fi
+}
+
+# Button key log for logs/boot-N/keys.txt (gbos.rc service gbos_keylog): what the power, volume and other hardware buttons send.
+# Logs every event of the button devices (Intel HID, Dell WMI hotkeys, ACPI power/sleep buttons, gpio-keys: none of them carries
+# typed text) and, from any other device, only KEY_POWER / KEY_VOLUMEUP / KEY_VOLUMEDOWN / KEY_MUTE. Never other keys.
+# $1 = output file, $2 = most event lines kept (default 600).
+gbos_keylog() {
+  _kl_out=$1; _kl_max=${2:-600}; _kl_nodes=
+  {
+    echo "button key log $(date '+%F %T %z' 2>/dev/null); devices:"
+    for _kl_e in ${GBOS_SYSFS_ROOT:-/sys}/class/input/event*; do
+      _kl_n=$(cat "$_kl_e/device/name" 2>/dev/null)
+      echo "/dev/input/${_kl_e##*/} $_kl_n"
+      case "$_kl_n" in *"Intel HID"*|"Dell WMI hotkeys"|"Power Button"|"Sleep Button"|*gpio-keys*|*[Bb]utton*) _kl_nodes="$_kl_nodes /dev/input/${_kl_e##*/}:" ;; esac
+    done
+    echo "button devices (all events logged):${_kl_nodes:- none}"
+    echo "== events"
+  } > "$_kl_out"
+  _kl_awk=awk; [ -x /postinstall/busybox ] && _kl_awk="/postinstall/busybox awk"
+  ${GBOS_GETEVENT:-getevent} -lt 2>/dev/null | $_kl_awk -v max="$_kl_max" -v nodes="$_kl_nodes " '
+    / SYN_REPORT / { next }
+    {
+      dev = ""; if (match($0, /\/dev\/input\/event[0-9]+:/)) dev = substr($0, RSTART, RLENGTH)
+      if (!(dev != "" && index(nodes, " " dev " ")) && $0 !~ /KEY_(POWER|VOLUMEUP|VOLUMEDOWN|MUTE)( |$)/) next
+      print; fflush()
+      if (++n >= max) { print "(stopped after " max " lines)"; exit }
+    }' >> "$_kl_out"
+}
+
 # Latitude 7320 Detachable: the BIOS enables SoundWire link 2 and declares an RT1308 amp there that is not fitted (Windows
 # enumerates only RT711 link 0, RT1316 link 1, RT714 link 3; the mono topology does not use link 2). Started empty, link 2 logs
 # "Bus clash for control word" x11 and, 3 s later, "Clock stop failed -110" before the driver powers it down anyway.
@@ -146,6 +210,7 @@ gbos_modopts() {
   : > /etc/modprobe.d/gbos.conf
   # Before MODOPTS, so a MODOPTS option for the same module comes later and wins.
   gbos_tablet_switch_opts >> /etc/modprobe.d/gbos.conf
+  gbos_button_array_opts >> /etc/modprobe.d/gbos.conf
   gbos_sdw_link_opts >> /etc/modprobe.d/gbos.conf
 
   # Backward compatibility: map legacy XE_PARAMS to options xe ...
@@ -177,11 +242,48 @@ gbos_modopts() {
   log "hwdetect: configured modprobe options from MODOPTS"
 }
 
-# One coldplug pass: all modaliases, de-duplicated, to a single modprobe (it reads modules.alias once).
+# Module names whose "alias dmi*" pattern matches this machine's DMI modalias. Busybox modprobe cuts both the
+# modalias and the alias pattern at the first ".", so "dmi:bvnDellInc.:..." never matched and DMI-only drivers
+# (dell-laptop, dell-pc, samsung-laptop) never loaded (Latitude 7320, boot 47). Matched here as a glob instead.
+gbos_dmi_modules() {
+  _dmi=$(cat ${GBOS_SYSFS_ROOT:-/sys}/class/dmi/id/modalias 2>/dev/null)
+  [ -n "$_dmi" ] || return 0
+  awk -v s="$_dmi" '
+    $1 == "alias" && substr($2, 1, 3) == "dmi" {
+      p = ""
+      for (i = 1; i <= length($2); i++) {
+        c = substr($2, i, 1)
+        if (c == "*") p = p ".*"; else if (c ~ /[A-Za-z0-9:_ -]/) p = p c; else p = p "[" c "]"
+      }
+      if (s ~ ("^" p "$")) print $3
+    }' ${GBOS_MODALIAS:-/lib/modules/$(uname -r)/modules.alias} 2>/dev/null | sort -u
+}
+
+# --- long modaliases (tested by tools/test_power.sh) ---
+# Busybox modprobe also cuts every other modalias and alias pattern to 55 characters (MODULE_NAME_LEN - 1) before matching. The
+# CPU modalias is ~900 characters of feature numbers, so only aliases that stop at family/model matched (intel_rapl_common,
+# intel_pmc_core) and x86_pkg_temp_thermal (feature 01C6, the CPU package temperature) never loaded (Latitude 7320 boot 51; ported
+# from itakosu55/gbos-x86-dynabook cba560b). Match the whole string here, as udev/kmod do. DMI is left to gbos_dmi_modules above.
+# stdin: modaliases, one per line; prints the matching module names. MODALIASES_FILE= is only for tests.
+gbos_long_modaliases() {
+  _lm_al=${MODALIASES_FILE:-${GBOS_MODALIAS:-/lib/modules/$(uname -r)/modules.alias}}
+  grep -v '^dmi:' | awk 'length($0) > 55 || index($0, ".")' | while read -r _lm_ma; do
+    grep "^alias ${_lm_ma%%:*}" "$_lm_al" 2>/dev/null | while read -r _lm_x _lm_pat _lm_mod; do
+      case "$_lm_ma" in $_lm_pat) echo "$_lm_mod";; esac
+    done
+  done | sort -u
+}
+# --- end long modaliases ---
+
+# One coldplug pass: all modaliases, de-duplicated, to a single modprobe (it reads modules.alias once), then the modules only a
+# match on the whole of a long modalias finds, by name (-b: the MODOPTS blacklist still applies).
 gbos_coldplug_pass() {
   gbos_load_tps68470_children || return 1
-  find /sys/devices -name modalias 2>/dev/null | xargs cat 2>/dev/null | sort -u \
-    | xargs modprobe -a -q 2>/dev/null
+  _cp_ma=$(find /sys/devices -name modalias 2>/dev/null | xargs cat 2>/dev/null | sort -u)
+  { echo "$_cp_ma" | grep -v '^dmi:'; gbos_dmi_modules; } \
+    | sort -u | xargs modprobe -a -q 2>/dev/null
+  GBOS_LONG_MODS=$(echo "$_cp_ma" | gbos_long_modaliases)
+  if [ -n "$GBOS_LONG_MODS" ]; then modprobe -a -q -b $GBOS_LONG_MODS 2>/dev/null; fi
   gbos_load_ipu6_isys
 }
 
@@ -245,10 +347,39 @@ gbos_preload_usb_net() {
   done
 }
 
+# Driver list cache: the coldplug passes exist because drivers create devices that need further drivers (pass 2-4 on the
+# Latitude 7320: 112 -> 122 -> 123 -> 132 modules, ~4 s of settles and sysfs scans). The modules this machine ended up with
+# last boot are written to $G/logs/module-cache.txt (load order) and loaded in one modprobe before pass 1; the passes still
+# run, so anything new (a dock, a changed MODOPTS) is found as before and the next boot's list includes it. The list is used
+# only for the same kernel build, module tree and machine (its first line). MODULE_CACHE=0 in gbos.cfg turns it off.
+gbos_modcache_key() {
+  _mk_dmi=${GBOS_DMI_DIR:-/sys/class/dmi/id}
+  echo "gbos-module-cache v1 $(uname -r) $(uname -v | tr ' ' _) $(md5sum < ${GBOS_MODDEP:-/lib/modules/$(uname -r)/modules.dep} | cut -c1-32) $(cat $_mk_dmi/sys_vendor $_mk_dmi/product_name $_mk_dmi/product_sku 2>/dev/null | tr ' \n' '_:')"
+}
+gbos_modcache_load() {
+  GBOS_MODCACHE=${GBOS_MODCACHE:-$G/logs/module-cache.txt}
+  [ "${MODULE_CACHE:-1}" = 0 ] && { log "hwdetect: driver list cache off (MODULE_CACHE=0)"; return 0; }
+  [ -f "$GBOS_MODCACHE" ] || return 0
+  [ "$(head -1 "$GBOS_MODCACHE")" = "$(gbos_modcache_key)" ] || { log "hwdetect: driver list cache is for another kernel/machine, not used"; return 0; }
+  _mc_n=$(tail -n +2 "$GBOS_MODCACHE" | grep -c .)
+  modprobe -a -q -b $(tail -n +2 "$GBOS_MODCACHE") 2>/dev/null
+  log "hwdetect: loaded the last boot's driver list ($_mc_n modules, now $(wc -l < ${GBOS_PROC_MODULES:-/proc/modules}) loaded)"
+}
+gbos_modcache_save() {
+  GBOS_MODCACHE=${GBOS_MODCACHE:-$G/logs/module-cache.txt}
+  [ "${MODULE_CACHE:-1}" = 0 ] && return 0
+  _ms_new="$GBOS_MODCACHE.new"
+  # /proc/modules lists the newest first: reversed, it is the load order (dependencies before their users).
+  { gbos_modcache_key; awk '{print $1}' ${GBOS_PROC_MODULES:-/proc/modules} | sed -n '1!G;h;$p'; } > "$_ms_new" 2>/dev/null || { rm -f "$_ms_new"; return 0; }
+  if cmp -s "$_ms_new" "$GBOS_MODCACHE"; then rm -f "$_ms_new"; else mv -f "$_ms_new" "$GBOS_MODCACHE" && log "hwdetect: driver list cache saved ($(($(wc -l < "$GBOS_MODCACHE") - 1)) modules)"; fi
+}
+
 gbos_coldplug() {
   [ -f ${GBOS_MODALIAS:-/lib/modules/$(uname -r)/modules.alias} ] || { log "hwdetect: no modules.alias, skipping coldplug"; return 1; }
   gbos_preload_phy
   gbos_preload_qcom_wifi
+  # The PMIC children first, as in every pass (INT3472 must find them when the list loads it).
+  gbos_load_tps68470_children && gbos_modcache_load
   # Not loaded by alias: ACPI video (brightness keys), battery already built in.
   p=1; before=$(wc -l < ${GBOS_PROC_MODULES:-/proc/modules})
   while [ $p -le 4 ]; do
@@ -262,6 +393,12 @@ gbos_coldplug() {
     [ $now -eq $before ] && break
     before=$now; p=$((p+1))
   done
+  # gbos_hwdetect chains gbos_coldplug && gbos_wait_devices: this function must return 0.
+  if [ -n "${GBOS_LONG_MODS:-}" ]; then
+    log "hwdetect: long modaliases matched: $(for m in $GBOS_LONG_MODS; do
+      grep -q "^$m " /proc/modules && printf '%s ' "$m" || printf '%s(not loaded) ' "$m"; done)"
+  fi
+  return 0
 }
 
 # Marvell's mwifiex (88W8897: Surface Pro 4/5/6, Surface Book) names its station interface mlan0. Android's Wi-Fi stack only
@@ -279,15 +416,86 @@ gbos_rename_wifi() {
 }
 
 # Give drivers time to finish probing and pull their firmware (Wi-Fi, Bluetooth, audio DSP).
+# --- device wait (tested by tools/test_wait_devices.sh) ---
+# Which device classes this machine really has, so gbos_wait_devices waits only for those. Until 2026-12-01 it waited until
+# Wi-Fi, Bluetooth AND sound had all appeared: a machine without one of them, or whose Wi-Fi card failed to start, lost the full
+# wait twice per boot (5 s in stage0, 15 s in hook.sh: 21 s on the Latitude 7320's NVMe boot-1, where iwlwifi's probe failed with
+# -110 after Windows' Fast Startup had left the card in a bad state). Prints the needed classes ("wifi bt sound", any subset).
+#   wifi   a PCI network controller of class 0x0280 that is bound to a driver, or not yet probed. A card whose probe failed (in dmesg)
+#          is not waited for (gbos_wifi_recover may get it back first). USB Wi-Fi is not waited for.
+#   bt     a USB interface of class e0/01/01 (Bluetooth HCI).
+#   sound  a PCI audio device (class 0x0401 or 0x0403).
+# GBOS_SYSFS_ROOT= and GBOS_DMESG_FILE= are only for tests.
+gbos_dmesg() { if [ -n "${GBOS_DMESG_FILE:-}" ]; then cat "$GBOS_DMESG_FILE"; else dmesg 2>/dev/null; fi; }
+# Number of failed probes of PCI device $1 in the kernel log.
+gbos_probe_failures() {
+  gbos_dmesg | grep -c -e "$1: probe with driver [^ ]* failed" -e "probe of $1 failed"
+}
+gbos_wait_needed() {
+  _wn_sys=${GBOS_SYSFS_ROOT:-/sys}; _wn=
+  for _wn_d in "$_wn_sys"/bus/pci/devices/*; do
+    case "$(cat "$_wn_d/class" 2>/dev/null)" in
+      0x0280*)
+        if [ -e "$_wn_d/driver" ] || [ "$(gbos_probe_failures "${_wn_d##*/}")" = 0 ]; then
+          case " $_wn " in *" wifi "*) ;; *) _wn="$_wn wifi";; esac
+        fi;;
+      0x0401*|0x0403*) case " $_wn " in *" sound "*) ;; *) _wn="$_wn sound";; esac;;
+    esac
+  done
+  for _wn_i in "$_wn_sys"/bus/usb/devices/*:*; do
+    [ "$(cat "$_wn_i/bInterfaceClass" 2>/dev/null)$(cat "$_wn_i/bInterfaceSubClass" 2>/dev/null)$(cat "$_wn_i/bInterfaceProtocol" 2>/dev/null)" = e00101 ] \
+      && { _wn="$_wn bt"; break; }
+  done
+  echo $_wn
+}
+# One recovery try per Wi-Fi card whose probe failed: a PCI function reset (when the device has one), then a new probe by any
+# matching driver. Reported to work for some cards left in a bad state by another OS; not confirmed for every one, hence one try
+# only, logged either way. The marker file keeps stage0's and hook.sh's waits from trying twice. GBOS_WIFI_RETRY_DIR= is for tests.
+gbos_wifi_recover() {
+  _wr_sys=${GBOS_SYSFS_ROOT:-/sys}; _wr_dir=${GBOS_WIFI_RETRY_DIR:-/tmp}
+  for _wr_d in "$_wr_sys"/bus/pci/devices/*; do
+    case "$(cat "$_wr_d/class" 2>/dev/null)" in 0x0280*) ;; *) continue;; esac
+    _wr_a=${_wr_d##*/}
+    [ -e "$_wr_d/driver" ] && continue
+    [ "$(gbos_probe_failures "$_wr_a")" -gt 0 ] || continue
+    [ -e "$_wr_dir/gbos-wifi-retried-$_wr_a" ] && continue
+    : > "$_wr_dir/gbos-wifi-retried-$_wr_a"
+    _wr_r=no
+    [ -e "$_wr_d/reset" ] && echo 1 > "$_wr_d/reset" 2>/dev/null && _wr_r=yes
+    sleep ${GBOS_WIFI_RESET_SETTLE:-1}
+    echo "$_wr_a" > "$_wr_sys/bus/pci/drivers_probe" 2>/dev/null
+    if [ -e "$_wr_d/driver" ]; then
+      log "hwdetect: Wi-Fi $_wr_a: probe had failed; reset=$_wr_r and a new probe: driver bound now"
+    else
+      log "hwdetect: Wi-Fi $_wr_a: probe had failed; reset=$_wr_r and a new probe failed too: no Wi-Fi this boot, not waited for (after Windows, turn off its Fast Startup)"
+    fi
+  done
+  return 0
+}
+# --- end device wait ---
+
 gbos_wait_devices() {
   i=0
+  gbos_wifi_recover
+  _wd_need=$(gbos_wait_needed)
+  log "hwdetect: waiting for: ${_wd_need:-nothing} (at most ${1:-15}s)"
   while [ $i -lt ${1:-15} ]; do
     gbos_rename_wifi
     w=$(ls /sys/class/net 2>/dev/null | grep -c '^wl')
     b=$(ls /sys/class/bluetooth 2>/dev/null | wc -l)
     s=$(grep -c '\[' /proc/asound/cards 2>/dev/null)
-    # Done when every class that exists on this machine has shown up, or nothing is loading any more.
-    if [ "$w" -gt 0 ] && [ "$b" -gt 0 ] && [ "$s" -gt 0 ]; then break; fi
+    # Done when every class this machine has (gbos_wait_needed) has shown up.
+    [ "$w" -eq 0 ] && gbos_wifi_recover
+    _wd_need=$(gbos_wait_needed)
+    _wd_left=
+    for _wd_c in $_wd_need; do
+      case $_wd_c in
+        wifi) [ "$w" -gt 0 ] || _wd_left="$_wd_left wifi";;
+        bt) [ "$b" -gt 0 ] || _wd_left="$_wd_left bt";;
+        sound) [ "$s" -gt 0 ] || _wd_left="$_wd_left sound";;
+      esac
+    done
+    [ -z "$_wd_left" ] && break
     [ "$w" -eq 0 ] && grep -q '^iwlwifi ' /proc/modules && gbos_load_opmodes
     # Peripherals created by the drivers loaded above (SoundWire codecs, Surface Aggregator children) appear after the first
     # coldplug: another pass every 2 s while waiting.
@@ -517,7 +725,8 @@ gbos_report_input() {
   sys=${GBOS_SYSFS_ROOT:-/sys}
   echo "== tablet switch: chassis_type=$(cat "$sys/class/dmi/id/chassis_type" 2>/dev/null)" \
        "intel_hid enable_sw_tablet_mode=$(cat "$sys/module/intel_hid/parameters/enable_sw_tablet_mode" 2>/dev/null || echo '(intel_hid not loaded)')" \
-       "intel_vbtn=$(grep -q '^intel_vbtn ' "${GBOS_PROC_MODULES:-/proc/modules}" 2>/dev/null && echo loaded || echo 'not loaded')"
+       "intel_vbtn=$(grep -q '^intel_vbtn ' "${GBOS_PROC_MODULES:-/proc/modules}" 2>/dev/null && echo loaded || echo 'not loaded')" \
+       "intel_hid enable_5_button_array=$(cat "$sys/module/intel_hid/parameters/enable_5_button_array" 2>/dev/null || echo '-')"
   echo "modprobe.d: $(grep -h intel_hid /etc/modprobe.d/*.conf 2>/dev/null | tr '\n' ';')"
   echo "ACPI: $(ls "$sys/bus/acpi/devices" 2>/dev/null | grep -E '^(INTC1051|INTC1070|INTC1078|INT33D6|INT33D5|PNP0C0D|PNP0C60)' | tr '\n' ' ')"
   echo "== input capabilities (input name: ev sw)"
@@ -668,10 +877,17 @@ gbos_hwdetect() {
   [ -d $G/firmware ] && echo -n $G/firmware > $GBOS_FWPATH
   if gbos_modules_mount && gbos_modopts; then
     gbos_load_soundwire_codecs "before coldplug"
-    gbos_coldplug && { gbos_preload_usb_net; gbos_wait_devices ${1:-15}; }
+    if gbos_coldplug; then gbos_preload_usb_net; gbos_wait_devices ${1:-15}; gbos_modcache_save; fi
   fi
   # The brightness keys/backlight need acpi_video when the panel has no native backlight.
   [ -d /sys/class/backlight ] && [ -z "$(ls /sys/class/backlight 2>/dev/null)" ] && modprobe -q video 2>/dev/null
   gbos_hda_pins
-  gbos_hw_report
+  # stage0 runs this, then hook.sh again in the same shell. The report takes ~1 s (NVMe boot 30: 10.04 -> 10.98 s and again 11.80 ->
+  # 12.80 s), so the second call rewrites it only when the set of loaded modules changed since the first.
+  _hwm=$(cut -d' ' -f1 ${GBOS_PROC_MODULES:-/proc/modules} 2>/dev/null | sort | md5sum | cut -c1-32)
+  if [ -n "${GBOS_HW_REPORTED:-}" ] && [ "$_hwm" = "$GBOS_HW_REPORTED" ]; then
+    log "hwdetect: report kept (no driver loaded since it was written)"
+  else
+    gbos_hw_report; GBOS_HW_REPORTED=$_hwm
+  fi
 }

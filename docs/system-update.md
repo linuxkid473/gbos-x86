@@ -152,6 +152,14 @@ in `build/releases/<seq>/`). It needs `gh`, the GitHub CLI, logged in once with 
   the app always reads `https://github.com/OWNER/NAME/releases/download/sysupdate-feed/gbos86-update.feed`. The feed moves only after
   the new release is complete. Don't delete `sysupdate-feed`.
 
+**Names: GBOS Update #N.** Updates on the main repository (`REPO` in `tools/release.conf`) are named **GBOS Update #1, #2, ...**
+(decided 2026-12-05). The publish script reads the number of the published feed and adds one (no feed yet: #1); `--number N` sets
+it, `--no-number` leaves it out (the lab repository and forks keep their seq). The name is the release title and the feed's **first
+`note` line**, `note GBOS Update #N`, not a line of its own: the feed format is strict, and apps already on laptops (Updater 2.0)
+reject an unknown line but show a note as text. Newer apps take that note as the update's name ("GBOS Update #3 is available",
+notifications, the laptop card) and leave it out of the notes list. The tag stays `sysupdate-<seq>`, and `seq` still orders updates,
+names the bundles and is what the laptop records as installed; the app remembers which number each seq it saw had.
+
 **A new Google build** (after porting it as in [porting.md](../porting.md)): publish the same way. Laptops on the older Google build need
 the new `super.img`. They get it with the stick (menu 1), or, with the app's experimental setting, by rebuilding it from Google's own
 download. For that the feed names Google's `recovery.zip` (`URL` in the commit's `lapis/BUILD`) and the size and sha256 of each partition
@@ -189,6 +197,29 @@ The app's default update source is the project's main repository (`REPO` in `too
   Google build only comes inside a signed gbOS86 update, with patches for it): first the **Large download** dialog (sizes from GitHub
   and Google, free space, time, metered-network warning; Continue/Cancel), then the usual confirmation. A newer build that cannot be
   downloaded (no Google lines, the setting is off, not enough space) is shown with the reason.
+* **In Settings.** Settings > System > Software update > **gbOS86 updates** opens the app: Google's Settings keeps an "additional
+  system update" entry for device makers, which a static overlay (`usb/display/gbos-updater-settings.apk`,
+  `tools/build_settings_updater_overlay.sh`) turns on and points at the app; `hook.sh` (`gbos_settings_updater_entry`) puts it in
+  `/vendor/overlay` when the updater is installed (`SETTINGS_UPDATER=0` in gbos.cfg: not). With that entry present, the app's
+  Settings > App access > **Hide from the app list** disables its launcher alias (`.LauncherEntry`); the root service sets
+  `show_hidden_icon_apps_enabled` to 0 so Android shows no "App info" placeholder instead (1 again when shown). Without the entry the
+  box is disabled, and at each start a hidden icon comes back if the entry has gone.
+* **Boot options.** Settings > Experimental > **Boot options** shows the `gbos.cfg` options tagged with `#@` lines in `usb/gbos.cfg`
+  (label, help, switch / list / text, allowed values, `#@device` for one laptop model; grammar in
+  `docs/superpowers/specs/2026-12-02-gbos-cfg-editor-design.md`). The tagged file ships as `gbos/gbos.cfg.default` (in every set, and
+  copied to the stick by `deploy_stick.sh` / `make_gbos86_image.sh`; menu 1 copies it on), because the laptop's own `gbos.cfg` is never
+  updated and lacks options added later. Request `cfg-read` answers with the tags and `gbos.cfg`'s current values. Request
+  `cfg-write` takes the changes as `KEY=value` lines in the app's own `files/cfg-changes.txt` (owner checked, at most 40 lines and
+  4096 bytes); `sysupdate.sh cfg-write` checks every line against the tags and a fixed character set (no shell specials) before it
+  writes anything, copies `gbos.cfg` to `gbos.cfg.bak`, replaces only the changed keys' last active lines (a key `gbos.cfg` does not
+  set is appended under one comment line), and renames `gbos.cfg.part` over it. The app then offers **Restart now**. The stick's menu 1
+  still replaces the laptop's `gbos.cfg` with the stick's (`install.sh` `write_installed_cfg`), but when the two differ it first keeps
+  the laptop's as `gbos.cfg.before-update` (not again on a second Update with the same stick, so the copy holds the user's values).
+  `cfg-read` then also answers `saved KEY=value` for each tagged option that copy sets to an allowed value (`saved_bad KEY` for one the
+  tags no longer allow), and the app shows **Restore your boot options?** with the values that differ from the current ones. Request
+  `cfg-restore` (no input from the app) sets them through `cfg-write`; `cfg-restore-dismiss` changes nothing. Both then rename the copy
+  to `gbos.cfg.before-update.done`, so the offer goes away. Tests:
+  `tools/test_cfg_editor.sh` (including the app's parser giving the same verdict as the root side on every value).
 * **One restart.** After **Restart now** the update is installed during the start and confirmed about a minute after Android has
   started (`boot-ok`, below); meanwhile the app says **Finishing the update ...** and looks again every 15 s.
 * **The modification check.** The app asks the root service for `sysupdate.sh audit`: every file of the installed set against
@@ -392,10 +423,12 @@ update's state, backups and kernel copy, and copies the stick's `system.manifest
   storage, no secret on shared storage, no `cp -r` of whole folders (only listed, hashed files reach GBOSSYS), no updater that updates
   itself from shared storage (a new `sysupdate.sh` arrives only inside a signed set and only takes over after the switch), no code
   fetched from a moving branch, no unverified multi-GB download, no block delta that cannot fit 8 GiB, no `super.img` without its
-  `super.layout`, patches and scripts from the same commit, and no edits to `gbos.cfg`, other apps' settings or logs.
+  `super.layout`, patches and scripts from the same commit, no free-form edits to `gbos.cfg` (only the options tagged in
+  `gbos.cfg.default`, only to values the tags allow, through `cfg-write`; `cfg-restore` takes its values from menu 1's copy, never from
+  the app), and no edits to other apps' settings or logs.
 
 * **Writing GBOSSYS from Android.** Since the FAT lockdown (hook.sh `gbos_postinstall_lockdown`), Android's `/postinstall` is
-  read-only. The three Android-side writers (`stage`, `cancel`, `boot-ok`) write through `/dev/gbos-rw/stick`: stage0's `/gbos`
+  read-only. The five Android-side writers (`stage`, `cancel`, `boot-ok`, `cfg-write`, `cfg-restore`) write through `/dev/gbos-rw/stick`: stage0's `/gbos`
   read-write (nosuid, nodev, noexec) inside `/dev/gbos-rw`, a 0700 root directory, so no app and not system_server can reach it
   (hook.sh `gbos_root_rw`). With an older hook.sh they re-run in a mount namespace of their own with `/postinstall` remounted
   read-write. Before writing they really write a probe directory (busybox `test -w` is always true for root). When the target is still
@@ -416,6 +449,9 @@ update's state, backups and kernel copy, and copies the stick's `system.manifest
 | `gbos/update/state`, `plan`, `engine.sh`, `kernel.prev` | the pending update (never edit them) |
 | `gbos/update/status.txt`, `history.txt` | the last result, and the last 200 |
 | `gbos/update/boot-ok`, `android-started`, `rollback-request` | markers (the last one is yours to create) |
+| `gbos/gbos.cfg.default` | `usb/gbos.cfg` as shipped, with the `#@` tags the app's Boot options read (part of the set; never sourced) |
+| `gbos/gbos.cfg.bak` | `gbos.cfg` before the app's last Boot options save |
+| `gbos/gbos.cfg.before-update` | the laptop's `gbos.cfg` before the stick's menu 1 replaced it; `.done` once restored or dismissed in the app |
 
 ## Limits and open points
 

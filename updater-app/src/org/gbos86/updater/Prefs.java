@@ -32,6 +32,13 @@ final class Prefs {
         return s.isEmpty() ? BuildInfo.DEFAULT_REPO : s;
     }
 
+    /** The number ("GBOS Update #N") of each update seq this app has seen in a feed, so the laptop card can name the installed one. */
+    static void rememberNumber(Context c, org.gbos86.updater.core.Feed f) {
+        long n = f.number();
+        if (n > 0 && get(c).getLong("number_" + f.seq, 0) != n) get(c).edit().putLong("number_" + f.seq, n).apply();
+    }
+    static long numberOf(Context c, long seq) { return seq > 0 ? get(c).getLong("number_" + seq, 0) : 0; }
+
     static boolean validSource(String s) { return s.matches("[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}"); }
 
     static String feedUrl(Context c) {

@@ -36,6 +36,13 @@ You can also pass CLI arguments directly:
 ./build.sh --looper --data-size 64     # 64 GB sparse userdata (only ~6.5 GB on host disk)
 ```
 
+**Dell Latitude 7320 Detachable image:** `GBOS_MODEL=latitude-7320 ./build.sh --looper --data-size 64` (or
+`sh tools/make_gbos86_image.sh --model latitude-7320 ...`). It adds the camera bridge, fingerprint, the rotation sensor
+HAL, Intel's IPU6 camera HAL (`gbos/ipu6hal/`), the camera calibration and the 7320 camera settings. The proprietary
+parts are never in git and must be on the build computer: `build/ipu6hal-pack/` (`tools/ipu6hal/build_pack.sh`),
+`build/sensor-hal-inputs/out/` (`sensors/trogdor/image_payload.sh`) and `usb/camera/` (`tools/extract_aiqb_ccm.py`); the
+build stops and lists what is missing. Images built without `--model` contain none of it.
+
 Then flash the generated `.img` file from `dist/`:
 ```sh
 # Flash with balenaEtcher, Rufus, or dd:
@@ -76,7 +83,7 @@ Fedora/RHEL with SELinux enforcing: the scripts add `:z` to the docker bind moun
 | Fingerprint reader (Latitude 7320 Detachable, Goodix `27c6:6384`) | Works on hardware (2026-11-17): the userspace AIDL HAL registers, one finger enrolled and unlocked the lock screen. Enabled by default for this exact USB ID (`FINGERPRINT=0` disables it); CrosFP is unchanged on other devices. The HAL runs from the stick's VFAT under permissive SELinux, so enforcing-mode USB access is still unverified. See [`HANDOFF.md`](HANDOFF.md) |
 | Auto-rotation (Latitude 7320 Detachable) | Experimental, DMI-scoped Sensors 2.1 sub-HAL and display-policy trial. Confirmed working by the user on the 2026-11-15 Live boot; logs show accelerometer enumeration and sensor-driven transitions through all four display rotations. The axis mapping has been validated for that test, but the physical full-scale range remains unknown and the HAL's ±2 g range is provisional. `SENSOR_HAL=0` disables both changes. Tablet mode (on-screen keyboard with the cover detached, intel_hid tablet switch) and a rotation policy that survives Google's LaptopController resets are added but hardware-unverified (`usb/tablet_mode.sh`, `TABLET_*` in `gbos.cfg`). See [`sensors/trogdor/`](sensors/trogdor/). |
 | Open thermal HAL (optional) | `THERMAL_HAL=1` swaps Google's Pixel thermal HAL, which retries thousands of times per boot on a laptop without its thermal zones, for an open one (`thermal/`) that reads `/sys/class/thermal` and stays quiet when there is nothing to read. Off by default; `./build.sh --open-source-alpha` (or the question in the build menu) puts it into an image (prebuilt binary from release `thermal-r1`) and turns it on there. **Alpha, not tested on hardware**. First of the "reimplement Google's vendor parts as open code" items. |
-| Intel IPU6 cameras | Experimental Latitude 7320-only UVC loopback bridge is available in an opt-in test image (`GBOS_IPU6_CAMERA_BRIDGE=1`). The Latitude's V4L2 frame-size enumeration and initial format are limited to its producer mode, 1280×960 YUYV since 2026-11-20 (640×480 before). An Android-native build (`installer/bin/vulkan/ipu6-loopback`, `tools/build_ipu6_loopback_gpu.sh`, needs the Android NDK) does the per-pixel work on the GPU with Vulkan compute; the launcher uses it when `--probe-gpu` succeeds (`CAMERA_GPU=0` in gbos.cfg keeps the CPU build). The bridge keeps the sensor streaming until reboot because IPU6 stream-stop/close timed out in prior tests. A second bridge instance exposes the rear OV8856 on `/dev/video65` as the back camera (`CAMERA_REAR=0` turns it off, `CAMERA_REAR_ROTATION=180` turns its picture); it is not yet hardware-verified. See [`docs/latitude-7320-camera-test.md`](docs/latitude-7320-camera-test.md) for the image and instructions. |
+| Intel IPU6 cameras | Experimental Latitude 7320-only UVC loopback bridge is available in an opt-in test image (`GBOS_IPU6_CAMERA_BRIDGE=1`). The Latitude's V4L2 frame-size enumeration and initial format are limited to its producer mode, 1280×960 YUYV since 2026-11-20 (640×480 before). An Android-native build (`installer/bin/vulkan/ipu6-loopback`, `tools/build_ipu6_loopback_gpu.sh`, needs the Android NDK) does the per-pixel work on the GPU with Vulkan compute; the launcher uses it when `--probe-gpu` succeeds (`CAMERA_GPU=0` in gbos.cfg keeps the CPU build). The bridge keeps the sensor streaming until reboot because IPU6 stream-stop/close timed out in prior tests. A second bridge instance exposes the rear OV8856 on `/dev/video65` as the back camera (`CAMERA_REAR=0` turns it off, `CAMERA_REAR_ROTATION=180` turns its picture); it is not yet hardware-verified. See [`docs/latitude-7320-camera-test.md`](docs/latitude-7320-camera-test.md) for the image and instructions. **Intel's own IPU6 camera HAL** (hardware ISP with the Windows tuning, rear autofocus, full-size photos) can replace the bridge on the Latitude 7320 (`CAMERA_INTEL_HAL=both`, experimental, front and rear working on hardware since 2026-11-28): its files are built from the laptop's own Windows drivers with `tools/ipu6hal/build_pack.sh` into the stick folder `gbos/ipu6hal/` (proprietary, never in the repo or an update). Its PSYS driver must match the running kernel: after a kernel rebuild run `build_pack.sh` again (or `tools/build_ipu6_psys.sh`); a mismatch is refused and the cameras fall back to the bridge. |
 | Other laptops | Nineteen of forty-one tried machines work fully, fourteen partly, six have a fix pending, two do not; see [Tested laptops](#tested-laptops). The CPU-emulation kernel should help any pre-2021 Intel CPU |
 
 ## How it works
@@ -441,6 +448,13 @@ Density stays Google's stock 260. `RESOLUTION=2400x1350` in `gbos.cfg` makes And
 logical size that the display scales to the 1920x1080 panel: bigger = smaller UI (empty = native).
 `DENSITY=` can still override the density but is unset by default. If you changed Settings → Display →
 Display size, reset it to Default.
+
+### Boot options in the Updater app
+On an installed system the gbOS86 Updater app's **Settings > Experimental > Boot options** changes the `gbos.cfg` options meant for
+users (compressed memory, display scaling, device name, touchpad, Latitude 7320 tablet mode, ...) with plain switches and lists; they
+apply at the next start. Only options with `#@` tag lines in `usb/gbos.cfg` appear there, and the root service writes only the values
+those tags allow ([`docs/system-update.md`](docs/system-update.md), "The app"). Editing `gbos.cfg` by hand still works. The stick's
+menu 1 replaces the laptop's `gbos.cfg` but keeps the old one as `gbos.cfg.before-update`; the app then offers to restore its values.
 
 ## Building from scratch
 

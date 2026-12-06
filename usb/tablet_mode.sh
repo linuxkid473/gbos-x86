@@ -1,19 +1,22 @@
 #!/system/bin/sh
 # Tablet mode helper for convertibles, detachables and tablets (Latitude 7320 Detachable, ThinkPad X380 Yoga, ...).
 # hook.sh starts it (service gbos_tablet_mode) after boot_completed when gbos_tablet_capable finds one.
-#   tablet_mode.sh LOG ROTATION KEYBOARD [POINTER]
+#   tablet_mode.sh LOG ROTATION KEYBOARD [POINTER [EXT_KEYBOARD]]
 #     POINTER=unbind (default): detach psmouse (PS/2 touchpad/TrackPoint) in tablet mode, rebind on attach; 0: leave it.
 #     ROTATION=1: keep "cmd window fixed-to-user-rotation disabled" applied. Google's
 #       DisplayRotation$LaptopController.refreshConfig (services.jar) resets it to "default" (= fixed on a PC) on every
 #       device-state callback outside tablet state: at boot (a race with a one-shot command, lost on boot-9 2026-11-18)
 #       and after every lid or tablet-switch change. Each re-apply is logged.
-#     KEYBOARD=ime: in tablet mode set Settings.Secure show_ime_with_hard_keyboard=1 for the current user, and restore the
-#       previous value when the keyboard cover is attached again (or the convertible is folded back). The EC's i8042 "AT
+#     KEYBOARD=ime: in tablet mode set Settings.Secure show_ime_with_hard_keyboard=1 for every user, and restore the
+#       previous values when the keyboard cover is attached again (or the convertible is folded back). The EC's i8042 "AT
 #       Translated Set 2 keyboard" exists in tablet mode too, so Android always sees a hardware keyboard and hides the
 #       on-screen one.
 #     KEYBOARD=unbind: detach atkbd from its serio port in tablet mode instead, rebind on attach (that device then
 #       disappears; whatever else the EC reports through it, e.g. hardware buttons, goes with it).
 #     KEYBOARD=0: leave the keyboard alone.
+#     EXT_KEYBOARD=desktop (default): cover off and a USB or Bluetooth keyboard typed on = desktop mode: Android's laptop
+#       device state is requested and the on-screen keyboard setting restored; unplugging it goes back to tablet mode.
+#       EXT_KEYBOARD=0: an external keyboard changes nothing.
 # Tablet state comes from SW_TABLET_MODE on any input device (intel_hid "Intel HID switches" with enable_sw_tablet_mode=2 from
 # hwdetect.sh on the Latitude, thinkpad_acpi "ThinkPad Extra Buttons" on ThinkPad Yogas, intel_vbtn).
 # Change detection: one "getevent -c 1" per switch device as a wake-up (getevent's stdout is block-buffered in a pipe,
@@ -25,12 +28,14 @@ TM_OUT=${1:-/postinstall/gbos/logs/tablet-mode.txt}
 TM_ROTATION=${2:-0}
 TM_KEYBOARD=${3:-ime}
 TM_POINTER=${4:-unbind}
+TM_EXT_KEYBOARD=${5:-desktop}
 TM_STATE=${GBOS_TABLET_STATE_DIR:-/data/local/tmp/gbos-tablet}
 TM_RUN=${GBOS_TABLET_RUN_DIR:-/dev/gbos-tablet}
 TM_INPUT_DEVICES=${GBOS_INPUT_DEVICES:-/proc/bus/input/devices}
 TM_SYS=${GBOS_SYSFS_ROOT:-/sys}
 TM_POLL=${GBOS_TABLET_POLL:-30}
 TM_FAST_POLLS=${GBOS_TABLET_FAST_POLLS:-30}
+TM_MODE_POLL=${GBOS_TABLET_MODE_POLL:-3}
 
 tm_log() { echo "$(date '+%H:%M:%S') $*" >> "$TM_OUT"; }
 
@@ -76,7 +81,7 @@ tm_keyboard_state() {
   ' "$TM_INPUT_DEVICES" 2>/dev/null || echo unknown
 }
 
-# 1 (tablet), 0 (cover attached) or "unknown". getevent -qS prints "<device>: <hex switch bits>".
+# 1 (tablet), 0 (cover attached) or "unknown" from the hex switch bits getevent -qS prints.
 tm_tablet_state() {
   _dev=${1:-$(tm_tablet_device)}
   [ -n "$_dev" ] || { echo unknown; return 0; }
@@ -107,7 +112,44 @@ tm_rotation_check() {
   fi
 }
 
-tm_ime_get() { settings --user current get secure show_ime_with_hard_keyboard 2>/dev/null; }
+# Android users. On this build user 0 is the headless system user and the desktop user (10) starts at login, after this
+# helper's first run (boot 26, 2026-11-26: the setting went to user 0 only, so user 10 never got the on-screen keyboard).
+tm_users() {
+  _u=$(pm list users 2>/dev/null | sed -n 's/.*UserInfo{\([0-9][0-9]*\):.*/\1/p')
+  echo "${_u:-0}"
+}
+tm_ime_get() { settings --user "${1:-current}" get secure show_ime_with_hard_keyboard 2>/dev/null; }
+
+# show_ime_with_hard_keyboard=1 for every user, the previous value saved once per user. Re-run by the slow poll while in
+# tablet mode, so a user that starts later (or a reset by Android) gets it too; logs only what it changed.
+tm_ime_on_all() {
+  for _u in $(tm_users); do
+    _cur=$(tm_ime_get "$_u")
+    [ -f "$TM_STATE/ime_saved.$_u" ] || echo "${_cur:-null}" > "$TM_STATE/ime_saved.$_u" ||
+      tm_log "keyboard: ERROR: cannot save show_ime_with_hard_keyboard of user $_u"
+    [ "$_cur" = 1 ] && continue
+    if settings --user "$_u" put secure show_ime_with_hard_keyboard 1; then
+      tm_log "keyboard: tablet: user $_u show_ime_with_hard_keyboard=1 (saved '$(cat "$TM_STATE/ime_saved.$_u" 2>/dev/null)')"
+    else
+      tm_log "keyboard: ERROR: settings put --user $_u show_ime_with_hard_keyboard 1 failed"
+    fi
+  done
+}
+
+# Puts back every saved value. $1 = the mode named in the log (laptop or desktop).
+tm_ime_restore_all() {
+  # Before 2026-11-27 the value was saved for the current user (user 0 at that point) in ime_saved.
+  [ -f "$TM_STATE/ime_saved" ] && mv -f "$TM_STATE/ime_saved" "$TM_STATE/ime_saved.0"
+  for _f in "$TM_STATE"/ime_saved.*; do
+    [ -f "$_f" ] || continue
+    _u=${_f##*.}; _v=$(cat "$_f" 2>/dev/null)
+    case "$_v" in
+      0|1) settings --user "$_u" put secure show_ime_with_hard_keyboard "$_v" ;;
+      *) settings --user "$_u" delete secure show_ime_with_hard_keyboard >/dev/null ;;
+    esac && rm -f "$_f" &&
+      tm_log "keyboard: $1: user $_u show_ime_with_hard_keyboard restored to '${_v:-null}'"
+  done
+}
 
 # Detach a serio driver (atkbd, psmouse) from every port it is bound to, and record the ports in $TM_STATE/$2 so the laptop
 # state (or the next start, after a reboot in tablet mode) can rebind them. $1 = driver, $2 = state file, $3 = log label.
@@ -126,14 +168,14 @@ tm_serio_detach() {
   done
 }
 
-tm_serio_rebind() { # $1 = driver, $2 = state file, $3 = log label
+tm_serio_rebind() { # $1 = driver, $2 = state file, $3 = log label, $4 = the mode named in the log (default laptop)
   [ -f "$TM_STATE/$2" ] || return 0
   _left=
   for _n in $(cat "$TM_STATE/$2"); do
     _p=$TM_SYS/bus/serio/devices/$_n
     if [ -e "$_p/driver" ] || printf '%s' "$1" > "$_p/drvctl" 2>/dev/null; then
       printf auto > "$_p/bind_mode" 2>/dev/null
-      tm_log "$3: laptop: $1 bound to $_n"
+      tm_log "$3: ${4:-laptop}: $1 bound to $_n"
     else
       _left="$_left $_n"
       tm_log "$3: ERROR: cannot bind $1 to $_n"
@@ -160,48 +202,176 @@ tm_pointer_tablet() {
   fi
   tm_serio_detach psmouse psmouse_ports pointer
 }
-tm_pointer_laptop() { tm_serio_rebind psmouse psmouse_ports pointer; }
+tm_pointer_laptop() { tm_serio_rebind psmouse psmouse_ports pointer "${1:-laptop}"; }
 
 tm_keyboard_tablet() {
   case "$TM_KEYBOARD" in
-    ime)
-      if [ ! -f "$TM_STATE/ime_saved" ]; then
-        tm_ime_get > "$TM_STATE/ime_saved" || tm_log "keyboard: ERROR: cannot save show_ime_with_hard_keyboard"
-      fi
-      if settings --user current put secure show_ime_with_hard_keyboard 1; then
-        tm_log "keyboard: tablet: show_ime_with_hard_keyboard=1 (saved '$(cat "$TM_STATE/ime_saved" 2>/dev/null)')"
-      else
-        tm_log "keyboard: ERROR: settings put show_ime_with_hard_keyboard 1 failed"
-      fi
-      ;;
+    ime) tm_ime_on_all ;;
     unbind) tm_serio_detach atkbd atkbd_ports keyboard ;;
   esac
 }
 
 # Also runs at start-up in laptop state, so a reboot while in tablet mode cannot leave the setting changed.
+# $1 = the mode named in the log (default laptop).
 tm_keyboard_laptop() {
-  if [ -f "$TM_STATE/ime_saved" ]; then
-    _v=$(cat "$TM_STATE/ime_saved" 2>/dev/null)
-    case "$_v" in
-      0|1) settings --user current put secure show_ime_with_hard_keyboard "$_v" ;;
-      *) settings --user current delete secure show_ime_with_hard_keyboard >/dev/null ;;
-    esac && rm -f "$TM_STATE/ime_saved" &&
-      tm_log "keyboard: laptop: show_ime_with_hard_keyboard restored to '${_v:-null}'"
-  fi
-  tm_serio_rebind atkbd atkbd_ports keyboard
+  tm_ime_restore_all "${1:-laptop}"
+  tm_serio_rebind atkbd atkbd_ports keyboard "${1:-laptop}"
   return 0
 }
 
-# Act only on a change of the switch state (the last applied one lives in $TM_RUN, a per-boot tmpfs). $1 = why.
+# External keyboards: USB (bus 0003) or Bluetooth (0005) input devices with a kbd handler and the letter keys
+# (KEY_Q..KEY_P = bits 16-25, KEY_A..KEY_L = 30-38, all in the last word of "B: KEY="). That leaves out mice, consumer
+# control, power buttons, the pen and the EC's own i8042 keyboard. Prints "eventN|phys|name" per line: candidates only, a
+# wireless mouse's receiver has such a keyboard interface too (boot 27, 2026-11-27: "2.4G Receiver" 3554:fc06 kept the
+# laptop in desktop mode from the start), so see tm_typed_keyboards.
+tm_ext_keyboards() {
+  awk '
+    function bit(w, b,   c, v) {
+      if (int(b / 4) >= length(w)) return 0
+      c = substr(w, length(w) - int(b / 4), 1)
+      v = index("0123456789abcdef", tolower(c)) - 1
+      return int(v / (2 ^ (b % 4))) % 2
+    }
+    function letters(w,   b) {
+      for (b = 16; b <= 25; b++) if (!bit(w, b)) return 0
+      for (b = 30; b <= 38; b++) if (!bit(w, b)) return 0
+      return 1
+    }
+    function flush() {
+      if ((bus == "0003" || bus == "0005") && kbd && ev != "" && key != "" && letters(key)) print ev "|" phys "|" name
+      bus = ""; kbd = 0; key = ""; name = ""; ev = ""; phys = ""
+    }
+    /^I:/ { flush(); s = $0; sub(/.*Bus=/, "", s); bus = substr(s, 1, 4) }
+    /^N: Name=/ { name = substr($0, 9) }
+    /^P: Phys=/ { phys = substr($0, 9) }
+    /^H: Handlers=/ { if ($0 ~ /[= ]kbd( |$)/) kbd = 1; n = split($0, f, /[= ]/); for (i = 1; i <= n; i++) if (f[i] ~ /^event[0-9]+$/) ev = f[i] }
+    /^B: KEY=/ { s = $0; sub(/^B: KEY=/, "", s); sub(/[ \t]+$/, "", s); m = split(s, w, " "); key = w[m] }
+    END { flush() }
+  ' "$TM_INPUT_DEVICES" 2>/dev/null
+}
+
+# A candidate counts as a keyboard once a letter key is pressed on it: one background "getevent -qc 1" loop per candidate
+# node; on success it leaves $TM_RUN/typed.eventN holding the candidate line, so a reused node number (another device)
+# does not match. A device that goes away ends its getevent with an error and leaves nothing.
+# The fields are split with cut/sed, never with a %%-pattern on the pipe sign: Android's mksh reads "|" in a pattern as "or", so that gave an
+# empty node and no watcher ever matched (boot 28, 2026-11-27: /dev/gbos-tablet/watch. in the avc lines).
+tm_kbd_ev() { printf '%s\n' "$1" | cut -d'|' -f1; }
+tm_kbd_name() { printf '%s\n' "$1" | sed 's/^[^|]*|[^|]*|//'; }
+# Only a letter key press counts (EV_KEY, value 1, KEY_Q..KEY_P / KEY_A..KEY_L / KEY_Z..KEY_M): the keyboard interface of a
+# wireless mouse's receiver sent some other event at 15:07 on boot 31 and kept the laptop in desktop mode. getevent -q
+# prints "TYPE CODE VALUE" in hex (a "device:" prefix, if any, is skipped by reading the last three fields). Three events
+# per getevent run: a USB key press comes as EV_MSC scan code + EV_KEY + SYN within microseconds, so a one-event run would
+# always see the scan code and miss the key behind it. Events between two runs are missed, the next key press is not.
+tm_is_letter_press() {
+  printf '%s\n' "$1" | awk '{
+    if (NF < 3) exit 1
+    t = $(NF - 2); c = $(NF - 1); v = $NF
+    if (t != "0001" || v != "00000001") exit 1
+    n = 0
+    for (i = 1; i <= length(c); i++) n = n * 16 + index("0123456789abcdef", tolower(substr(c, i, 1))) - 1
+    exit !((n >= 16 && n <= 25) || (n >= 30 && n <= 38) || (n >= 44 && n <= 50))
+  }'
+}
+tm_kbd_watch_one() {
+  _wl=$1; _wev=$(tm_kbd_ev "$_wl")
+  while _evs=$(getevent -qc 3 "/dev/input/$_wev" 2> /dev/null) && [ -n "$_evs" ]; do
+    tm_ext_keyboards | grep -qxF "$_wl" || break
+    _hit=
+    while IFS= read -r _ln; do tm_is_letter_press "$_ln" && _hit=1; done <<EOF
+$_evs
+EOF
+    [ -n "$_hit" ] || continue
+    echo "$_wl" > "$TM_RUN/typed.$_wev"
+    tm_log "keyboard: letter key on $_wev $(tm_kbd_name "$_wl"): counts as an external keyboard"
+    break
+  done
+  rm -f "$TM_RUN/watch.$_wev"
+}
+tm_kbd_watch() {
+  [ "$TM_EXT_KEYBOARD" = desktop ] || return 0
+  _cands=$(tm_ext_keyboards)
+  [ -n "$_cands" ] || return 0
+  # A here-document, not a pipe: the watchers stay children of this shell (a pipe's subshell would orphan them).
+  while IFS= read -r _l; do
+    _e=$(tm_kbd_ev "$_l"); [ -n "$_e" ] || continue
+    [ "$(cat "$TM_RUN/typed.$_e" 2>/dev/null)" = "$_l" ] && continue
+    [ "$(cat "$TM_RUN/watch.$_e" 2>/dev/null)" = "$_l" ] && continue
+    echo "$_l" > "$TM_RUN/watch.$_e"
+    tm_kbd_watch_one "$_l" &
+  done <<EOF
+$_cands
+EOF
+}
+# Names of the candidates that were typed on and are still plugged in.
+tm_typed_keyboards() {
+  tm_ext_keyboards | while IFS= read -r _l; do
+    [ "$(cat "$TM_RUN/typed.$(tm_kbd_ev "$_l")" 2>/dev/null)" = "$_l" ] && tm_kbd_name "$_l"
+  done
+}
+tm_names() { tr '\n' ',' | sed 's/,$//'; }
+
+# laptop (cover attached), tablet (cover off; on a slate without a switch: no keyboard attached), desktop (cover off and an external keyboard typed on, with
+# EXT_KEYBOARD=desktop), or unknown (switch not readable).
+tm_mode() {
+  _sw=$(tm_tablet_state "$TM_DEV")
+  case "$_sw" in
+    0) echo laptop ;;
+    1) if [ "$TM_EXT_KEYBOARD" = desktop ] && [ -n "$(tm_typed_keyboards)" ]; then echo desktop; else echo tablet; fi ;;
+    *) echo unknown ;;
+  esac
+}
+
+# Desktop mode = Android's laptop device state (2: lid open, no tablet; DesktopDeviceStateProvider), requested with
+# "cmd device_state state 2" (the shell command's request token lives in system_server, so it stays after cmd exits).
+# The request is ours only while $TM_RUN/override exists; "state reset" gives the switch back to Android.
+TM_DESKTOP_STATE=${GBOS_TABLET_DESKTOP_STATE:-2}
+tm_override_on() {
+  if _o=$(cmd device_state state "$TM_DESKTOP_STATE" 2>&1); then
+    : > "$TM_RUN/override"
+    tm_log "desktop: requested device state $TM_DESKTOP_STATE: $(echo $_o); device_state: $(tm_device_state)"
+  else
+    tm_log "desktop: ERROR: cmd device_state state $TM_DESKTOP_STATE failed: $(echo $_o)"
+  fi
+}
+tm_override_off() {
+  [ -f "$TM_RUN/override" ] || return 0
+  if _o=$(cmd device_state state reset 2>&1); then
+    rm -f "$TM_RUN/override"
+    tm_log "desktop: device state request reset: $(echo $_o); device_state: $(tm_device_state)"
+  else
+    tm_log "desktop: ERROR: cmd device_state state reset failed: $(echo $_o)"
+  fi
+}
+
+# Act only on a change of mode (the last applied one lives in $TM_RUN, a per-boot tmpfs). $1 = why.
 tm_apply_mode() {
-  _st=$(tm_tablet_state "$TM_DEV")
+  _st=$(tm_mode)
   [ "$_st" = unknown ] && return 1
   _last=$(cat "$TM_RUN/mode" 2>/dev/null) || _last=
   [ "$_st" = "$_last" ] && return 1
   echo "$_st" > "$TM_RUN/mode"
-  tm_log "switch: ${TM_SRC:-SW_TABLET_MODE}=$_st (was ${_last:-unset}, $1); device_state: $(tm_device_state)"
-  if [ "$_st" = 1 ]; then tm_keyboard_tablet; tm_pointer_tablet; else tm_keyboard_laptop; tm_pointer_laptop; fi
+  _kb=$(tm_typed_keyboards | tm_names)
+  tm_log "switch: mode $_st (was ${_last:-unset}, $1); ${TM_SRC:-SW_TABLET_MODE}=$(tm_tablet_state "$TM_DEV"); external keyboards: ${_kb:-none}; device_state: $(tm_device_state)"
+  case "$_st" in
+    laptop) tm_override_off; tm_keyboard_laptop laptop; tm_pointer_laptop laptop ;;
+    tablet) tm_override_off; tm_keyboard_tablet; tm_pointer_tablet ;;
+    desktop) tm_keyboard_laptop desktop; tm_pointer_laptop desktop; tm_override_on ;;
+  esac
   return 0
+}
+
+# Slow-poll upkeep of the applied mode: in tablet mode give a user that started later the on-screen keyboard; in desktop
+# mode request the state again if Android dropped the request (the device is back in TABLET).
+tm_keep_mode() {
+  case $(cat "$TM_RUN/mode" 2>/dev/null) in
+    tablet) [ "$TM_KEYBOARD" = ime ] && tm_ime_on_all ;;
+    desktop)
+      case $(tm_device_state) in
+        *"mCommittedState=Optional[DeviceState{identifier=$TM_DESKTOP_STATE,"*) ;;
+        *) rm -f "$TM_RUN/override"; tm_log "desktop: device state request lost; again"; tm_override_on ;;
+      esac
+      ;;
+  esac
 }
 
 # After a switch change Android commits the new device state and LaptopController runs about a second later.
@@ -214,7 +384,7 @@ tm_after_event() {
 }
 
 tm_report() {
-  echo "tablet mode helper: $(date '+%Y-%m-%d %H:%M:%S %z') rotation=$TM_ROTATION keyboard=$TM_KEYBOARD pointer=$TM_POINTER"
+  echo "tablet mode helper: $(date '+%Y-%m-%d %H:%M:%S %z') rotation=$TM_ROTATION keyboard=$TM_KEYBOARD pointer=$TM_POINTER external-keyboard=$TM_EXT_KEYBOARD"
   echo "== serio ports (port description driver)"
   for _p in "$TM_SYS"/bus/serio/devices/serio*; do
     [ -e "$_p" ] && echo "${_p##*/} $(cat "$_p/description" 2>/dev/null) driver=$(basename "$(readlink "$_p/driver" 2>/dev/null)" 2>/dev/null)"
@@ -224,7 +394,8 @@ tm_report() {
   echo "== getevent -S (device: switch bits; SW_LID=1, SW_TABLET_MODE=2)"; getevent -qS 2>&1
   echo "== dumpsys device_state"; timeout 10 dumpsys device_state 2>&1 | head -n 60
   echo "== settings"
-  echo "show_ime_with_hard_keyboard=$(tm_ime_get)"
+  for _u in $(tm_users); do echo "user $_u show_ime_with_hard_keyboard=$(tm_ime_get "$_u")"; done
+  echo "keyboard candidates (count once typed on): $(tm_ext_keyboards | tm_names)"
   echo "fixed-to-user-rotation=$(echo $(cmd window fixed-to-user-rotation 2>&1)) user-rotation=$(echo $(cmd window user-rotation 2>&1))"
   echo "config.override_forced_orient=$(getprop config.override_forced_orient)"
   echo "== events"
@@ -243,9 +414,10 @@ tm_main() {
   TM_DEV=$(tm_tablet_device)
   TM_SRC=SW_TABLET_MODE
   if [ -z "$TM_DEV" ] && [ "$TM_KEYBOARD" != 0 ] && tm_is_slate; then
-    # No switch on a tablet/detachable: tablet mode = no keyboard attached. Nothing signals a plug-in, so poll (a /proc read).
-    TM_DEV=keyboards; TM_SRC=no-keyboard; TM_POLL=${GBOS_TABLET_KBD_POLL:-3}
-    tm_log "switch: no SW_TABLET_MODE device on chassis type $(cat "$TM_SYS/class/dmi/id/chassis_type" 2>/dev/null): tablet mode = no keyboard attached besides the EC's i8042 one (checked every ${TM_POLL} s)"
+    # No switch on a tablet/detachable: tablet mode = no keyboard attached. Nothing signals a plug-in; the mode poll below
+    # (every TM_MODE_POLL s, a /proc read) finds it.
+    TM_DEV=keyboards; TM_SRC=no-keyboard
+    tm_log "switch: no SW_TABLET_MODE device on chassis type $(cat "$TM_SYS/class/dmi/id/chassis_type" 2>/dev/null): tablet mode = no keyboard attached besides the EC's i8042 one (checked every ${TM_MODE_POLL} s)"
   fi
   if [ -n "$TM_DEV" ]; then
     tm_apply_mode "start" || tm_log "switch: start state $(tm_tablet_state "$TM_DEV") on $TM_DEV"
@@ -260,12 +432,23 @@ tm_main() {
   for _w in $(tm_switch_devices | awk '{ print $1 }'); do
     tm_watch "$_w" &
   done
-  # Fast at first (LaptopController's boot-time reset arrived 1.4 s after boot_completed on boot-9), then slow.
-  _i=0
+  # Fast at first (LaptopController's boot-time reset arrived 1.4 s after boot_completed on boot-9), then slow. A keyboard
+  # plugged in or out sends no switch event: the mode (switch + /proc/bus/input/devices) is read every TM_MODE_POLL s.
+  _i=0; _t=0
   while true; do
-    if [ "$_i" -lt "$TM_FAST_POLLS" ]; then sleep 2; _i=$((_i + 1)); else sleep "$TM_POLL"; fi
-    [ -n "$TM_DEV" ] && tm_apply_mode "poll"
-    tm_rotation_check "poll"
+    if [ "$_i" -lt "$TM_FAST_POLLS" ]; then
+      sleep 2; _i=$((_i + 1))
+      [ -n "$TM_DEV" ] && { tm_kbd_watch; tm_apply_mode "poll"; }
+      tm_rotation_check "poll"
+    else
+      sleep "$TM_MODE_POLL"; _t=$((_t + TM_MODE_POLL))
+      [ -n "$TM_DEV" ] && { tm_kbd_watch; tm_apply_mode "poll"; }
+      if [ "$_t" -ge "$TM_POLL" ]; then
+        _t=0
+        [ -n "$TM_DEV" ] && tm_keep_mode
+        tm_rotation_check "poll"
+      fi
+    fi
   done
 }
 
