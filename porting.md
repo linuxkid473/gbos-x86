@@ -6,10 +6,11 @@ has to look at.
 
 ```sh
 tools/check_new_build.sh            # is there a newer lapis build? (also: tools/check_new_build.sh <build id you heard about>)
-# edit lapis/BUILD (BUILD_ID, VERSION, URL) and lapis/recovery.zip.sha256, then:
-rm -rf lapis/parts && ./build.sh --dry-run   # build.sh downloads the new recovery.zip and fills lapis/parts (6 partitions)
+# edit lapis/BUILD (BUILD_ID, VERSION, URL); lapis/recovery.zip.sha256 is optional (see below), then:
+rm -rf lapis/parts && python3 tools/fetch_google_parts.py recovery.zip lapis/parts   # or the delta, below
+tools/pin_parts.sh                  # lapis/parts.sha256: the partitions build.sh accepts (port_build.sh --write also does it)
 tools/port_build.sh --isa           # DRY RUN: re-patch, check anchors, scan for unsupported instructions. Touches nothing.
-tools/port_build.sh --write --product   # when it says 0 FAIL: writes usb/patched/*, usb/libkm_compat.so, usb/system_ext_manifest.xml, usb/patched/MANIFEST
+tools/port_build.sh --write --product   # when it says 0 FAIL: writes usb/patched/*, usb/libkm_compat.so, usb/system_ext_manifest.xml, usb/patched/MANIFEST, lapis/parts.sha256
 sh tools/test_port_scripts.sh       # the boot scripts' patch logic under the stick's busybox: PORT_SCRIPTS_PASS
 tools/deploy_stick.sh               # then boot the stick, choose 1 (Update), read stage0-dmesg.txt (below)
 ```
@@ -27,8 +28,11 @@ tools/port_build.sh lapis/parts-17068098 --isa   # dry run on the new set, as ab
 every result against the payload's own hash. The patching is AOSP's `ota_extractor` (update_engine code) from a pinned AOSP
 CI `otatools.zip` (~520 MB once, cached in `build/ota/`), run in the gbos-erofs container with no network. `ota_check.py`
 sends only the build fingerprint, build time and device name (no IMEI, MAC or serial; `tools/test_ota_tools.py` checks
-that). A **release** still needs the build's `recovery.zip` on dl.google.com (lapis/BUILD's `URL`: laptops download Google's
-image themselves), so publish only once `tools/check_new_build.sh` finds it in the catalog.
+that). `./build.sh` needs no checksum of the recovery image: it checks every partition it extracts against
+`lapis/parts.sha256` (sizes and sha256 of the six partitions, `tools/pin_parts.sh`), which a delta-made `lapis/parts` gives as
+well as the full image. A sha256 in `lapis/recovery.zip.sha256` is checked too when one is there. The image itself must be on
+dl.google.com before `./build.sh` can make a stick (Google published 17068098's hours after its delta); laptops with the Updater
+take Google's delta and need only the signed delta list (`tools/google_delta_feed.py`).
 
 `PORT_KEEP=1 tools/port_build.sh ...` keeps the unpacked build in a docker volume (`gbos-port-work`), so re-runs skip the unpacking.
 `docker volume rm gbos-port-work` forgets it.
@@ -89,7 +93,7 @@ Data carries over to a newer build; going back to an older one needs a data wipe
 
 ## After a successful port
 
-* Commit `usb/patched/`, `usb/libkm_compat.so`, `usb/system_ext_manifest.xml`, `lapis/BUILD`, `lapis/recovery.zip.sha256`.
+* Commit `usb/patched/`, `usb/libkm_compat.so`, `usb/system_ext_manifest.xml`, `lapis/BUILD`, `lapis/parts.sha256` (and `lapis/recovery.zip.sha256` when known).
 * Add a dated line to `HANDOFF.md` (build id, what the tool reported, what the laptop showed).
 * To ship the port to installed laptops without the stick: push the port commit, then `tools/publish_system_update.sh --key KEY.pem --tree <stick's gbos/>`
   (the laptops' app finds it on GitHub; the new `super.img` comes from the stick or, with the app's experimental setting, from Google's own

@@ -19,6 +19,8 @@ over Wireless ADB or USB-C.
 choose between Windows and gbOS86 at power-on; `Restart-to-gbOS86.bat` restarts Windows straight into gbOS86.
 
 **Other changes:**
+- `./build.sh` checks each of Google's partitions it takes from the recovery image against the sizes and checksums
+  recorded for this build (`lapis/parts.sha256`), so a new Google build no longer waits for a checksum of the whole 7.8 GB image.
 - The gbOS86 partition's "not cleanly closed" flag is now cleared before shutdown, which is what made Windows offer to
   "repair" it after a gbOS86 session.
 - gbOS86 ships its own build of the encryption library (BoringSSL) in place of Google's copies.
