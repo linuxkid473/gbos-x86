@@ -1014,6 +1014,11 @@ cmd_request() {
       chown -R "$_uid:$_uid" "$_real/$_pn.img" "$_real/ota" 2>/dev/null; chmod 600 "$_real/$_pn.img" 2>/dev/null
       [ -d "$_real/ota" ] && chmod -R u+rwX,go-rwx "$_real/ota" 2>/dev/null
       if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | tail -n 3 | respond failed; fi;;
+    ota-open|ota-close)
+      # the Updater app's Google-delta download (Updater.googleDelta): lift BLOCK_OTA's hosts lines while it runs; no input from the app
+      _o=$( ( set -- ota-hosts "${_act#ota-}"; if [ -n "${SU_BB:-}" ]; then "$SU_BB" sh "$0" "$@"; else sh "$0" "$@"; fi ) 2>&1); _r=$?
+      su_log "app: ota-hosts ${_act#ota-}: $(echo "$_o" | tail -n 1)"
+      if [ $_r = 0 ]; then echo "$_o" | respond done; else echo "$_o" | tail -n 3 | respond failed; fi;;
     cfg-restore|cfg-restore-dismiss)
       # the boot options menu 1 kept (gbos.cfg.before-update): set them back, or (dismiss) stop offering them; no input from the app
       _o=$( ( set -- cfg-restore; [ "$_act" = cfg-restore-dismiss ] && set -- cfg-restore --dismiss
@@ -1602,6 +1607,38 @@ cmd_super_part() {
   fi
 }
 
+# hook.sh's BLOCK_OTA sends Google's OTA hosts (ota.googlezip.net, ota-cacheN) to nothing through a bind-mounted hosts file, so
+# Play services never fetches a Google system update. Google's delta OTAs for the Updater app's Google-delta path are served from
+# the same host (7320 boot 47, 2026-12-07: "Failed to connect to ota.googlezip.net/[::]:443"). `ota-hosts open` takes those lines
+# out of the hosts file while the app downloads; `close` puts back exactly the lines open took out. The file is rewritten in place
+# (the bind mount's own tmpfs file; netd's resolver reads it on every lookup), never unmounted. A restart restores the block anyway
+# (hook.sh writes it fresh), so an app that dies mid-download leaves it open at most until then. Root's record:
+SU_HOSTS=${SU_HOSTS:-/system/etc/hosts}
+SU_HOSTSREC=${SU_HOSTSREC:-/data/misc/gbos86/ota-hosts-open}
+SU_OTA_RE='^(0\.0\.0\.0|::)[[:space:]]+ota(-cache[0-9]+)?\.googlezip\.net[[:space:]]*$'
+cmd_ota_hosts() { # open|close
+  [ -f "$SU_HOSTS" ] || su_die "no $SU_HOSTS"
+  case "$1" in
+    open)
+      _ob=$(grep -E "$SU_OTA_RE" "$SU_HOSTS")
+      if [ -z "$_ob" ]; then echo "Google's update servers are not blocked"; return 0; fi
+      mkdir -p "${SU_HOSTSREC%/*}"; chmod 700 "${SU_HOSTSREC%/*}" 2>/dev/null
+      # the record first: a cut here leaves the file blocked and a record that close re-adds nothing from (lines already there)
+      echo "$_ob" > "$SU_HOSTSREC.part" && mv -f "$SU_HOSTSREC.part" "$SU_HOSTSREC" || su_die "cannot write $SU_HOSTSREC"
+      grep -vE "$SU_OTA_RE" "$SU_HOSTS" > "$SU_HOSTSREC.new"
+      cat "$SU_HOSTSREC.new" > "$SU_HOSTS" || { rm -f "$SU_HOSTSREC.new"; su_die "cannot write $SU_HOSTS"; }
+      rm -f "$SU_HOSTSREC.new"
+      echo "Google's update servers unblocked for the download ($(echo "$_ob" | wc -l) lines)";;
+    close)
+      [ -f "$SU_HOSTSREC" ] || { echo "nothing to restore"; return 0; }
+      { cat "$SU_HOSTS"; grep -E "$SU_OTA_RE" "$SU_HOSTSREC" | while read -r _l; do grep -qxF "$_l" "$SU_HOSTS" || echo "$_l"; done; } > "$SU_HOSTSREC.new"
+      cat "$SU_HOSTSREC.new" > "$SU_HOSTS" || { rm -f "$SU_HOSTSREC.new"; su_die "cannot write $SU_HOSTS"; }
+      rm -f "$SU_HOSTSREC.new" "$SU_HOSTSREC"
+      echo "Google's update servers blocked again";;
+    *) su_die "usage: ota-hosts open|close";;
+  esac
+}
+
 # ---------------------------------------------------------------------------------------------------------------- main
 _cmd=${1:-}; [ $# -gt 0 ] && shift
 case "$_cmd" in stage|cancel|boot-ok|cfg-write|cfg-restore) su_stick_rw "$_cmd" "$@";; esac
@@ -1626,5 +1663,6 @@ case "$_cmd" in
   cfg-write) cmd_cfg_write "$@";;
   cfg-restore) cmd_cfg_restore "$@";;
   super-part) [ $# -ge 4 ] || su_die "usage: super-part G NAME BYTES OUT [RUNTIME_OUT]"; cmd_super_part "$@";;
+  ota-hosts) [ $# -ge 1 ] || su_die "usage: ota-hosts open|close"; cmd_ota_hosts "$@";;
   *) echo "usage: sh sysupdate.sh {stage BUNDLE|cancel|status|verify BUNDLE} (see the top of this file and docs/system-update.md)" >&2; exit 2;;
 esac
