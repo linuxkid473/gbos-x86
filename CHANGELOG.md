@@ -6,6 +6,31 @@ A line that starts with `#` is switched off. Remove the `#` to switch it on.
 
 ---
 
+## Google build 17068098, FoldLink, a startup menu, and fixes (tested on a Latitude 7320)
+
+**Google build 17068098** (Googlebook OS CL3B.260622.301.R2, security patch 2026-12-01) is now the build gbOS86 is
+made from. Laptops with the Updater get it through Google's small update package (see the entry above). A Latitude 7320
+went from 16833189 to 17068098 that way on 2026-12-07: all 5 gbOS86 patches applied and Android started normally.
+
+**FoldLink 5.0.1** (GPL-3.0) is installed with the other bundled apps: it shows and controls your phone on the laptop
+over Wireless ADB or USB-C.
+
+**Startup menu:** on dual-boot laptops, `Setup-Boot-Menu.bat` (on the stick's GBOS drive) installs a rEFInd menu to
+choose between Windows and gbOS86 at power-on; `Restart-to-gbOS86.bat` restarts Windows straight into gbOS86.
+
+**Other changes:**
+- The gbOS86 partition's "not cleanly closed" flag is now cleared before shutdown, which is what made Windows offer to
+  "repair" it after a gbOS86 session.
+- gbOS86 ships its own build of the encryption library (BoringSSL) in place of Google's copies.
+- Older Intel graphics (Gen 7.5/8, Haswell/Broadwell) can draw with Mesa's hasvk Vulkan driver instead of the CPU
+  (`GPU_VULKAN=hasvk`, picked automatically when the driver is on the stick).
+- `NATIVE_BRIDGE` (how phone-only ARM apps run) can also be changed in the Updater's Boot options. `berberis` still
+  works as a value and means the same as `ndk`.
+- A persistent USB stick written with Rufus/Etcher grows its data partition to the whole stick at the first start
+  (`DATA_GROW=0` turns it off).
+
+---
+
 ## Updater: new Google builds from Google's small update package (not working on a laptop yet)
 
 **What it is:** when a gbOS86 update brings a new Google build, the Updater app used to download Google's whole
