@@ -1,6 +1,6 @@
 # Porting gbOS86 to a new Google build
 
-Google's lapis build is pinned in [`lapis/BUILD`](lapis/BUILD) (currently `16833189`, `CL3B.260622.286.R2`). A new build changes the
+Google's lapis build is pinned in [`lapis/BUILD`](lapis/BUILD) (currently `17068098`, `CL3B.260622.301.R2`, made from Google's delta OTA before its recovery image was published). A new build changes the
 files our patches were made from. This page is the whole procedure; the tools do the mechanical parts and say what a person
 has to look at.
 

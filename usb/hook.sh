@@ -582,7 +582,9 @@ gbos_configure_kvm_trace() {
 # which lacks Vulkan support in Google's image), 1 (force, even on Intel), 0 (never). SYSFS= and NEWROOT= are only for tools/test_gpu_select.sh.
 GBOS_GRALLOC_SHA=d48536951fd0e9643e71a5c8843e90833ce3e212e182782185470e2fbbfad673
 GBOS_LIBGBM_SHA=64a0f2537a5917822cb3f538dc74229e7ccf4ca45a30265bb97f742678ba294e
-GBOS_VKINTEL_SHA=5c687450523ea9ed9e8d4d9cc98ef4fef6c8d592d46db4bf425ad571dc6f7c73
+# vulkan.intel.so is replaced whole (nothing of it is reused), so every Google build's copy is listed: 16833189, 17068098.
+# tools/port_build.py checks these three against a new build (FAIL when the new copy is not listed).
+GBOS_VKINTEL_SHA="5c687450523ea9ed9e8d4d9cc98ef4fef6c8d592d46db4bf425ad571dc6f7c73 1fd3a1230c4bbd3815d958d305548b7dd2d74f6ad84e7dfa6f96819352dfa5b3"
 # "cardN driver" per DRM card (connectors like card0-eDP-1 are skipped); driver "none" = no driver bound.
 gbos_gpu_cards() {
   for c in ${SYSFS:-/sys}/class/drm/card*; do
@@ -679,7 +681,7 @@ gbos_gpu_decide() {
 # Bind patched/$2 over $3 when it exists and $3 is the exact original ($4 = its sha256). $1 = what it is, for the log.
 gbos_gpu_bind() {
   if [ ! -f "$G/patched/$2" ]; then log "hook: software rendering: gbos/patched/$2 missing ($1 not replaced; stick too old?)"; return 1; fi
-  if [ "$(sha256sum "$3" | cut -d' ' -f1)" != "$4" ]; then log "hook: software rendering: $1 NOT replaced (unexpected original, new Google build?)"; return 1; fi
+  case " $4 " in *" $(sha256sum "$3" | cut -d' ' -f1) "*) ;; *) false;; esac || { log "hook: software rendering: $1 NOT replaced (unexpected original, new Google build?)"; return 1; }
   mount --bind "$G/patched/$2" "$3" && log "hook: software rendering: $1 replaced" || { log "hook: software rendering: $1 bind FAILED"; return 1; }
 }
 # radv, hasvk or swiftshader: which Vulkan driver to use (GPU_VULKAN=radv|hasvk|swiftshader forces one). auto = RADV when the stick has
@@ -705,11 +707,11 @@ gbos_gpu_enable() {
   # (default), radv, hasvk, swiftshader.
   GPU_VK=
   case "$(gbos_gpu_vulkan)" in
-    radv) gbos_gpu_bind "Vulkan driver (RADV, AMD GPU)" vulkan.radv.so $V/lib64/hw/vulkan.intel.so $GBOS_VKINTEL_SHA && GPU_VK=radv;;
-    hasvk) gbos_gpu_bind "Vulkan driver (hasvk, Intel Gen 7.5/8 GPU)" vulkan.hasvk.so $V/lib64/hw/vulkan.intel.so $GBOS_VKINTEL_SHA && GPU_VK=hasvk;;
+    radv) gbos_gpu_bind "Vulkan driver (RADV, AMD GPU)" vulkan.radv.so $V/lib64/hw/vulkan.intel.so "$GBOS_VKINTEL_SHA" && GPU_VK=radv;;
+    hasvk) gbos_gpu_bind "Vulkan driver (hasvk, Intel Gen 7.5/8 GPU)" vulkan.hasvk.so $V/lib64/hw/vulkan.intel.so "$GBOS_VKINTEL_SHA" && GPU_VK=hasvk;;
   esac
   if [ -z "$GPU_VK" ]; then
-    gbos_gpu_bind "Vulkan driver (SwiftShader, CPU)" vulkan.swiftshader.so $V/lib64/hw/vulkan.intel.so $GBOS_VKINTEL_SHA && GPU_VK=swiftshader || GPU_SW=0
+    gbos_gpu_bind "Vulkan driver (SwiftShader, CPU)" vulkan.swiftshader.so $V/lib64/hw/vulkan.intel.so "$GBOS_VKINTEL_SHA" && GPU_VK=swiftshader || GPU_SW=0
   fi
 }
 # --- end software rendering ---

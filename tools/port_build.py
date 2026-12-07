@@ -273,6 +273,23 @@ def anchors(root):
                 if re.search(r'^service %s\b' % svc, open(rc, errors='replace').read(), re.M):
                     hit = True
         need(hit, 'service %s is defined (gbos.rc starts it in early-fs)' % svc, 'start of an undefined service is ignored: KeyMint may never get its VM')
+    # hook.sh's software-rendering swaps (gbos_gpu_bind) check Google's originals against hand-listed sha256s; a new build's copy that
+    # is not listed leaves AMD, Haswell/Broadwell and virtual GPUs with no Vulkan driver at all (zygote crash loop; build 17068098)
+    hook = open(os.path.join(ROOT, 'usb', 'hook.sh')).read()
+    for var, rel in (('GBOS_GRALLOC_SHA', 'lib64/libminigbm_gralloc.so'), ('GBOS_LIBGBM_SHA', 'lib64/libgbm.so'),
+                     ('GBOS_VKINTEL_SHA', 'lib64/hw/vulkan.intel.so')):
+        m = re.search(r'^%s="?([0-9a-f ]+)"?$' % var, hook, re.M)
+        f = os.path.join(base(root, 'vendor'), rel)
+        if not m or not os.path.isfile(f):
+            note('FAIL', 'anchor: hook.sh %s / vendor/%s not found' % (var, rel))
+            continue
+        h = sha(f)
+        if h in m.group(1).split():
+            note('OK', 'anchor: hook.sh %s lists vendor/%s (%s)' % (var, rel, h[:12]))
+        elif var == 'GBOS_VKINTEL_SHA':
+            note('FAIL', 'anchor: vendor/%s is new (%s): add it to hook.sh %s (replaced whole, so listing it is enough)' % (rel, h, var))
+        else:
+            note('FAIL', 'anchor: vendor/%s is new (%s): its amdgpu patch (tools/patch_*_amdgpu.py) must be redone and %s updated' % (rel, h, var))
     # sepolicy domains gbos.rc names in seclabel lines are checked on the device (init refuses unknown labels): list them for a human
     note('INFO', 'anchor: not checkable here: SELinux types used by gbos.rc (u:r:shell:s0, u:r:hal_gatekeeper_default:s0), the dm/loop setup in stage0 and '
          'first-stage init expectations. Boot once and read stage0-dmesg.txt')

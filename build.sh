@@ -320,6 +320,9 @@ if [ -n "$NEED" ] && [ $YES = 0 ]; then printf '\nContinue? [y/N] '; read -r a; 
 
 if ! have_parts; then
   say "1/4 Google's OS image"
+  # No sha256 yet when the build came from Google's delta OTA before its recovery image was published (lapis/recovery.zip.sha256)
+  cut -d' ' -f1 lapis/recovery.zip.sha256 | grep -Eq '^[0-9a-f]{64}$' ||
+    die "no checksum for build $BUILD_ID's recovery.zip yet (lapis/recovery.zip.sha256): Google has not published it; tools/ota_apply.py makes lapis/parts from the delta (porting.md)"
   fetch "$GOOGLE" lapis/recovery.zip "$(cut -d' ' -f1 lapis/recovery.zip.sha256)"
   python3 tools/fetch_google_parts.py lapis/recovery.zip lapis/parts $PARTS
   [ "${KEEP_ZIP:-0}" = 1 ] || rm -f lapis/recovery.zip
