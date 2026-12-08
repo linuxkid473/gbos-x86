@@ -383,7 +383,7 @@ else
 fi
 
 rm -rf "$STAGE"
-(cd "$OUT" && shasum -a 256 "$NAME.img" > "$NAME.img.sha256" && cat "$NAME.img.sha256")
+(cd "$OUT" && sha256sum "$NAME.img" > "$NAME.img.sha256" && cat "$NAME.img.sha256")
 echo "Logical size:  $(ls -lh "$IMG" | awk '{print $5}')"
 echo "Physical size: $(du -sh "$IMG" | awk '{print $1}') (sparse image)"
 ls -la "$IMG"
