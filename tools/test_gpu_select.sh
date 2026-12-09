@@ -69,6 +69,7 @@ runenable "stick without the files (old stick)" 0 0 0 0
 : > $G/patched/libgbm.amdgpu.so; : > $G/patched/vulkan.swiftshader.so; : > $G/patched/libminigbm_gralloc.amdgpu.so
 runenable "all files, originals match" 1 1 1 1
 FAKE_VK_SHA=deadbeef; runenable "unknown vulkan.intel.so (new Google build)" 1 1 0 0; unset FAKE_VK_SHA
+FAKE_VK_SHA=1fd3a1230c4bbd3815d958d305548b7dd2d74f6ad84e7dfa6f96819352dfa5b3; runenable "vulkan.intel.so of build 17068098 (second listed)" 1 1 1 1; unset FAKE_VK_SHA
 FAKE_GRALLOC_SHA=deadbeef; runenable "unknown libminigbm_gralloc.so" 0 1 1 0; unset FAKE_GRALLOC_SHA
 FAKE_LIBGBM_SHA=deadbeef; runenable "unknown libgbm.so (not essential)" 1 0 1 1; unset FAKE_LIBGBM_SHA
 rm $G/patched/vulkan.swiftshader.so
@@ -76,7 +77,7 @@ runenable "no SwiftShader HAL on the stick" 1 1 0 0
 : > $G/patched/vulkan.swiftshader.so; MOUNT_RC=1; runenable "bind fails" 1 1 1 0; unset MOUNT_RC
 
 # RADV: used when it is on the stick and amdgpu is bound; GPU_VULKAN forces either; falls back to SwiftShader when RADV cannot be bound
-radvmount() { grep -q "vulkan.radv.so" "$T/mounts" 2>/dev/null && echo radv || { grep -q "vulkan.swiftshader.so" "$T/mounts" 2>/dev/null && echo swiftshader || echo none; }; }
+radvmount() { grep -q "vulkan.radv.so" "$T/mounts" 2>/dev/null && echo radv || { grep -q "vulkan.hasvk.so" "$T/mounts" 2>/dev/null && echo hasvk || { grep -q "vulkan.swiftshader.so" "$T/mounts" 2>/dev/null && echo swiftshader || echo none; }; }; }
 rv() { # name expected GPU_VULKAN
   n=$((n+1)); runenable_quiet; r=$(radvmount)
   if [ "$r" = "$2" ]; then echo "ok   vulkan: $1 -> $r"; else echo "FAIL vulkan: $1: wanted $2, got $r"; cat "$T/log"; fails=$((fails+1)); fi
@@ -93,6 +94,26 @@ GPU_VULKAN=swiftshader; rv "forced SwiftShader" swiftshader
 GPU_VULKAN=radv; rv "forced RADV" radv; unset GPU_VULKAN
 mk "card0:nouveau" "$NV"; SYSFS=$T/sys; rv "other GPU driver, RADV present" swiftshader
 mk "card0:amdgpu" "$AMD"; SYSFS=$T/sys; FAKE_VK_SHA=deadbeef; rv "unknown vulkan.intel.so" none; unset FAKE_VK_SHA
+# hasvk (Mesa, Intel Gen 7.5/8): used when it is on the stick and i915 drives a pre-Gen 9 GPU; GPU_VK tells the CPU-power step who draws
+gv() { # name expected-GPU_VK
+  n=$((n+1)); if [ "${GPU_VK:-none}" = "$2" ]; then echo "ok   GPU_VK: $1 -> $GPU_VK"; else echo "FAIL GPU_VK: $1: wanted $2, got $GPU_VK"; fails=$((fails+1)); fi; }
+mk "card0:i915" "$INTEL_HSW"; SYSFS=$T/sys
+rv "Haswell, no hasvk on the stick" swiftshader; gv "Haswell, SwiftShader" swiftshader
+: > $G/patched/vulkan.hasvk.so
+rv "Haswell + hasvk on the stick" hasvk; gv "Haswell, hasvk" hasvk
+mk "card0:i915" "$INTEL_BDW"; SYSFS=$T/sys; rv "Broadwell + hasvk on the stick" hasvk
+mk "card0:simpledrm" "$INTEL_BDW"; SYSFS=$T/sys; rv "Broadwell, i915 not bound: hasvk needs i915" swiftshader
+mk "card0:i915" "$INTEL"; SYSFS=$T/sys; rv "Gen 9+ Intel forced into software mode, hasvk present" swiftshader
+GPU_VULKAN=hasvk; rv "forced hasvk" hasvk; unset GPU_VULKAN
+mk "card0:i915" "$INTEL_HSW"; SYSFS=$T/sys; GPU_VULKAN=swiftshader; rv "Haswell, forced SwiftShader" swiftshader; unset GPU_VULKAN
+mk "card0:amdgpu" "$AMD"; SYSFS=$T/sys; rv "amdgpu with RADV and hasvk on the stick" radv; gv "amdgpu, RADV" radv
+mk "card0:i915" "$INTEL_HSW"; SYSFS=$T/sys; FAKE_VK_SHA=deadbeef; rv "Haswell, unknown vulkan.intel.so" none; gv "nothing bound" none; unset FAKE_VK_SHA
+rm $G/patched/vulkan.hasvk.so
+# the CPU-power line after the block: performance for software rendering, not when hasvk draws
+sed -n '/^CPUPERF=0$/,/^if .*CPUPERF=1; fi$/p' "$HOOK" > "$T/cpuperf.sh"
+cp() { n=$((n+1)); ( GPU_SW=$2; GPU_VK=$3; CPU_PERFORMANCE=0; . "$T/cpuperf.sh"; [ "$CPUPERF" = "$4" ] ) && echo "ok   CPU power: $1 -> $4" || { echo "FAIL CPU power: $1"; fails=$((fails+1)); }; }
+[ -s "$T/cpuperf.sh" ] || { echo "FAIL: CPUPERF lines not found in hook.sh"; fails=$((fails+1)); }
+cp "SwiftShader" 1 swiftshader 1; cp "hasvk" 1 hasvk 0; cp "RADV (unchanged)" 1 radv 1; cp "Intel Gen 9+" 0 "" 0
 # vendor build.prop rewrite: in software-GPU mode Google's enable_color_pipeline=true must become false (drm_hwcomposer rejects every amdgpu plane otherwise)
 sed -n '/^DROP=/,/^} > \/tmp\/vendor.build.prop/p' "$HOOK" | sed "s#/new/vendor/build.prop#$T/vendor.build.prop#g; s#/tmp/vendor.build.prop#$T/out.prop#g; s#^} > .*#}#" > "$T/prop.sh"
 bp() { # name GPU_SW expected(enable_color_pipeline in the result)

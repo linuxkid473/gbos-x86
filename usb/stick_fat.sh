@@ -175,42 +175,62 @@ gbos_fat_remount_ro() { # DEV MP
 # the remount can only fail (EBUSY), sysrq u is not safe with a loop writing, and the volume stayed dirty: Windows ran its disk check at
 # every start after a gbOS86 session (HANDOFF.md 2026-12-02). Such a loop writes only inside its file, which is fully allocated and keeps
 # its size (FAT has no holes), so it changes no FAT entry or cluster chain, at most the file's dates in its directory entry. So when no
-# process writes to the volume (init has stopped every service by now, the kmsg copier is stopped): report first (the report's own
-# append changes the FAT), sync, then clear the flag through the block device with the volume still read-write. The kernel writes the
-# state byte only at mount, remount and unmount, and reboot() does none of them, so it stays clear. No remount is tried: it cannot
-# work, and its retries would outlast init's way to reboot().
-gbos_fat_keep_loops() { # MP REPORT BLK CLEAR LOOPS
+# process writes to the volume (init has stopped every service by now, the kmsg copier is stopped): sync, clear the flag through the block
+# device with the volume still read-write, and only then write the report. The kernel writes the state byte only at mount, remount and
+# unmount, and reboot() does none of them, so it stays clear. No remount is tried: it cannot work, and its retries would outlast init's
+# way to reboot(). Clear first: init calls reboot() ~150 ms after its "sync() before umount" line (NVMe boot 40: marker 251.370 s,
+# apexes unmounted at 251.416 s, then only sync() and a 100 ms sleep), and every close of a file on the volume sleeps 100 ms ("flush").
+# Boots 37, 38 and 40 wrote the report first and never reached the clear (HANDOFF.md 2026-12-05). The report is appended only while it
+# stays inside the cluster the file already ends in (gbos_fat_fits): no FAT entry changes after the clear, and a reboot() in the middle
+# can only leave the file shorter. STATUS: the shutdown step's status lines, built in RAM before the copier was stopped.
+gbos_fat_keep_loops() { # MP REPORT BLK CLEAR LOOPS [STATUS]
   _kl=$(echo "$5" | $GBOS_FAT_BB awk '{ printf "%s%s (%s)", s, $1, $2; s = ", " }')
   _kw=$(echo "$5" | $GBOS_FAT_BB tr '\n' ' '); _kw=${_kw% }
   if [ "$4" != 1 ]; then
-    echo "no read-only remount: $_kl is in use; the dirty flag stays set (the boot check did not allow clearing it)" >> "$2"
+    { [ -z "${6:-}" ] || echo "$6"
+      echo "no read-only remount: $_kl is in use; the dirty flag stays set (the boot check did not allow clearing it)"; } >> "$2"
     echo "<5>gbos-fat: $1 stays read-write and dirty (in use: $_kw; the boot check did not allow clearing the flag)" >&4
     return 1
   fi
-  echo "no read-only remount: $_kl is in use and nothing else writes: synced, dirty flag cleared, $1 stays read-write" >> "$2"
   $GBOS_FAT_BB sync -f "$1" 2>"$GBOS_FAT_NULL"
   if gbos_fat_clear_dirty "$3"; then
+    _kr=0; _kt="synced, dirty flag cleared, $1 stays read-write"
     echo "<5>gbos-fat: $1 is clean but read-write (in use: $_kw): synced, dirty flag cleared" >&4
   else
-    echo "clearing the dirty flag through $3 FAILED" >> "$2"
+    _kr=1; _kt="synced; clearing the dirty flag through $3 FAILED"
     echo "<3>gbos-fat: $1 stays dirty: clearing the flag through $3 FAILED (in use: $_kw)" >&4
-    return 1
   fi
+  _kt=$([ -z "${6:-}" ] || echo "$6"; echo "no read-only remount: $_kl is in use and nothing else writes: $_kt")
+  if gbos_fat_fits "$2" "$3" $((${#_kt} + 1)); then echo "$_kt" >> "$2" 2>"$GBOS_FAT_NULL"
+  else echo "<4>gbos-fat: report not written to $2: it would need a new cluster after the flag was cleared" >&4; fi
+  return $_kr
+}
+
+# Would appending BYTES to FILE stay inside the cluster its last byte is in (no new cluster, no FAT change)? BLK gives the cluster size.
+gbos_fat_fits() { # FILE BLK BYTES
+  _zs=$($GBOS_FAT_BB stat -c %s "$1" 2>"$GBOS_FAT_NULL") || return 1
+  _zl=$(gbos_fat_byte "$2" 11); _zh=$(gbos_fat_byte "$2" 12); _zc=$(gbos_fat_byte "$2" 13)
+  case "$_zs.$_zl.$_zh.$_zc" in *[!0-9.]*|.*|*..*|*.) return 1;; esac
+  _zk=$(( (_zl + 256 * _zh) * _zc )); [ "$_zs" -gt 0 ] && [ "$_zk" -gt 0 ] || return 1
+  [ $(( (_zs + $3 - 1) / _zk )) = $(( (_zs - 1) / _zk )) ]
 }
 
 # Make the volume read-only and clean. DEV is only passed to mount; BLK is the block device to clear the flag through (DEV in stage0,
 # $GBOS_FAT_RT/blk after switch_root). On failure, the reason and what was still writing go to REPORT (the volume is still writable then).
-gbos_fat_finish() { # DEV MP REPORT PROC SYS BLK NODEDIR CLEAR(0|1)
+# STATUS (the shutdown step's status lines) goes to REPORT before the remount, or after the clear when an in-use loop rules it out.
+gbos_fat_finish() { # DEV MP REPORT PROC SYS BLK NODEDIR CLEAR(0|1) [STATUS]
+  _fs=${9:-}
   _ff=$(gbos_fat_detach_loops "$2" "$5" "$7")
   [ -n "$_ff" ] && echo "<5>gbos-fat: $_ff" >&4
   _fl=$(gbos_fat_rw_loops "$2" "$5")   # left after the detach: in use (their detach only set autoclear)
   if [ -n "$_fl" ]; then
-    _fn=0   # the kmsg copier was just killed: its files close when it exits, a few ms later
+    _fn=0   # the kmsg copier was just killed: its files close when it exits, a few ms later (short steps: reboot() is near)
     while gbos_fat_writers "$2" "$4" "$5" | $GBOS_FAT_BB grep -q '^  open for writing: '; do
-      _fn=$((_fn + 1)); [ $_fn -lt 10 ] || break; $GBOS_FAT_BB sleep 0.05
+      _fn=$((_fn + 1)); [ $_fn -lt 50 ] || break; $GBOS_FAT_BB sleep 0.01
     done
-    [ $_fn -lt 10 ] && { gbos_fat_keep_loops "$2" "$3" "$6" "$8" "$_fl"; return; }
+    [ $_fn -lt 50 ] && { gbos_fat_keep_loops "$2" "$3" "$6" "$8" "$_fl" "$_fs"; return; }
   fi
+  [ -z "$_fs" ] || echo "$_fs" >> "$3" 2>"$GBOS_FAT_NULL"   # still writable: before the remount
   _fz=
   if gbos_fat_remount_ro "$1" "$2"; then
     _fz="remount"
@@ -310,7 +330,7 @@ gbos_fat_kmsg_fat_events() { # KMSG_LOG
 }
 
 # The watcher's "gbos-fat: shutdown:" line near the end of a kmsg.log: "LINE|RECORDS_AFTER_IT|LAST_RECORD_S". The copier keeps copying
-# for ~50 ms after that line (boot-4: 72 apexd records, 13 KB), so it is not in the last 8 KB: search the last 256 KB.
+# for ~20 ms after that line (50 ms before 2026-12-05; boot-4: 72 apexd records, 13 KB), so it is not in the last 8 KB: search the last 256 KB.
 gbos_fat_kmsg_shutdown_line() { # KMSG_LOG
   tail -c 262144 "$1" 2>/dev/null | tr -d '\0' | awk -F, '
     /;gbos-fat: shutdown: / { s = $0; sub(/^[^;]*;/, "", s); n = 0; t = ""; next }
@@ -355,7 +375,7 @@ gbos_fat_prev_shutdown() { # LOGDIR WAS_DIRTY(0|1) [WHY_NOT_READ]
   fi
   if [ -n "$_pkl" ]; then
     echo "  end of its kmsg.log: $_pkl"
-    [ "${_pkn:-0}" -gt 0 ] && echo "  ($_pkn more kernel records were copied after it, the last at $_pkt s: the copier stops 50 ms after that line)"
+    [ "${_pkn:-0}" -gt 0 ] && echo "  ($_pkn more kernel records were copied after it, the last at $_pkt s: the copier stops 20 ms after that line)"
   fi
   [ -n "$_pmd" ] && echo "  its kmsg.log: the kernel found the volume dirty when that boot mounted it ($_pmd s)"
   if [ -n "$_pro" ]; then
@@ -365,6 +385,8 @@ gbos_fat_prev_shutdown() { # LOGDIR WAS_DIRTY(0|1) [WHY_NOT_READ]
   if [ "$2" = 0 ] && grep -q '^no read-only remount: .* in use and nothing else writes: synced, dirty flag cleared' "$_pd/fat-shutdown.txt" 2>/dev/null \
      && ! grep -q 'FAILED' "$_pd/fat-shutdown.txt"; then
     echo "=> it left the volume clean but read-write (an in-use loop: no remount possible); synced first"
+  elif [ "$2" = 0 ] && [ -f "$_pd/fat-shutdown.txt" ] && ! grep -q '^shutdown step at ' "$_pd/fat-shutdown.txt" 2>/dev/null; then
+    echo "=> it left the volume clean; its shutdown report did not reach the disk (written after the flag clear: cut off by reboot(), or it needed a new cluster)"
   elif [ "$2" = 0 ]; then echo "=> it left the volume read-only and clean"
   elif [ -f "$_pd/fat-shutdown.txt" ] && grep -q 'FAILED' "$_pd/fat-shutdown.txt"; then echo "=> its shutdown step failed (lines above)"
   elif [ "$_pcl" = no ] && [ $_pmdirty = 1 ]; then
@@ -495,13 +517,14 @@ gbos_fat_shutdown() { # KMSG_SECONDS DEV MP LOGDIR CLEAR [COPIER_SUBSHELL COPIER
   _sc=$5; _sx=; [ "$(gbos_fat_sb_state "$3" "$GBOS_FAT_RT/proc")" = ro ] && { _sc=0; _sx="; $3 is ALREADY read-only (a FAT error earlier this boot?)"; }
   echo "<5>gbos-fat: shutdown: init reached its unmount step at $1 s; stopping the kmsg copier, remounting $3 read-only$([ "$_sc" = 1 ] && echo ' and clearing the dirty flag' || echo ', leaving the dirty flag as it is')$_sx (end of this log)" >&4
   [ -n "${GBOS_FAT_SYNC_PID:-}" ] && kill -KILL "$GBOS_FAT_SYNC_PID" 2>/dev/null   # KILL: it inherits the watcher's ignored TERM
-  # Written while the volume is still writable, so the next boot sees how this boot ended: whether kmsg.log still grew, the copier ran,
-  # and what held the volume open. No line after it but a FAILED one means the remount worked.
-  { echo "shutdown step at $1 s: $(gbos_fat_status "$3" "$4" "$7" "$GBOS_FAT_RT/proc")"; gbos_fat_writers "$3" "$GBOS_FAT_RT/proc" "$GBOS_FAT_RT/sys"
-  } >> "$4/fat-shutdown.txt" 2>"$GBOS_FAT_NULL"
-  $GBOS_FAT_BB sleep 0.05
+  # The status lines (whether kmsg.log still grew, the copier ran, what held the volume open), so the next boot sees how this boot ended.
+  # Built in RAM now and written by gbos_fat_finish while the volume is still writable: before the remount, or after the flag clear when
+  # an in-use loop rules the remount out. Writing them here cost a 100 ms close before the clear, and init's reboot() came first (NVMe
+  # boots 37, 38, 40). No line after them but a FAILED one means the remount worked.
+  _ss=$(echo "shutdown step at $1 s: $(gbos_fat_status "$3" "$4" "$7" "$GBOS_FAT_RT/proc")"; gbos_fat_writers "$3" "$GBOS_FAT_RT/proc" "$GBOS_FAT_RT/sys")
+  $GBOS_FAT_BB sleep 0.02   # the copier copies the line above into kmsg.log (it keeps up live: boot 40 copied 120 records in 46 ms)
   gbos_fat_stop_copier "$6" "$7"
-  gbos_fat_finish "$2" "$3" "$4/fat-shutdown.txt" "$GBOS_FAT_RT/proc" "$GBOS_FAT_RT/sys" "$GBOS_FAT_RT/blk" "$GBOS_FAT_RT" "$_sc"
+  gbos_fat_finish "$2" "$3" "$4/fat-shutdown.txt" "$GBOS_FAT_RT/proc" "$GBOS_FAT_RT/sys" "$GBOS_FAT_RT/blk" "$GBOS_FAT_RT" "$_sc" "$_ss"
 }
 
 # Every SECONDS s, syncfs(2) the volume: the directory entries and FAT sectors of files written since the last sync. Without it they

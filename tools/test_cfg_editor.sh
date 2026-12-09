@@ -208,7 +208,7 @@ fi
 fixture; rm "$G/gbos.cfg.default"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg.default"; cp "$ROOT/usb/gbos.cfg" "$G/gbos.cfg"
 SU cfg-read --gbos "$G" > "$T/real" 2>&1
 : > "$T/chg"; W > "$T/w" 2>&1
-check "usb/gbos.cfg: 16 tagged options, no skipped blocks" "[ \"\$(grep -c '^#@option ' '$T/real')\" = 16 ] && ! grep -q '^skipped' '$T/real'"
+check "usb/gbos.cfg: 18 tagged options, no skipped blocks" "[ \"\$(grep -c '^#@option ' '$T/real')\" = 18 ] && ! grep -q '^skipped' '$T/real'"
 check "usb/gbos.cfg: APPCAST_DEBUG is a tagged option" "grep -q '^#@option APPCAST_DEBUG$' '$T/real'"
 _all=1
 for _k in $(sed -n 's/^#@option //p' "$T/real"); do

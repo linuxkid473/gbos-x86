@@ -244,21 +244,33 @@ want_radv() { [ -n "$RADV_SHA" ] && [ "${GBOS_RADV:-1}" != 0 ] && [ ! -f usb/pat
 have_ksu() { [ -f usb/ksu/manager.apk ] && [ -f usb/ksu/ksud ]; }
 have_parts() {
   [ -f build/super.img ] && [ -f build/super.layout ] && return 0
-  for p in $PARTS; do [ -s lapis/parts/$p.img ] || return 1; done
+  # sizes against lapis/parts.sha256 (cheap): partitions of another Google build (an older checkout) are extracted again
+  for p in $PARTS; do
+    [ -s lapis/parts/$p.img ] || return 1
+    [ "$(wc -c < lapis/parts/$p.img | tr -d ' ')" = "$(awk -v f="$p.img" '$3 == f { print $2 }' lapis/parts.sha256)" ] || return 1
+  done
 }
-fetch() { # url dest sha
+fetch() { # url dest sha  (sha "parts-checked": no file checksum; only for recovery.zip, whose partitions are checked after extraction)
   mkdir -p "$(dirname "$2")"
+  case "$3" in parts-checked) ;; *[!0-9a-f]*|'') die "internal: no sha256 for $1";; esac
   # Already on disk and verified (an earlier run, or a hand-run curl after a dropped connection): don't download again.
-  if [ -s "$2" ] && [ "$(sha "$2")" = "$3" ]; then
+  if [ "$3" != parts-checked ] && [ -s "$2" ] && [ "$(sha "$2")" = "$3" ]; then
     say "    $2 already here (sha256 ok, not downloaded again)"
     return 0
+  fi
+  if [ "$3" = parts-checked ] && [ -s "$2" ]; then
+    _len=$(curl -sIL --max-time 30 "$1" | tr -d '\r' | awk 'tolower($1) == "content-length:" { l = $2 } END { print l }')
+    if [ -n "$_len" ] && [ "$(wc -c < "$2" | tr -d ' ')" = "$_len" ]; then
+      say "    $2 already here (complete; its partitions are checked after extraction)"
+      return 0
+    fi
   fi
   # --http1.1: mobile/hotspot links drop HTTP/2 streams mid-transfer (curl 92, "stream was not closed cleanly").
   # --retry-all-errors: also retry the resets and partial-transfer errors, not just the 5xx family.
   # A failed download keeps the partial file, so re-running resumes instead of starting over.
   curl -fL --http1.1 --retry 8 --retry-all-errors --retry-delay 5 -C - -o "$2" "$1" \
     || die "download failed: $1 (partial $2 kept: run again to resume)"
-  [ "$(sha "$2")" = "$3" ] || { rm -f "$2"; die "checksum mismatch for $1 (file deleted, run again)"; }
+  [ "$3" = parts-checked ] || [ "$(sha "$2")" = "$3" ] || { rm -f "$2"; die "checksum mismatch for $1 (file deleted, run again)"; }
 }
 
 for c in python3 curl tar xz; do command -v $c >/dev/null 2>&1 || die "missing '$c'"; done
@@ -320,8 +332,17 @@ if [ -n "$NEED" ] && [ $YES = 0 ]; then printf '\nContinue? [y/N] '; read -r a; 
 
 if ! have_parts; then
   say "1/4 Google's OS image"
-  fetch "$GOOGLE" lapis/recovery.zip "$(cut -d' ' -f1 lapis/recovery.zip.sha256)"
-  python3 tools/fetch_google_parts.py lapis/recovery.zip lapis/parts $PARTS
+  # What is checked is each extracted partition, against lapis/parts.sha256 (tools/pin_parts.sh, made when porting; a build ported
+  # from Google's delta OTA has no recovery.zip checksum). lapis/recovery.zip.sha256, when it holds one, is checked as well.
+  grep -q "^# Google build $BUILD_ID:" lapis/parts.sha256 2>/dev/null || die "lapis/parts.sha256 is not for Google build $BUILD_ID (tools/pin_parts.sh, porting.md)"
+  ZSHA=$(cut -d' ' -f1 lapis/recovery.zip.sha256 2>/dev/null | grep -E '^[0-9a-f]{64}$' || true)
+  fetch "$GOOGLE" lapis/recovery.zip "${ZSHA:-parts-checked}"
+  rm -rf lapis/parts
+  python3 tools/fetch_google_parts.py lapis/recovery.zip lapis/parts $PARTS || die "extracting the partitions from lapis/recovery.zip failed"
+  if ! sh tools/pin_parts.sh lapis/parts --check; then
+    rm -rf lapis/parts; rm -f lapis/recovery.zip
+    die "Google's recovery image does not hold the partitions this version of gbOS86 was made for (lapis/parts.sha256): deleted it; run again, and report it if it happens again"
+  fi
   [ "${KEEP_ZIP:-0}" = 1 ] || rm -f lapis/recovery.zip
 else say "1/4 Google's OS image: already extracted"; fi
 

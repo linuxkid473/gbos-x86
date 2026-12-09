@@ -97,7 +97,8 @@ def main():
     file_hits = defaultdict(dict)
     instr_total = 0
     failed = []
-    with ProcessPoolExecutor(max_workers=os.cpu_count()) as ex:
+    # ISA_JOBS=N: fewer workers (each objdump of a big library takes ~1 GB; 8 at once broke the pool on a 7 GB WSL)
+    with ProcessPoolExecutor(max_workers=int(os.environ.get('ISA_JOBS') or 0) or os.cpu_count()) as ex:
         for path, counts, n in ex.map(scan, files, chunksize=4):
             if counts is None:
                 failed.append(os.path.relpath(path, root))

@@ -3,6 +3,7 @@
 # Configured for PC hardware running gbOS86
 #   optimize.sh               gbos_optimize (gbos.rc), once after boot_completed
 #   optimize.sh cpu MODE      only gbos_cpu_power MODE (gbos.rc runs "cpu balanced" at boot_completed)
+#   optimize.sh touchpad      only gbos_touchpad_defaults (gbos.rc, when user 10's storage is unlocked)
 
 # --- cpu power (tested by tools/test_power.sh) ---
 # hook.sh puts every CPU at governor/EPP "performance" while Android boots, and gbos.rc kept the first four CPUs there for the
@@ -51,6 +52,27 @@ $(cat "$_p/scaling_driver" 2>/dev/null) $(cat "$_p/scaling_governor" 2>/dev/null
     echo "gbos-cpu: $1: $_n cpufreq policies: ${_all:-none}" > "${KMSG:-/dev/kmsg}" 2>/dev/null
 }
 # --- end cpu power ---
+# --- touchpad defaults (tested by tools/test_touchpad_defaults.sh) ---
+# Two touchpad settings Android leaves off are what laptop users expect: tap dragging (tap, then tap and hold to drag) and a
+# click in the bottom-right corner as a right click. Turned on for every user, only while the setting was never set ("null"),
+# so a choice made in Settings > Touchpad always stays. Idea from Project Churro (features/touchpad-generic); our own code.
+# TOUCHPAD_DEFAULTS=0 in gbos.cfg (hook.sh: ro.gbos.touchpad_defaults=0) leaves Google's defaults. KMSG= is only for tests.
+gbos_touchpad_defaults() {
+    [ "$(getprop ro.gbos.touchpad_defaults)" = 0 ] && return 0
+    _set=
+    for _u in $(pm list users 2>/dev/null | sed -n 's/.*UserInfo{\([0-9]*\):.*/\1/p'); do
+        for _k in touchpad_tap_dragging touchpad_right_click_zone; do
+            [ "$(settings get --user "$_u" system "$_k" 2>/dev/null)" = null ] || continue
+            settings put --user "$_u" system "$_k" 1 2>/dev/null && _set="$_set $_u:$_k"
+        done
+    done
+    echo "gbos-touchpad: defaults set:${_set:- none (already set)}" > "${KMSG:-/dev/kmsg}" 2>/dev/null
+}
+# --- end touchpad defaults ---
+if [ "$1" = touchpad ]; then
+    gbos_touchpad_defaults
+    exit 0
+fi
 if [ "$1" = cpu ]; then
     gbos_cpu_power "${2:-balanced}"
     exit 0
@@ -67,6 +89,7 @@ if [ "$(getprop ro.gbos.cpu_performance)" = 1 ]; then
 else
     gbos_cpu_power guard
 fi
+gbos_touchpad_defaults
 
 # ==============================================================================
 # 1. LOGGING

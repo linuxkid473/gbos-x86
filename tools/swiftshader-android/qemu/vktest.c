@@ -53,6 +53,11 @@ int main(int argc, char **argv) {
 
   uint32_t np = 0;
   CHECK(vkEnumeratePhysicalDevices(inst, &np, NULL));
+  if (getenv("VKTEST_LOAD_ONLY")) {
+    // a GPU driver in a VM without its GPU: it must load in Google's userspace, create an instance and enumerate (zero) devices
+    printf("physical devices: %u\nVKTEST_LOAD_PASS\n", np);
+    return 0;
+  }
   NEED(np == 1, "expected exactly one physical device");
   VkPhysicalDevice pd; np = 1;
   CHECK(vkEnumeratePhysicalDevices(inst, &np, &pd));

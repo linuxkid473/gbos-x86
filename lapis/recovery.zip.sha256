@@ -1,1 +1,1 @@
-2be54022b446ea91298e8c7a4837e3259fb2fb400eceae6a58a9354d2c43e881  recovery.zip
+none  recovery.zip  (17068098 was ported from Google's delta OTA: build.sh checks each extracted partition against lapis/parts.sha256; a sha256 here is checked as well)

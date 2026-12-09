@@ -1,18 +1,38 @@
 # Porting gbOS86 to a new Google build
 
-Google's lapis build is pinned in [`lapis/BUILD`](lapis/BUILD) (currently `16833189`, `CL3B.260622.286.R2`). A new build changes the
+Google's lapis build is pinned in [`lapis/BUILD`](lapis/BUILD) (currently `17068098`, `CL3B.260622.301.R2`, made from Google's delta OTA before its recovery image was published). A new build changes the
 files our patches were made from. This page is the whole procedure; the tools do the mechanical parts and say what a person
 has to look at.
 
 ```sh
 tools/check_new_build.sh            # is there a newer lapis build? (also: tools/check_new_build.sh <build id you heard about>)
-# edit lapis/BUILD (BUILD_ID, VERSION, URL) and lapis/recovery.zip.sha256, then:
-rm -rf lapis/parts && ./build.sh --dry-run   # build.sh downloads the new recovery.zip and fills lapis/parts (6 partitions)
+# edit lapis/BUILD (BUILD_ID, VERSION, URL); lapis/recovery.zip.sha256 is optional (see below), then:
+rm -rf lapis/parts && python3 tools/fetch_google_parts.py recovery.zip lapis/parts   # or the delta, below
+tools/pin_parts.sh                  # lapis/parts.sha256: the partitions build.sh accepts (port_build.sh --write also does it)
 tools/port_build.sh --isa           # DRY RUN: re-patch, check anchors, scan for unsupported instructions. Touches nothing.
-tools/port_build.sh --write --product   # when it says 0 FAIL: writes usb/patched/*, usb/libkm_compat.so, usb/system_ext_manifest.xml, usb/patched/MANIFEST
+tools/port_build.sh --write --product   # when it says 0 FAIL: writes usb/patched/*, usb/libkm_compat.so, usb/system_ext_manifest.xml, usb/patched/MANIFEST, lapis/parts.sha256
 sh tools/test_port_scripts.sh       # the boot scripts' patch logic under the stick's busybox: PORT_SCRIPTS_PASS
 tools/deploy_stick.sh               # then boot the stick, choose 1 (Update), read stage0-dmesg.txt (below)
 ```
+
+**Faster: Google's delta update instead of the recovery image.** A Googlebook gets new builds as OTA packages; the same
+packages work here, and Google's update server offers a build before its recovery image is published:
+
+```sh
+tools/ota_check.py --partitions     # what Google offers lapis/parts' build: delta or full, size, target build, partition hashes
+tools/ota_apply.py                  # downloads that package (16833189 -> 17068098: 120 MB), writes lapis/parts-<new build>
+tools/port_build.sh lapis/parts-17068098 --isa   # dry run on the new set, as above
+```
+
+`ota_apply.py` checks every source partition's sha256 against the one the delta was made from before it writes anything, and
+every result against the payload's own hash. The patching is AOSP's `ota_extractor` (update_engine code) from a pinned AOSP
+CI `otatools.zip` (~520 MB once, cached in `build/ota/`), run in the gbos-erofs container with no network. `ota_check.py`
+sends only the build fingerprint, build time and device name (no IMEI, MAC or serial; `tools/test_ota_tools.py` checks
+that). `./build.sh` needs no checksum of the recovery image: it checks every partition it extracts against
+`lapis/parts.sha256` (sizes and sha256 of the six partitions, `tools/pin_parts.sh`), which a delta-made `lapis/parts` gives as
+well as the full image. A sha256 in `lapis/recovery.zip.sha256` is checked too when one is there. The image itself must be on
+dl.google.com before `./build.sh` can make a stick (Google published 17068098's hours after its delta); laptops with the Updater
+take Google's delta and need only the signed delta list (`tools/google_delta_feed.py`).
 
 `PORT_KEEP=1 tools/port_build.sh ...` keeps the unpacked build in a docker volume (`gbos-port-work`), so re-runs skip the unpacking.
 `docker volume rm gbos-port-work` forgets it.
@@ -25,7 +45,8 @@ and the scripts on the stick read [`usb/patched/MANIFEST`](usb/patched/MANIFEST)
 | Substitution | Tool | How it finds the site | If it finds nothing |
 |---|---|---|---|
 | `libz.so` (system, vendor): `adler32_z` never calls its AVX-VNNI helper | `tools/patch_libz_adler.py` | the `cmp $0x40,%rdx; jae` gate, `cmpl $0,x86_cpu_enable_simd; je; call` and the scalar entry bytes | exit 3; read the new `adler32_z` in `objdump -d` and adjust `GATE` |
-| `libcrypto.so` (system, vendor, every APEX copy of the Conscrypt hash): SHA-NI block functions jump to the scalar ones | `tools/sha_redirect.py` | every `sha*` instruction, back to the function prologue, and the scalar sibling's prologue | exit 3 with `UNMATCHED`; add the new prologue to `FAMILIES` |
+| `libcrypto.so` (system, vendor, every APEX copy): our source-built BoringSSL `usb/patched/libcrypto.so`, one file for all | `tools/boringssl_replace.py` | `tools/boringssl-android/compare_exports.py`: every Google export present with the same type/size, same NEEDED and SONAME | falls back to `tools/sha_redirect.py` (WARN). For a new Google build, rebuild with `BORINGSSL_COMMIT=` set to the upstream commit whose exports match (`git log -S<new symbol>` in boringssl.googlesource.com), run `qemu_test.py`, copy `build/boringssl/libcrypto.so` to `usb/patched/` |
+| (fallback) `libcrypto.so`: SHA-NI block functions jump to the scalar ones | `tools/sha_redirect.py` | every `sha*` instruction, back to the function prologue, and the scalar sibling's prologue | exit 3 with `UNMATCHED`; add the new prologue to `FAMILIES` |
 | `libkm_compat.so`: software KeyMint for every security level | `tools/patch_km_compat.py` | the exported `KeystoreCompatService::getKeyMintDevice` symbol, the first `mov %edx,%reg` in its prologue becomes `xor reg,reg` | exit 3; disassemble `getKeyMintDevice`, the level is argument 2 (`edx`) |
 | `system_ext_manifest.xml`: VINTF without the Trusty KeyMint/RKP/SecureClock `<hal>`s | `port_build.py` | removes those three blocks from Google's own manifest, so it is always in sync with the build | WARN names the HAL that is no longer declared |
 
@@ -54,8 +75,9 @@ hook: PATCH-STATUS 4 applied, 1 not applied
 * `FAIL isa ...: NOT emulated`: the build uses an instruction family the kernel emulator lacks (AVX-512, AMX, ...). It needs an
   emulator addition (`kernel/isa_emu_patch/`, kernel rebuild) or a CPU-feature gate, as for the existing ones. Instructions listed
   `OK ... emulated` need nothing.
-* `INFO other APEX libcrypto ...`: libcrypto copies that contain SHA-NI but are not patched today (builds 16452207, 16658739, 16693588 and 16833189: the
-  clearkey, crosfp and StrongBox APEXes). They are rarely used here; to patch one, add an `apex` target to `port_build.py`.
+* `OK other APEX libcrypto ... replaced by our BoringSSL too`: APEX copies with another hash (clearkey, crosfp, StrongBox) whose
+  exports also match get their own `apex` line pointing at the same `patched/libcrypto.so`. `INFO other APEX libcrypto` means one
+  did not match and stays Google's.
 
 ## What no tool can check (needs the laptop)
 
@@ -71,7 +93,7 @@ Data carries over to a newer build; going back to an older one needs a data wipe
 
 ## After a successful port
 
-* Commit `usb/patched/`, `usb/libkm_compat.so`, `usb/system_ext_manifest.xml`, `lapis/BUILD`, `lapis/recovery.zip.sha256`.
+* Commit `usb/patched/`, `usb/libkm_compat.so`, `usb/system_ext_manifest.xml`, `lapis/BUILD`, `lapis/parts.sha256` (and `lapis/recovery.zip.sha256` when known).
 * Add a dated line to `HANDOFF.md` (build id, what the tool reported, what the laptop showed).
 * To ship the port to installed laptops without the stick: push the port commit, then `tools/publish_system_update.sh --key KEY.pem --tree <stick's gbos/>`
   (the laptops' app finds it on GitHub; the new `super.img` comes from the stick or, with the app's experimental setting, from Google's own
