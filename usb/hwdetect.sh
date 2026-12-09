@@ -202,6 +202,33 @@ gbos_sdw_link_opts() {
   log "hwdetect: soundwire_intel sdw_link_skip_mask=4 (Latitude 7320 Detachable: link 2 has no codec)" >&2
 }
 
+# Synaptics InterTouch (PS/2 touchpad handed over to RMI4 over SMBus). ThinkPad X1 Extreme Gen 2 (LENOVO 20QV, Synaptics
+# fw 10.32, board id 3512, kernel #68, HANDOFF.md 2026-12-09): psmouse finds the touchpad at 1.4 s, "SMbus companion is not
+# ready yet", so it stays PS/2; coldplug then loads i2c_i801 (~42 s), psmouse re-probes and hands the touchpad to rmi_smbus,
+# whose probe Oopses (invalid opcode in rmi_read_register_desc from rmi_f12_probe) and, with panic=0, hangs the boot on a
+# black screen. psmouse is built in, so modprobe.d cannot set its options: write the parameter (0644) in sysfs before
+# coldplug, and the re-probe keeps the touchpad and TrackPoint on PS/2 (pointing, tap, two-finger scroll). The value comes
+# from MODOPTS="psmouse.synaptics_intertouch=N" on any laptop (MODOPTS wins), else 0 on the X1 Extreme Gen 2 only.
+gbos_synaptics_intertouch() {
+  sys=${GBOS_SYSFS_ROOT:-/sys}
+  _si_p=$sys/module/psmouse/parameters/synaptics_intertouch
+  _si_v=; _si_why=
+  for _si_o in $MODOPTS; do
+    case "$_si_o" in psmouse.synaptics_intertouch=*) _si_v=${_si_o#*=}; _si_why="from MODOPTS" ;; esac
+  done
+  if [ -z "$_si_why" ]; then
+    [ "$(cat "$sys/class/dmi/id/sys_vendor" 2>/dev/null)" = "LENOVO" ] || return 0
+    [ "$(cat "$sys/class/dmi/id/product_version" 2>/dev/null)" = "ThinkPad X1 Extreme 2nd" ] || return 0
+    _si_v=0; _si_why="ThinkPad X1 Extreme Gen 2: rmi_smbus Oopses on its touchpad"
+  fi
+  [ -f "$_si_p" ] || { log "hwdetect: psmouse synaptics_intertouch=$_si_v wanted ($_si_why) but psmouse has no such parameter"; return 0; }
+  if echo "$_si_v" > "$_si_p" 2>/dev/null; then
+    log "hwdetect: psmouse synaptics_intertouch=$_si_v ($_si_why)"
+  else
+    log "hwdetect: psmouse synaptics_intertouch=$_si_v ($_si_why) could not be written"
+  fi
+}
+
 # MODOPTS="module.param=value ..." (gbos.cfg): configure module parameters generically via /etc/modprobe.d/
 # and /etc/modprobe.conf so that when modalias coldplug loads a driver for a detected device, the parameters
 # are applied naturally without hardcoding drivers or loading modules for hardware not present.
@@ -876,6 +903,7 @@ gbos_hwdetect() {
   [ -f $G/gbos.cfg ] && [ "$HWDETECT" = 0 ] && { log "hwdetect: disabled (HWDETECT=0)"; return 0; }
   [ -d $G/firmware ] && echo -n $G/firmware > $GBOS_FWPATH
   if gbos_modules_mount && gbos_modopts; then
+    gbos_synaptics_intertouch
     gbos_load_soundwire_codecs "before coldplug"
     if gbos_coldplug; then gbos_preload_usb_net; gbos_wait_devices ${1:-15}; gbos_modcache_save; fi
   fi
