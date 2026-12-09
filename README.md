@@ -401,6 +401,7 @@ When installing onto a drive with existing operating systems (Windows or Linux),
 
 - **If gbOS is already installed:**
   The installer offers **1) Update** (keeps your apps and data, updates system files and kernel), **2) Reinstall** (clean wipe), or **3) Only save logs**.
+  On an install with an 8 GiB system partition (before December 2026), Update offers to grow it to 12 GiB (type `GROW`; the data partition gives the room, apps and data stay), so the Updater app can install new Google builds.
 
 During installation, live progress bars indicate system image and driver/firmware copying, followed by fast sha256 verification.
 
