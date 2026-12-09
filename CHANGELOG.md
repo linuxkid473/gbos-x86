@@ -6,6 +6,15 @@ A line that starts with `#` is switched off. Remove the `#` to switch it on.
 
 ---
 
+## ThinkPad X1 Extreme Gen 2: no more black screen, touchpad works
+
+**What was wrong:** about 45 seconds into the boot, the touchpad driver crashed and the laptop stopped on a black screen.
+gbOS86 now keeps this laptop's touchpad and TrackPoint in their simpler PS/2 mode, which works: pointing, tapping and
+two-finger scrolling. Tested live from the stick.
+
+**On other laptops:** if a Synaptics touchpad stops working or the boot hangs right after the touchpad is detected, add
+`psmouse.synaptics_intertouch=0` to the `MODOPTS="..."` line in `gbos/gbos.cfg`.
+
 ## Open thermal HAL is now the default (not tested on hardware yet)
 
 **What it is:** Google's temperature service for Android is written for Google's own laptop. On other laptops it
