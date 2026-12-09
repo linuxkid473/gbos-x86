@@ -22,6 +22,22 @@ If both ways fail, the Updater's error now says why each one failed.
 
 ---
 
+## Update (menu 1) grows an 8 GiB system partition to 12 GiB
+
+**Who needs it:** gbOS86 installed on the laptop's disk before December 2026 has an 8 GiB system partition
+(GBOSSYS). The Updater app needs 12 GiB to install a new Google build, so on those laptops it stops with "not enough
+space". New installs already get 12 GiB.
+
+**What it does:** boot a stick made today and choose **1) Update**. When the system partition is smaller than 12 GiB it
+explains this and asks you to type `GROW`. Android's data partition then gives 12 GiB from its end (your apps, accounts
+and settings stay), a new 12 GiB system partition is made there, every file is copied and checked, and the old one is
+removed. It takes about 5 to 15 minutes; keep the charger plugged in (it refuses to start on battery). If the power goes
+out, booting the stick again finishes the job. On a laptop that also has Windows, the old 8 GiB become unallocated space
+right after Windows' C: drive, and Windows Disk Management can add them to C:. Anything other than `GROW` updates as
+before without growing; `GROW_GBOSSYS=0` in `gbos/gbos.cfg` never asks. The data partition needs 16 GiB free.
+
+---
+
 ## Open thermal HAL is now the default (not tested on hardware yet)
 
 **What it is:** Google's temperature service for Android is written for Google's own laptop. On other laptops it
