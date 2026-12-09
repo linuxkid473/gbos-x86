@@ -366,6 +366,12 @@ if [ "${ACTION:-install}" = update ]; then
   if [ $SHARED_EFI = 1 ]; then
     rm -f /mnt/nefi/EFI/gbos86/BOOTX64.NEW
     cmp -s $KERNEL /mnt/nefi/EFI/gbos86/BOOTX64.EFI || { say "  kernel (EFI/gbos86)"; cp $KERNEL /mnt/nefi/EFI/gbos86/BOOTX64.EFI || die "copy kernel failed"; }
+    # Windows-side boot menu helpers (Setup-Boot-Menu.bat installs rEFInd from the refind folder next to it).
+    for _w in Setup-Boot-Menu.bat Restart-to-gbOS86.bat Install-rEFInd-Theme.bat; do
+      [ -f "$G/$_w" ] && ! cmp -s "$G/$_w" /mnt/nefi/EFI/gbos86/$_w && cp "$G/$_w" /mnt/nefi/EFI/gbos86/ 2>/dev/null || true
+    done
+    rm -f /mnt/nefi/EFI/gbos86/Add-gbOS-to-Windows-BootMenu.bat /mnt/nefi/EFI/gbos86/gbos86ldr.efi
+    [ -d "$G/refind" ] && cp -r "$G/refind" /mnt/nefi/EFI/gbos86/ 2>/dev/null || true
   else
     cmp -s $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI || { say "  kernel"; cp $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI || die "copy kernel failed"; }
   fi
@@ -739,7 +745,8 @@ say "Copying the kernel ..."
 if [ "$INSTALL_MODE" = dualboot ]; then
   mkdir -p /mnt/nefi/EFI/gbos86
   cp $KERNEL /mnt/nefi/EFI/gbos86/BOOTX64.EFI || die "copy BOOTX64.EFI failed"
-  [ -f "$G/Add-gbOS-to-Windows-BootMenu.bat" ] && cp "$G/Add-gbOS-to-Windows-BootMenu.bat" /mnt/nefi/EFI/gbos86/ 2>/dev/null || true
+  for _w in Setup-Boot-Menu.bat Restart-to-gbOS86.bat Install-rEFInd-Theme.bat; do [ -f "$G/$_w" ] && cp "$G/$_w" /mnt/nefi/EFI/gbos86/ 2>/dev/null || true; done
+  [ -d "$G/refind" ] && cp -r "$G/refind" /mnt/nefi/EFI/gbos86/ 2>/dev/null || true
 fi
 # The fallback path EFI/BOOT/BOOTX64.EFI belongs to the machine's other OS on a shared EFI partition: only a clean install owns it.
 if [ "$INSTALL_MODE" = clean ]; then

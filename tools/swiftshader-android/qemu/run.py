@@ -7,7 +7,8 @@
 Boots a kernel with a tiny initramfs that mounts Google's system/vendor/product/system_ext erofs images (read-only, as
 lapis/qemu/run_b.py does), bind-mounts HAL.so over /vendor/lib64/hw/vulkan.intel.so exactly like hook.sh does, then runs vktest
 under Google's bootstrap linker64 in a chroot. Prints VKTEST_PASS (and exits 0) when the HAL opens, enumerates one CPU device with the
-Android extensions, runs a queue submission and a compute pipeline (JIT). Needs docker (gbos-swbuild + volume gbos-swsr from
+Android extensions, runs a queue submission and a compute pipeline (JIT). With --load-only (a GPU driver such as hasvk or RADV,
+whose GPU the VM does not have): VKTEST_LOAD_PASS when the HAL loads in Google's userspace, creates an instance and enumerates devices. Needs docker (gbos-swbuild + volume gbos-swsr from
 build.sh: NDK, AOSP headers) to compile vktest, and qemu-system-x86_64.
 """
 import argparse, os, pathlib, struct, subprocess, sys, tempfile
@@ -17,7 +18,9 @@ sys.path.insert(0, str(root / 'lapis/qemu'))  # cpio_tree.py
 from cpio_tree import pack
 
 ap = argparse.ArgumentParser()
-ap.add_argument('hal'); ap.add_argument('--kernel', default=os.environ.get('KERNEL', str(root / 'kernel/out_isa/bzImage')))
+_k = root / 'kernel/out_isa/bzImage'
+ap.add_argument('hal'); ap.add_argument('--kernel', default=os.environ.get('KERNEL', str(_k if _k.exists() else root / 'usb/out/BOOTX64.EFI')))
+ap.add_argument('--load-only', action='store_true', help='only load the HAL, create an instance, enumerate devices (any count)')
 ap.add_argument('--parts', default=os.environ.get('PARTS', str(root / 'lapis/parts')))
 ap.add_argument('--busybox', default=os.environ.get('BUSYBOX', str(root / 'kernel/out/busybox')))
 ap.add_argument('--cpu', default='Skylake-Client'); ap.add_argument('--mem', default='3072'); ap.add_argument('--timeout', type=int, default=900)
@@ -26,10 +29,12 @@ out = pathlib.Path(os.environ.get('OUT', tempfile.mkdtemp(prefix='swrtest.')))
 out.mkdir(parents=True, exist_ok=True)
 
 # 1. vktest (bionic, NDK r27c from the gbos-swsr volume)
-subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/amd64', '-v', 'gbos-swsr:/w:ro', '-v', f'{here}:/src:ro', '-v', f'{out}:/out', 'gbos-swbuild', 'sh', '-ec', r'''
+_img = 'gbos-swbuild' if subprocess.run(['docker', 'image', 'inspect', 'gbos-swbuild'], capture_output=True).returncode == 0 else 'gbos-radvbuild'
+subprocess.run(['docker', 'run', '--rm', '--platform', 'linux/amd64', '-v', 'gbos-swsr:/w:ro', '-v', f'{here}:/src:ro', '-v', f'{out}:/out', _img, 'sh', '-ec', r'''
 A=/w/aosp
 INC="-I$A/libhardware/include -I$A/libhardware/include_all -I$A/core/libcutils/include -I$A/core/libsystem/include -I$A/native/vulkan/include"
-/w/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android34-clang -O1 -Wall $INC /src/vktest.c -o /out/vktest'''], check=True)
+NDK=/w/android-ndk-r27c; [ -d $NDK ] || NDK=/w/android-ndk-r30
+$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android34-clang -O1 -Wall $INC /src/vktest.c -o /out/vktest'''], check=True)
 
 # 2. a compute shader (SPIR-V 1.0): d[gl_GlobalInvocationID.x] = 7*i + 1, local_size_x = 64
 ids = {k: i + 1 for i, k in enumerate('main gid arr B var void fn uint v3 pin int c0 c7 c1 pq lbl p i m a q'.split())}
@@ -73,10 +78,10 @@ mount -t tmpfs -o mode=0755 tmpfs /new/mnt; mkdir -p /new/mnt/t; mount --bind /t
 # exactly what hook.sh does:
 mount --bind /t/vulkan.swiftshader.so /new/vendor/lib64/hw/vulkan.intel.so && echo "bound HAL over vulkan.intel.so"
 echo "VKTEST_START"
-LD_LIBRARY_PATH=/system/lib64/bootstrap:/system/lib64:/vendor/lib64 chroot /new /system/bin/bootstrap/linker64 /mnt/t/vktest /vendor/lib64/hw/vulkan.intel.so /mnt/t/test.spv
+LOADONLY LD_LIBRARY_PATH=/system/lib64/bootstrap:/system/lib64:/vendor/lib64 chroot /new /system/bin/bootstrap/linker64 /mnt/t/vktest /vendor/lib64/hw/vulkan.intel.so /mnt/t/test.spv
 echo "VKTEST_EXIT=$?"
 poweroff -f
-'''
+'''.replace('LOADONLY ', 'VKTEST_LOAD_ONLY=1 ' if a.load_only else '')
 files = [('dev', 0o40755, b'', 0, 0), ('dev/console', 0o20600, b'', 5, 1), ('proc', 0o40755, b'', 0, 0), ('sys', 0o40755, b'', 0, 0),
          ('bin', 0o40755, b'', 0, 0), ('new', 0o40755, b'', 0, 0), ('t', 0o40755, b'', 0, 0),
          ('bin/busybox', 0o100755, pathlib.Path(a.busybox).read_bytes(), 0, 0), ('init', 0o100755, init.encode(), 0, 0),
@@ -86,11 +91,20 @@ with tempfile.TemporaryDirectory() as t:
     (out / 'rd.cpio').write_bytes(pack(t, extra=files))
 parts = pathlib.Path(a.parts)
 disks = [('system', 'system_a'), ('vendor', 'vendor_a'), ('product', 'product_a'), ('system_ext', 'system_ext_a')]
-cmd = ['qemu-system-x86_64', '-machine', 'q35', '-cpu', a.cpu, '-m', a.mem, '-smp', '4', '-nographic', '-no-reboot', '-nic', 'none',
-       '-kernel', a.kernel, '-initrd', str(out / 'rd.cpio'),
+import shutil
+if shutil.which('qemu-system-x86_64'):
+    pre, kern, rd, pdir = [], a.kernel, str(out / 'rd.cpio'), parts
+else:   # no QEMU on this host: the gbos-qemu image (tools/boringssl-android/qemu_test.py builds it)
+    subprocess.run(['docker', 'build', '-q', '-t', 'gbos-qemu', '-'], input=b'FROM debian:trixie-slim\nRUN apt-get update -qq && '
+                   b'apt-get install -y -qq --no-install-recommends qemu-system-x86 >/dev/null && rm -rf /var/lib/apt/lists/*\n',
+                   check=True, stdout=subprocess.DEVNULL)
+    pre = ['docker', 'run', '--rm', '-v', f'{parts.resolve()}:/parts:ro', '-v', f'{out}:/o', '-v', f'{pathlib.Path(a.kernel).resolve()}:/kernel:ro', 'gbos-qemu']
+    kern, rd, pdir = '/kernel', '/o/rd.cpio', pathlib.Path('/parts')
+cmd = pre + ['qemu-system-x86_64', '-machine', 'q35', '-cpu', a.cpu, '-m', a.mem, '-smp', '4', '-nographic', '-no-reboot', '-nic', 'none',
+       '-kernel', kern, '-initrd', rd,
        '-append', 'console=ttyS0 8250.nr_uarts=1 loglevel=4 panic=-1 rdinit=/init']
 for i, (serial, img) in enumerate(disks):
-    cmd += ['-drive', f'if=none,id=d{i},file={parts / (img + ".img")},format=raw,readonly=on', '-device', f'nvme,drive=d{i},serial={serial}']
+    cmd += ['-drive', f'if=none,id=d{i},file={pdir / (img + ".img")},format=raw,readonly=on', '-device', f'nvme,drive=d{i},serial={serial}']
 log = out / 'qemu.log'
 try:
     r = subprocess.run(cmd, stdout=open(log, 'wb'), stderr=subprocess.STDOUT, timeout=a.timeout)
@@ -100,4 +114,4 @@ txt = log.read_bytes().decode(errors='replace')
 i = txt.find('VKTEST_START')
 print(txt[i if i >= 0 else -3000:][-6000:])
 print('log:', log)
-sys.exit(0 if 'VKTEST_PASS' in txt else 1)
+sys.exit(0 if ('VKTEST_LOAD_PASS' if a.load_only else 'VKTEST_PASS') in txt else 1)

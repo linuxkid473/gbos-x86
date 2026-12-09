@@ -116,4 +116,17 @@ expect "different copy is left alone and logged" "apex_patch: $A/com.c/lib64/lib
 reject "versioned @ dirs skipped" "com.a@1"
 [ "$(grep -c -- '-o bind' $MNT)" = 2 ] && echo "ok   exactly two APEX mounts" || { echo "FAIL expected two APEX mounts"; cat $MNT; FAIL=1; }
 
+# our source-built BoringSSL replaces two different originals: two apex lines name the same file; a copy that already
+# is that file (bound by the earlier line) is skipped without a "left alone" line
+OS=$(sha256sum $A/com.c/lib64/libcrypto.so | cut -d' ' -f1)
+echo ours > $T/pi/gbos/patched/libcrypto.so
+mkdir -p $A/com.d/lib64; echo ours > $A/com.d/lib64/libcrypto.so
+printf 'apex lib64/libcrypto.so %s patched/libcrypto.so\napex lib64/libcrypto.so %s patched/libcrypto.so\n' $AS $OS > $T/pi/gbos/patched/MANIFEST
+reset
+. $T/apex_patch.sh
+expect "two originals, one file: the first original is bound" "apex_patch: patched $A/com.a/lib64/libcrypto.so"
+expect "two originals, one file: the second original is bound" "apex_patch: patched $A/com.c/lib64/libcrypto.so"
+reject "a copy that already is our file is not logged as left alone" "com.d/lib64/libcrypto.so left alone"
+[ "$(grep -c -- '-o bind' $MNT)" = 3 ] && echo "ok   three APEX mounts (a, b, c)" || { echo "FAIL expected three APEX mounts"; cat $MNT; FAIL=1; }
+
 [ $FAIL = 0 ] && echo PORT_SCRIPTS_PASS || { echo PORT_SCRIPTS_FAIL; exit 1; }

@@ -10,7 +10,9 @@ WORK is a directory holding the extracted build:  system/  vendor/  system_ext/ 
 What it does
   1. Patches (the "substitutions"), each located by pattern or exported symbol, never by address:
        libz.so       tools/patch_libz_adler.py   adler32_z always takes its scalar path        (system, vendor)
-       libcrypto.so  tools/sha_redirect.py       SHA-NI block functions jump to the scalar ones (system, vendor, APEX copies)
+       libcrypto.so  tools/boringssl_replace.py  our source-built BoringSSL (usb/patched/libcrypto.so, tools/boringssl-android/) when
+                                                 its exports match Google's copy, else tools/sha_redirect.py (SHA-NI block functions
+                                                 jump to the scalar ones) (system, vendor, APEX copies)
        libkm_compat  tools/patch_km_compat.py    software KeyMint for every security level
   2. system_ext_manifest.xml: Google's VINTF manifest minus the Trusty KeyMint/RKP/SecureClock declarations.
   3. usb/patched/MANIFEST: one line per patch with the sha256 of the original it was made from. hook.sh, early_patch.sh and
@@ -35,12 +37,14 @@ PY = sys.executable
 TARGETS = [
     ('early', 'system', 'lib64/libz.so', '/new/system/lib64/libz.so', 'patch_libz_adler.py', 'patched/system.libz.so'),
     ('early', 'vendor', 'lib64/libz.so', '/new/vendor/lib64/libz.so', 'patch_libz_adler.py', 'patched/vendor.libz.so'),
-    ('early', 'system', 'lib64/libcrypto.so', '/new/system/lib64/libcrypto.so', 'sha_redirect.py', 'patched/system.libcrypto.so'),
-    ('early', 'vendor', 'lib64/libcrypto.so', '/new/vendor/lib64/libcrypto.so', 'sha_redirect.py', 'patched/vendor.libcrypto.so'),
+    ('early', 'system', 'lib64/libcrypto.so', '/new/system/lib64/libcrypto.so', 'boringssl_replace.py', 'patched/system.libcrypto.so'),
+    ('early', 'vendor', 'lib64/libcrypto.so', '/new/vendor/lib64/libcrypto.so', 'boringssl_replace.py', 'patched/vendor.libcrypto.so'),
     ('bind', 'system', 'lib64/libkm_compat.so', '/new/system/lib64/libkm_compat.so', 'patch_km_compat.py', 'libkm_compat.so'),
 ]
 # The Conscrypt APEX's libcrypto is the reference; every APEX copy with the same hash is bound to the same patched file.
-APEX_REF = ('com.google.android.conscrypt', 'lib64/libcrypto.so', 'sha_redirect.py', 'patched/conscrypt.libcrypto.so')
+APEX_REF = ('com.google.android.conscrypt', 'lib64/libcrypto.so', 'boringssl_replace.py', 'patched/conscrypt.libcrypto.so')
+# boringssl_replace.py's "replaced" result: one shared file instead of a per-copy patch
+OURS = 'patched/libcrypto.so'
 
 # <hal> blocks removed from system_ext's VINTF manifest: Trusty KeyMint/RKP/SecureClock (km_compat serves them instead).
 HIDE_HALS = {('android.hardware.security.keymint', 'IKeyMintDevice/default'),
@@ -112,6 +116,12 @@ def patch_one(tree_root, tree, rel, patcher, shipped, outdir, label):
     if rc != 0 or not os.path.isfile(dst):
         note('FAIL', '%s: %s found no match (exit %s): %s' % (label, patcher, rc, out.splitlines()[-1] if out else ''))
         return None
+    if out.startswith('replaced'):
+        ship = os.path.join(USB, OURS)
+        note('OK', '%s: %s [orig %s]' % (label, out.splitlines()[0], orig_sha[:12]))
+        return {'orig_sha': orig_sha, 'patched': ship, 'shipped': OURS}
+    if out.startswith('sha_redirect'):
+        note('WARN', '%s: %s' % (label, out.splitlines()[0]))
     a, b = open(src, 'rb').read(), open(dst, 'rb').read()
     regs = changed_regions(a, b)
     if regs is not None and not regs:
@@ -263,6 +273,23 @@ def anchors(root):
                 if re.search(r'^service %s\b' % svc, open(rc, errors='replace').read(), re.M):
                     hit = True
         need(hit, 'service %s is defined (gbos.rc starts it in early-fs)' % svc, 'start of an undefined service is ignored: KeyMint may never get its VM')
+    # hook.sh's software-rendering swaps (gbos_gpu_bind) check Google's originals against hand-listed sha256s; a new build's copy that
+    # is not listed leaves AMD, Haswell/Broadwell and virtual GPUs with no Vulkan driver at all (zygote crash loop; build 17068098)
+    hook = open(os.path.join(ROOT, 'usb', 'hook.sh')).read()
+    for var, rel in (('GBOS_GRALLOC_SHA', 'lib64/libminigbm_gralloc.so'), ('GBOS_LIBGBM_SHA', 'lib64/libgbm.so'),
+                     ('GBOS_VKINTEL_SHA', 'lib64/hw/vulkan.intel.so')):
+        m = re.search(r'^%s="?([0-9a-f ]+)"?$' % var, hook, re.M)
+        f = os.path.join(base(root, 'vendor'), rel)
+        if not m or not os.path.isfile(f):
+            note('FAIL', 'anchor: hook.sh %s / vendor/%s not found' % (var, rel))
+            continue
+        h = sha(f)
+        if h in m.group(1).split():
+            note('OK', 'anchor: hook.sh %s lists vendor/%s (%s)' % (var, rel, h[:12]))
+        elif var == 'GBOS_VKINTEL_SHA':
+            note('FAIL', 'anchor: vendor/%s is new (%s): add it to hook.sh %s (replaced whole, so listing it is enough)' % (rel, h, var))
+        else:
+            note('FAIL', 'anchor: vendor/%s is new (%s): its amdgpu patch (tools/patch_*_amdgpu.py) must be redone and %s updated' % (rel, h, var))
     # sepolicy domains gbos.rc names in seclabel lines are checked on the device (init refuses unknown labels): list them for a human
     note('INFO', 'anchor: not checkable here: SELinux types used by gbos.rc (u:r:shell:s0, u:r:hal_gatekeeper_default:s0), the dm/loop setup in stage0 and '
          'first-stage init expectations. Boot once and read stage0-dmesg.txt')
@@ -350,6 +377,13 @@ def main(argv):
                     other.setdefault(sha(p), []).append(n)
             note('INFO', 'APEX libcrypto copies bound to the Conscrypt patch: %d (%s)' % (len(same), ', '.join(same)))
             for h, names in sorted(other.items()):
+                if e['shipped'] == OURS:
+                    rc, txt = run([PY, '-I', os.path.join(HERE, 'boringssl-android', 'compare_exports.py'), libs[names[0]],
+                                   os.path.join(USB, OURS)])
+                    if rc == 0:
+                        entries.append(('apex', rel, h, OURS))
+                        note('OK', 'other APEX libcrypto %s (%s): replaced by our BoringSSL too' % (h[:12], ', '.join(names)))
+                        continue
                 rc, txt = run([PY, '-I', os.path.join(HERE, 'sha_redirect.py'), '--scan', libs[names[0]]])
                 note('INFO', 'other APEX libcrypto %s (%s): %s -- %s' % (h[:12], ', '.join(names), txt.splitlines()[0] if txt else '',
                      'not patched today' if 'patches=0' not in txt else 'nothing to patch'))
@@ -408,6 +442,8 @@ def main(argv):
             print('NOT writing: %d FAIL line(s) above. Fix those first (patchers may need a new pattern).' % len(fails))
         else:
             for src, dst in copies:
+                if os.path.abspath(src) == os.path.abspath(dst):
+                    continue
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 if not (os.path.isfile(dst) and filecmp.cmp(src, dst, shallow=False)):
                     shutil.copyfile(src, dst)

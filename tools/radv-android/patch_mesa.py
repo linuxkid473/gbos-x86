@@ -49,5 +49,9 @@ def patch_once(path, old, new, previous=None):
         print('patched:', path)
 
 
-patch_once(P, OLD, NEW)
-patch_once(TMZ_P, TMZ_OLD, TMZ_NEW, TMZ_PREVIOUS)
+DRIVER = sys.argv[1] if len(sys.argv) > 1 else 'amd'
+if DRIVER == 'amd':
+    patch_once(P, OLD, NEW)
+    patch_once(TMZ_P, TMZ_OLD, TMZ_NEW, TMZ_PREVIOUS)
+else:
+    print('no patches for', DRIVER)

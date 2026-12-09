@@ -38,3 +38,5 @@ trap '[ "${PORT_KEEP:-0}" = 1 ] || docker volume rm $V >/dev/null 2>&1' EXIT
 docker run --rm -v $V:/work -v "$ROOT":/host:$RO$Z -v "$PARTS":/in:ro$Z gbos-erofs sh -ec "
   [ -f /work/.done ] || { rm -rf /work/*; python3 -I /host/tools/extract_build.py /in /work $EXARGS; }
   python3 -I /host/tools/port_build.py /work $EXTRA"
+# the partitions ./build.sh will accept for this build (it checks each one it extracts from Google's recovery image)
+if [ $WRITE = 1 ]; then sh "$ROOT/tools/pin_parts.sh" "$PARTS"; fi
