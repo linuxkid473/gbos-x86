@@ -265,6 +265,49 @@ the next start checks it again like any other file.
   (zip64, a split partition placed out of order, a zero extent, a dropped connection). Once, by hand, the real partitions of build
   16693588 in a 3.2 GB zip64 test zip gave exactly the published `super.img` (sha256 `e94590cf...`, 29 s on the PC).
 
+### Google's delta OTA (about 120 MB instead of 7.7 GB)
+
+Before Google's full image, the app tries Google's own **delta OTA** from the installed build to the update's (`core/GoogleDelta.java`).
+It does so only when the maintainer listed one in `gbos86-google-delta.feed`, a second signed file on the release `sysupdate-feed`
+(separate from the feed because the feed's format is strict: older apps would refuse a new line):
+
+```
+gbos86-google-delta 1
+to 17068098
+delta 16833189 https://ota.googlezip.net/packages/ota-api/package/<sha1>.zip <bytes> <sha256>
+end 3
+rsa3072-sha256 <signature with the update key>
+```
+
+1. The app downloads the package (resumable) and checks its size and sha256.
+2. For each of the six partitions, the payload must make exactly the size and sha256 the signed feed names (else it is not that build).
+3. The root service copies the installed partition out of `super.img` into the app's files (request action `super-part`: only
+   Google's public partitions, at most the partition's size, into a folder the app owns), and the first time also
+   `gbos/installer/ota`. Its sha256 must be the delta's source; a laptop whose `super.img` is not exactly the published one stops here.
+4. AOSP's `ota_extractor` (update_engine's own code, every delta operation Google uses; from the otatools.zip of a pinned AOSP CI build)
+   applies the delta, as the app's own user. It is a glibc program, so `gbos/installer/ota` brings Debian's glibc and the app starts it
+   through `lib64/ld-linux-x86-64.so.2 --library-path lib64` (`tools/fetch_ota_runtime.sh` makes the folder, with NOTICE and MANIFEST).
+5. The result goes straight into its place in the new `super.img` with its sha256 checked on the way; then the whole image is checked
+   like the full-image path's.
+
+Any failure (no list, no delta from this build, no runtime on the laptop, a wrong source, an error) is logged (`gbos86-updater` in
+logcat) and the app takes Google's full image as before. The runtime comes from the installed set, so the first update that brings
+`installer/ota` still takes the full image; the ones after use deltas. Peak space on the data partition: `super.img` plus the largest
+partition twice (about 7.7 GB for 17068098).
+
+**Maintainer:** after publishing an update with a new Google build, list the deltas from the builds laptops may still run:
+
+```
+tools/google_delta_feed.py --key KEY.pem --to lapis/parts-<new> --from lapis/parts-<old> [--from ...] --upload OWNER/NAME
+```
+
+It asks Google's check-in which delta it offers each `--from` build (or takes `--package`), downloads it, and lists it only if every
+partition starts from exactly the `--from` set's bytes and ends at exactly the `--to` set's (the published `super.img`'s). Google offers
+deltas from recent builds only; a laptop on an older build gets the full image.
+
+Tested on the PC (`tools/test_google_delta.sh`): build 16833189's `super.img` + Google's 115 MB delta gave exactly 17068098's `super.img`
+(sha256 `f4970675...`) in 2.5 minutes, through `sysupdate.sh super-part` and the shipped runtime. Not tried on a laptop yet.
+
 ## How it works
 
 ### The bundle

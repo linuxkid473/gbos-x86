@@ -2,8 +2,10 @@ package org.gbos86.updater;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Log;
 
 import org.gbos86.updater.core.Feed;
+import org.gbos86.updater.core.GoogleDelta;
 import org.gbos86.updater.core.GoogleImage;
 import org.gbos86.updater.core.Http;
 import org.gbos86.updater.core.Tar;
@@ -191,6 +193,11 @@ final class Updater {
         Feed feed;
         boolean delta, needsSuper;
         Feed.Asset asset;
+        /** The installed Google build and update key (for Google's delta OTA from that build to the feed's). */
+        long fromBuild;
+        String pub;
+        /** Why Google's delta was not used this time (shown when Google's full image fails too), or null. */
+        String googleDeltaError;
     }
 
     /** The running Googlebook OS version (ro.build.id, e.g. CL3B.260622.276.R4) when it is the Google build the set records. */
@@ -204,6 +211,8 @@ final class Updater {
         Decision d = new Decision();
         d.feed = f;
         Prefs.rememberNumber(c, f);
+        d.fromBuild = i.googleBuild;
+        d.pub = i.pub;
         if ("trying".equals(i.pending)) {   // this start runs the new set: sysupdate.sh boot-ok commits it a minute after boot_completed
             d.kind = Kind.FINISHING;
             d.message = "Finishing the update: it is confirmed about a minute after the laptop has started. If this stays for more "
@@ -288,7 +297,18 @@ final class Updater {
             Http.download(f.assetUrl(asset), tar, asset.size, asset.sha256, prefixed(p, "Downloading the update: "), cancel);
             File superImg = new File(work, "super.img");
             if (d.needsSuper && !(superImg.isFile() && superImg.length() == f.googleSuper.bytes)) {
-                GoogleImage.buildSuper(new GoogleImage.HttpSource(f.googleZip, cancel), f, superImg, prefixed(p, "Google build " + f.googleBuild + ": "), cancel);
+                Util.Progress gp = prefixed(p, "Google build " + f.googleBuild + ": ");
+                if (!googleDelta(c, d, work, superImg, gp, cancel)) {
+                    try {
+                        GoogleImage.buildSuper(new GoogleImage.HttpSource(f.googleZip, cancel), f, superImg, gp, cancel);
+                    } catch (Util.Cancelled e) {
+                        throw e;
+                    } catch (Exception e) {
+                        if (d.googleDeltaError == null) throw e;
+                        throw new Exception("Google's changes (delta) could not be used: " + d.googleDeltaError
+                                + "\nGoogle's full image failed too: " + e.getMessage(), e);
+                    }
+                }
             }
             File unpack = new File(work, "bundle");
             deleteTree(unpack);
@@ -316,6 +336,85 @@ final class Updater {
         Prefs.get(c).edit().putLong("staged_seq", f.seq).apply();
         return result;
     }
+
+    /**
+     * The new Google build from Google's delta OTA (~120 MB) and the installed super.img instead of the whole recovery image (7.7 GB):
+     * GoogleDelta. Only when the maintainer published a signed delta list naming a delta from the installed build to the feed's, and
+     * the installed set carries gbos/installer/ota. Any failure is logged and returns false: the caller then takes Google's full image.
+     */
+    static boolean googleDelta(Context c, Decision d, File work, File superImg, Util.Progress p, Util.Cancel cancel) throws Util.Cancelled {
+        Feed f = d.feed;
+        d.googleDeltaError = null;
+        if (d.fromBuild <= 0 || d.fromBuild >= f.googleBuild) return false;
+        String url = Prefs.googleDeltaUrl(c);
+        File dir = new File(work, "google-delta");
+        try {
+            byte[] b;
+            try {
+                b = Http.get(url, 65536);
+            } catch (java.io.IOException e) {
+                Log.i(TAG, "no Google delta list (" + e.getMessage() + ")");
+                return false;
+            }
+            GoogleDelta.Offer o = GoogleDelta.parseSigned(b, d.pub).find(d.fromBuild, f.googleBuild);
+            if (o == null) { Log.i(TAG, "no Google delta from " + d.fromBuild + " to " + f.googleBuild); return false; }
+            deleteTree(dir);
+            if (!dir.mkdirs()) throw new Exception("cannot make " + dir);
+            File pkg = new File(work, "google-delta-" + f.googleBuild + ".zip");
+            // BLOCK_OTA (hook.sh) sends Google's OTA hosts, where the delta is, to nothing so Play services never fetches a Google
+            // update: the root service takes those lines out for this download only and puts them back after (also on failure)
+            boolean lifted = otaHosts(c, true);
+            try {
+                Http.download(o.url, pkg, o.size, o.sha256, prefixed(p, "downloading Google's changes: "), cancel);
+            } finally {
+                if (lifted) otaHosts(c, false);
+            }
+            File rt = new File(dir, "ota");
+            String rel = "updates/" + f.seq + "/google-delta/in";   // GoogleDelta.buildSuper's work/in, made by it
+            GoogleDelta.PartSource parts = (name, bytes, in) -> {
+                // the root service copies the installed partition into in/ (and, the first time, gbos/installer/ota into in/ota)
+                boolean first = !rt.isDirectory();
+                Root.Result r;
+                try {
+                    r = Root.call(c, "super-part", Root.extra("path", rel, "part", name, "bytes", String.valueOf(bytes),
+                            "runtime", first ? "1" : null), null);
+                } catch (Exception e) {
+                    throw new java.io.IOException(e.getMessage());
+                }
+                if (!r.ok) throw new java.io.IOException("reading the installed " + name + ": " + r.body);
+                if (first && !new File(in, "ota").renameTo(rt)) throw new java.io.IOException("no gbos/installer/ota on this system");
+                return new File(in, name + ".img");
+            };
+            GoogleDelta.buildSuper(pkg, f, parts, new GoogleDelta.Extractor(rt), dir, superImg, p, cancel);
+            pkg.delete();
+            deleteTree(dir);
+            Log.i(TAG, "super.img for Google build " + f.googleBuild + " made from Google's delta");
+            return true;
+        } catch (Util.Cancelled e) {
+            deleteTree(dir);
+            throw e;
+        } catch (Exception e) {
+            Log.w(TAG, "Google delta failed, taking Google's full image: " + e.getMessage());
+            d.googleDeltaError = e.getMessage();
+            superImg.delete();
+            deleteTree(dir);
+            return false;
+        }
+    }
+
+    /** Lifts (open) or restores BLOCK_OTA's hosts lines for Google's OTA hosts through the root service. Returns whether it worked. */
+    static boolean otaHosts(Context c, boolean open) {
+        try {
+            Root.Result r = Root.call(c, open ? "ota-open" : "ota-close", null, null);
+            Log.i(TAG, "ota-hosts " + (open ? "open" : "close") + ": " + r.body.trim());
+            return r.ok;
+        } catch (Exception e) {
+            Log.w(TAG, "ota-hosts " + (open ? "open" : "close") + " failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    static final String TAG = "gbos86-updater";
 
     /**
      * After an update this app staged is committed (the laptop runs its set and no update is being tried): deletes this app's

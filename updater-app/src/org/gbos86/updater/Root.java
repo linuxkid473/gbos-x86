@@ -14,7 +14,8 @@ import java.util.Map;
 /**
  * Talks to the root service (sysupdate.sh request, started by init when this app sets sys.gbos86.sysupdate). The request goes in
  * files/request.txt (only this app and root can write there), the answer comes back in files/response.txt. One request at a time.
- * Actions: info, audit, status, stage, cancel, cleanup, reboot, cfg-read, cfg-write, cfg-restore, cfg-restore-dismiss (docs/system-update.md, "The app").
+ * Actions: info, audit, status, stage, cancel, cleanup, reboot, cfg-read, cfg-write, cfg-restore, cfg-restore-dismiss, super-part
+ * (docs/system-update.md, "The app").
  */
 final class Root {
     private Root() {}
@@ -34,7 +35,7 @@ final class Root {
         NoService(String m) { super(m); }
     }
 
-    /** extra: path, where (app|shared), prune_logs (1), deep (1). */
+    /** extra: path, where (app|shared), prune_logs (1), deep (1); super-part: path, part, bytes, runtime (1). */
     static synchronized Result call(Context ctx, String action, Map<String, String> extra, Listener l) throws Exception {
         File dir = ctx.getFilesDir();
         File rq = new File(dir, "request.txt"), part = new File(dir, "request.txt.part"), rs = new File(dir, "response.txt");

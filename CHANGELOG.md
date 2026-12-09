@@ -6,6 +6,22 @@ A line that starts with `#` is switched off. Remove the `#` to switch it on.
 
 ---
 
+## Updater: new Google builds from Google's small update package (not working on a laptop yet)
+
+**What it is:** when a gbOS86 update brings a new Google build, the Updater app used to download Google's whole
+recovery image (about 7.7 GB). It can now build the new system from Google's own small update package from the build
+you already have (about 115 MB), when the project has published a signed list of those packages. If that fails, it
+still takes the full image.
+
+gbOS86 blocks Google's update servers so Google's own system updates never try to install (`BLOCK_OTA=1`, the
+default). Those servers also hold the small packages, so the Updater lifts the block only while it downloads one, and
+puts it back right after. A restart restores the block anyway. Settings stay as they are.
+
+On a Latitude 7320 the first try stopped at the block (fixed here); the download itself has not run on a laptop yet.
+If both ways fail, the Updater's error now says why each one failed.
+
+---
+
 ## Open thermal HAL is now the default (not tested on hardware yet)
 
 **What it is:** Google's temperature service for Android is written for Google's own laptop. On other laptops it

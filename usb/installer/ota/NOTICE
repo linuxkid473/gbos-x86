@@ -1,0 +1,7 @@
+Unmodified third-party binaries (debug info stripped), redistributed under their licenses:
+- bin/ota_extractor and every lib64/ library except the glibc ones below: the Android Open Source Project (update_engine,
+  libchrome, libbrillo, protobuf, BoringSSL, liblz4, zlib, libc++, ...), Apache License 2.0 and the licenses of the bundled
+  projects (BSD/MIT-style). Built by AOSP CI build 17087704; source: https://android.googlesource.com/ (platform/system/update_engine
+  and the projects it uses), notices: otatools.zip of that build at ci.android.com.
+- lib64/ld-linux-x86-64.so.2, libc.so.6, libm.so.6, libdl.so.2, libpthread.so.0, librt.so.1: the GNU C Library, LGPL 2.1 or later;
+  Debian package libc6 2.41-12+deb13u4, source: https://sources.debian.org/src/glibc/
