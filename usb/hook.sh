@@ -2426,6 +2426,14 @@ if [ -f $G/audio/gbos-hda-pch/audio_config.xml ]; then
           && log "hook: audio audio_config for Dell Latitude 7320 Detachable (RT711/RT714) installed"
       fi
     fi
+    # Cirrus CS42L43 SoundWire codec (Lenovo Yoga Slim 7 14ILL10 and other Lunar/Meteor Lake machines): its muxes start at None, so
+    # nothing is heard until they are routed. With "sidecar" CS35L56 amps (spi-cs35l56-left/right on the codec's SPI bus) the speaker
+    # goes out on the codec's ASP to the amps; without them the codec drives the speaker itself.
+    if [ "$CID" = sofsoundwire ] && [ -n "$(readlink /sys/bus/soundwire/devices/sdw:*:01fa:4243:*/driver 2>/dev/null)" ]; then
+      if [ -e /sys/bus/spi/devices/spi-cs35l56-left ]; then CSMP=mixer_paths_sdw_cs42l43_bridge.xml; else CSMP=mixer_paths_sdw_cs42l43.xml; fi
+      [ -f $G/audio/$CSMP ] && cp $G/audio/$CSMP /tmp/gbos-audio/$AC/mixer_paths.xml \
+        && log "hook: audio mixer_paths for the CS42L43 installed ($CSMP)"
+    fi
     # ASRC lives in /tmp of the initramfs, which switch_root deletes: a bind mount of it is empty in Android (dras: "Failed to read
     # /vendor/etc/audio/gbos-gen/audio_config.xml"), so the files are copied into the tmpfs over /vendor/etc/audio below.
     ASRC=/tmp/gbos-audio/$AC; ADEF=/tmp/gbos-audio/audio_default.xml
