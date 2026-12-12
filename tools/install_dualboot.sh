@@ -92,6 +92,25 @@ fi
 
 say "Target disk: $TARGET_DISK"
 
+case "$TARGET_DISK" in
+  *[0-9]) P_PREFIX="${TARGET_DISK}p";;
+  *) P_PREFIX="${TARGET_DISK}";;
+esac
+
+# The partition table as sgdisk prints it: "Number Start End Size(2 fields) Code Name". Read from the disk itself, so it works without
+# udev (WSL, containers: lsblk then shows no LABEL/PARTLABEL/PARTTYPE) and on partitions that have no filesystem yet.
+gpt_table() { command -v sgdisk >/dev/null 2>&1 && sgdisk -p "$TARGET_DISK" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && NF >= 7'; }
+gpt_numbers() { gpt_table | awk '{printf "%s ", $1}'; }
+# gpt_part NAME [NUMBERS]: the partition with this GPT name (sgdisk -c), skipping the partition numbers in NUMBERS
+gpt_part() {
+  gpt_table | awk -v n="$1" -v skip=" ${2:-} " '{ name = $7; for (i = 8; i <= NF; i++) name = name " " $i
+    if (name == n && index(skip, " " $1 " ") == 0) { print $1; exit } }' | sed "s|^|$P_PREFIX|"
+}
+# fs_part LABEL: the partition with this filesystem label, as lsblk (udev) reports it
+fs_part() { lsblk -rn -o NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk -v l="$1" '$2 == l {print "/dev/"$1; exit}'; }
+# fs_label PART: the filesystem label read from the partition itself (no udev needed), empty without a filesystem
+fs_label() { blkid -p -s LABEL -o value "$1" 2>/dev/null || true; }
+
 # Auto-detect EFI partition if not specified
 if [ -z "$EFI_PART" ]; then
   for p in $(lsblk -rn -o NAME,PARTTYPE "$TARGET_DISK" 2>/dev/null | awk '$2 ~ /c12a7328-f81f-11d2-ba4b-00a0c93ec93b/i {print $1}'); do
@@ -99,8 +118,13 @@ if [ -z "$EFI_PART" ]; then
     break
   done
   if [ -z "$EFI_PART" ]; then
-    # Fallback to partition 1 or 2 if labeled EFI / SYSTEM
-    for p in $(lsblk -rn -o NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2 ~ /^(EFI|SYSTEM|ESP|GBOS_EFI)$/i {print $1}'); do
+    # The ESP's GPT type code, from the partition table (works without udev)
+    _n=$(gpt_table | awk '$6 == "EF00" {print $1; exit}')
+    [ -n "$_n" ] && EFI_PART=$P_PREFIX$_n
+  fi
+  if [ -z "$EFI_PART" ]; then
+    # Fallback to partition 1 or 2 if labeled EFI / SYSTEM (SYSTEM_DRV: Lenovo)
+    for p in $(lsblk -rn -o NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2 ~ /^(EFI|SYSTEM|SYSTEM_DRV|ESP|GBOS_EFI)$/i {print $1}'); do
       EFI_PART="/dev/$p"
       break
     done
@@ -110,15 +134,11 @@ fi
 [ -n "$EFI_PART" ] && [ -b "$EFI_PART" ] || die "Could not identify EFI partition on $TARGET_DISK. Specify with --efi-part."
 say "EFI partition: $EFI_PART"
 
-# Check for existing GBOS partitions
-SYS_PART=$(lsblk -rn -o NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2=="GBOSSYS"{print "/dev/"$1; exit}')
-META_PART=$(lsblk -rn -o NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2=="GBOS_META"{print "/dev/"$1; exit}')
-DATA_PART=$(lsblk -rn -o NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2=="GBOS_DATA"{print "/dev/"$1; exit}')
-
-case "$TARGET_DISK" in
-  *[0-9]) P_PREFIX="${TARGET_DISK}p";;
-  *) P_PREFIX="${TARGET_DISK}";;
-esac
+# Check for existing GBOS partitions: by filesystem label, else by GPT name. The GPT name also finds the partitions an aborted
+# first run created but never formatted (issue 145), so a second run formats those instead of adding three more.
+SYS_PART=$(fs_part GBOSSYS); [ -n "$SYS_PART" ] || SYS_PART=$(gpt_part GBOSSYS)
+META_PART=$(fs_part GBOS_META); [ -n "$META_PART" ] || META_PART=$(gpt_part GBOS_META)
+DATA_PART=$(fs_part GBOS_DATA); [ -n "$DATA_PART" ] || DATA_PART=$(gpt_part GBOS_DATA)
 
 if [ -n "$SYS_PART" ] && [ -n "$META_PART" ] && [ -n "$DATA_PART" ]; then
   say "Found existing gbOS86 partitions on $TARGET_DISK:"
@@ -136,15 +156,32 @@ if [ $DRY_RUN -eq 1 ]; then
   exit 0
 fi
 
-# Nothing has been written yet. Show the disk and make the user type its serial (the same rule as the live USB installer).
-if [ $ALREADY_PARTITIONED -eq 0 ]; then
-  command -v sgdisk >/dev/null 2>&1 || die "sgdisk is required to partition $TARGET_DISK non-destructively."
+# Which existing partitions need a filesystem: all with --reformat, otherwise those without the expected one (an aborted run's).
+# New partitions are always formatted (the free space may still hold an old filesystem from a deleted install).
+needs_mkfs() { [ "$ALREADY_PARTITIONED" -eq 0 ] || [ "$REFORMAT" -eq 1 ] || [ "$(fs_label "$1")" != "$2" ]; }
+WRITES=0
+if [ $ALREADY_PARTITIONED -eq 0 ] || needs_mkfs "$SYS_PART" GBOSSYS || needs_mkfs "$META_PART" GBOS_META || needs_mkfs "$DATA_PART" GBOS_DATA; then
+  WRITES=1
+fi
+
+# Nothing has been written yet. Show the disk and make the user type its serial (the same rule as the live USB installer), before any
+# partitioning or formatting, --reformat included.
+if [ $WRITES -eq 1 ]; then
+  [ $ALREADY_PARTITIONED -eq 1 ] || command -v sgdisk >/dev/null 2>&1 || die "sgdisk is required to partition $TARGET_DISK non-destructively."
   say "Disk $TARGET_DISK:"
   lsblk -o NAME,SIZE,FSTYPE,LABEL,PARTTYPENAME "$TARGET_DISK" 2>/dev/null
   DSERIAL=$(lsblk -dno SERIAL "$TARGET_DISK" 2>/dev/null | tr -d ' ')
   [ -n "$DSERIAL" ] || DSERIAL=$(basename "$TARGET_DISK")
-  echo "This adds GBOSSYS ($SYS_SIZE), GBOS_META ($META_SIZE) and GBOS_DATA ($DATA_SIZE) in the unallocated space, puts the kernel in $EFI_PART"
-  echo "as EFI/gbos86/BOOTX64.EFI and, when GRUB is installed on this machine, adds a menu entry to /etc/grub.d/40_custom. No existing partition is changed."
+  if [ $ALREADY_PARTITIONED -eq 0 ]; then
+    echo "This adds GBOSSYS ($SYS_SIZE), GBOS_META ($META_SIZE) and GBOS_DATA ($DATA_SIZE) in the unallocated space, puts the kernel in $EFI_PART"
+    echo "as EFI/gbos86/BOOTX64.EFI and, when GRUB is installed on this machine, adds a menu entry to /etc/grub.d/40_custom. No existing partition is changed."
+  else
+    _f=
+    needs_mkfs "$SYS_PART" GBOSSYS && _f="$_f $SYS_PART"
+    needs_mkfs "$META_PART" GBOS_META && _f="$_f $META_PART"
+    needs_mkfs "$DATA_PART" GBOS_DATA && _f="$_f $DATA_PART"
+    echo "This formats the gbOS86 partition(s)$_f (everything on them is erased) and installs gbOS86 there. No other partition is changed."
+  fi
   printf 'To continue type the serial number (%s) exactly: ' "$DSERIAL"
   read -r _a
   [ "$_a" = "$DSERIAL" ] || die "Cancelled. Nothing was written to $TARGET_DISK."
@@ -154,6 +191,7 @@ fi
 if [ $ALREADY_PARTITIONED -eq 0 ]; then
   command -v sgdisk >/dev/null 2>&1 || die "sgdisk is required to partition $TARGET_DISK non-destructively."
   say "Creating gbOS86 partitions non-destructively into unallocated free space..."
+  _before=$(gpt_numbers)
   # '0' tells sgdisk to pick the next unused partition number automatically
   sgdisk \
     -n 0:0:+"$SYS_SIZE"  -t 0:0700 -c 0:"GBOSSYS" \
@@ -161,21 +199,26 @@ if [ $ALREADY_PARTITIONED -eq 0 ]; then
     -n 0:0:+"$DATA_SIZE" -t 0:8300 -c 0:"GBOS_DATA" \
     "$TARGET_DISK" || die "sgdisk failed to create partitions. Check if sufficient unallocated free space exists on $TARGET_DISK."
   partprobe "$TARGET_DISK" 2>/dev/null || sleep 2
+  command -v udevadm >/dev/null 2>&1 && udevadm settle 2>/dev/null || true
 
-  SYS_PART=$(lsblk -rn -o NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2=="GBOSSYS"{print "/dev/"$1; exit}')
-  META_PART=$(lsblk -rn -o NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2=="GBOS_META"{print "/dev/"$1; exit}')
-  DATA_PART=$(lsblk -rn -o NAME,LABEL "$TARGET_DISK" 2>/dev/null | awk '$2=="GBOS_DATA"{print "/dev/"$1; exit}')
-
+  # The new partitions have no filesystem yet, so they are found by their GPT name (lsblk's LABEL is a filesystem label; issue
+  # 145). Partitions that existed before (a leftover of an aborted run with the same name) are skipped.
+  SYS_PART=$(gpt_part GBOSSYS "$_before")
+  META_PART=$(gpt_part GBOS_META "$_before")
+  DATA_PART=$(gpt_part GBOS_DATA "$_before")
   [ -n "$SYS_PART" ] && [ -n "$META_PART" ] && [ -n "$DATA_PART" ] || die "Could not resolve newly created partition device names on $TARGET_DISK"
+  for _i in 1 2 3 4 5; do
+    [ -b "$SYS_PART" ] && [ -b "$META_PART" ] && [ -b "$DATA_PART" ] && break
+    sleep 1
+  done
+  [ -b "$SYS_PART" ] && [ -b "$META_PART" ] && [ -b "$DATA_PART" ] || die "The new partitions ($SYS_PART $META_PART $DATA_PART) have no device nodes; run partprobe $TARGET_DISK or reboot, then run this again."
 fi
 
-# Format partitions
-if [ $ALREADY_PARTITIONED -eq 0 ] || [ $REFORMAT -eq 1 ]; then
-  say "Formatting partitions ($SYS_PART, $META_PART, $DATA_PART)..."
-  mkfs.vfat -F 32 -n GBOSSYS "$SYS_PART"
-  mkfs.ext4 -F -L GBOS_META "$META_PART"
-  mkfs.ext4 -F -O verity -L GBOS_DATA "$DATA_PART"
-fi
+# Format partitions (needs_mkfs: see above)
+say "gbOS86 partitions: GBOSSYS $SYS_PART, GBOS_META $META_PART, GBOS_DATA $DATA_PART"
+if needs_mkfs "$SYS_PART" GBOSSYS; then say "Formatting $SYS_PART (GBOSSYS)..."; mkfs.vfat -F 32 -n GBOSSYS "$SYS_PART"; fi
+if needs_mkfs "$META_PART" GBOS_META; then say "Formatting $META_PART (GBOS_META)..."; mkfs.ext4 -F -L GBOS_META "$META_PART"; fi
+if needs_mkfs "$DATA_PART" GBOS_DATA; then say "Formatting $DATA_PART (GBOS_DATA)..."; mkfs.ext4 -F -O verity -L GBOS_DATA "$DATA_PART"; fi
 
 # Populate GBOSSYS
 MNT_SYS=$(mktemp -d)
