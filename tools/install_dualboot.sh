@@ -150,6 +150,19 @@ else
   ALREADY_PARTITIONED=0
 fi
 
+# Any other filesystem labelled GBOSSYS, on any disk. stage0 boots the first GBOSSYS it finds (findfs), so a second one can start
+# a wrong or empty copy and end in the BusyBox shell (issue 145). The only one allowed is the existing GBOSSYS this install keeps
+# using. blkid -c /dev/null reads the devices themselves (no cache, no udev).
+_keep=; [ $ALREADY_PARTITIONED -eq 1 ] && _keep=$(readlink -f "$SYS_PART" 2>/dev/null)
+OTHER_SYS=
+for _d in $(blkid -c /dev/null -t LABEL=GBOSSYS -o device 2>/dev/null); do
+  [ -n "$_keep" ] && [ "$(readlink -f "$_d" 2>/dev/null)" = "$_keep" ] && continue
+  OTHER_SYS="$OTHER_SYS $_d"
+done
+[ -z "$OTHER_SYS" ] || die "Another filesystem is already labelled GBOSSYS:$OTHER_SYS. gbOS86 boots the first GBOSSYS it finds, so with two
+the install may not start (it ends in a BusyBox shell). If it is left from an earlier attempt, delete that partition (GParted, gdisk)
+or rename it (fatlabel DEVICE OLDSYS), then run this again. Nothing was written."
+
 if [ $DRY_RUN -eq 1 ]; then
   say "[DRY RUN] Target: $TARGET_DISK (partitions present: $(lsblk -no NAME "$TARGET_DISK" 2>/dev/null | tr '\n' ' '))"
   say "[DRY RUN] Would allocate $SYS_SIZE for GBOSSYS, $META_SIZE for GBOS_META, and $DATA_SIZE for GBOS_DATA into free space."
