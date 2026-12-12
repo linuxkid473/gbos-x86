@@ -9,6 +9,7 @@
 #   - the three empty partitions an aborted run left: found by GPT name, formatted (after the serial), no new ones created
 #   - a leftover GBOSSYS alone: three new partitions, the leftover is not touched
 #   - a wrong serial: nothing is written; --reformat asks for the serial and formats all three
+#   - a second GBOSSYS filesystem (this disk or another): stopped before anything is written, since stage0 boots the first it finds
 # Run: sh tools/test_install_dualboot.sh
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
@@ -63,6 +64,12 @@ done
 EOF
 cat > "$W/bin/blkid" <<'EOF'
 #!/bin/sh
+case "$*" in
+  *-t\ LABEL=*) l=${*#*-t LABEL=}; l=${l%% *}; r=2
+    for f in "$S/fs/"*; do [ -f "$f" ] && [ "$(cat "$f")" = "$l" ] && { echo "$S/dev/${f##*/}"; r=0; }; done
+    [ -f "$S/otherfs" ] && while read -r d dl; do [ "$dl" = "$l" ] && { echo "$d"; r=0; }; done < "$S/otherfs"
+    exit $r ;;
+esac
 eval "p=\${$#}"; [ -f "$S/fs/${p##*/}" ] || exit 2; cat "$S/fs/${p##*/}"
 EOF
 cat > "$W/bin/mkfs.vfat" <<'EOF'
@@ -156,6 +163,16 @@ run "S123456"; : > "$S/log"; run "wrong" --reformat
 grep -q 'Cancelled' "$S/out" && [ ! -s "$S/log" ] && ok "--reformat with a wrong serial: nothing written" || bad "--reformat wrong serial: $(cat "$S/log")"
 run "S123456" --reformat
 [ "$(grep -c '^mkfs' "$S/log")" = 3 ] && ok "--reformat: all three formatted" || bad "--reformat: $(cat "$S/log")"
+
+# 7. a formatted GBOSSYS without GBOS_META/GBOS_DATA (an earlier attempt): a new set would make two GBOSSYS, so stop before writing
+newdisk c7; leftover 9 GBOSSYS; echo GBOSSYS > "$S/fs/sde9"; run "S123456"
+grep -q 'Another filesystem is already labelled GBOSSYS: .*sde9' "$S/out" && [ ! -s "$S/log" ] &&
+  ok "second GBOSSYS on the disk: stopped, nothing written" || bad "second GBOSSYS on the disk: $(tail -2 "$S/out") $(cat "$S/log")"
+
+# 8. a finished install, and another disk with a GBOSSYS filesystem: the second run stops too; alone it goes on
+newdisk c8; run "S123456"; echo "/dev/nvme0n1p5 GBOSSYS" > "$S/otherfs"; : > "$S/log"; run ""
+grep -q 'labelled GBOSSYS: /dev/nvme0n1p5\.' "$S/out" && ! grep -q 'sde8\.' "$S/out" && [ ! -s "$S/log" ] &&
+  ok "GBOSSYS on another disk: stopped, only that one named" || bad "GBOSSYS on another disk: $(tail -2 "$S/out") $(cat "$S/log")"
 
 sh -n "$ROOT/tools/install_dualboot.sh" && ok "sh -n" || bad "syntax"
 echo "$N checks, $FAIL failed"
