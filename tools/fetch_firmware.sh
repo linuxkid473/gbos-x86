@@ -69,6 +69,9 @@ g() { grep "$@" $W/all.txt || true; }
   g -E '^ath10k/(QCA6174|QCA9377)/'
   g -E '^ath11k/(QCA6390|WCN6855)/'
   g -E '^qca/(rampatch_usb|nvm_usb|rampatch_0|nvm_0|htbtfw|crbtfw|crnv|QCA|rampatch_|nvm_)'
+  # Marvell Wi-Fi/Bluetooth (mwifiex: 88W8897 in the Surface Pro 4 over PCIe and in the 2017 Pixelbook over SDIO, 8787, 8801, 8997). The driver
+  # asks for mrvl/<bus><chip>_uapsta.bin (or the *_combo_v4.bin of the 8997); only files directly under mrvl/, not the Prestera switch firmware.
+  g -E '^mrvl/[^/]*\.bin$'
   # Broadcom Bluetooth + brcmfmac PCIe
   g -E '^brcm/(BCM|brcmfmac4(3602|350|356|358|3455|371))'
   # Marvell 88W8897 Wi-Fi + Bluetooth (Surface Pro 4/5/6, Book 1/2, Laptop 1/2; mwifiex_pcie). Without it the Surface Pro 5 had
