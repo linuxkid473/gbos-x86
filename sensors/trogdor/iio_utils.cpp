@@ -236,8 +236,9 @@ static int get_sensor_name(const std::string& device_dir, std::string* name) {
 
 bool isLatitude7320Dmi(const std::string& sys_vendor, const std::string& product_name,
                        const std::string& board_name) {
-    return sys_vendor == "Dell Inc." && product_name == "Latitude 7320 Detachable" &&
-           board_name == "0TNW0H";
+    return (sys_vendor == "Dell Inc." && product_name == "Latitude 7320 Detachable" &&
+            board_name == "0TNW0H") ||
+           (sys_vendor == "Microsoft Corporation" && product_name == "Surface Pro 8");
 }
 
 bool isLatitude7320System() {
