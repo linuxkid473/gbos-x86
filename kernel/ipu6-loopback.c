@@ -3188,6 +3188,7 @@ static int capture_to_loopback(const char *media_dev, const char *out_dev,
 		int ov5693_short_ok = !strcmp(profile->entity, "ov5693") &&
 			video.fmt.pix.height > 2 &&
 			b.bytesused >= (uint64_t)video.fmt.pix.bytesperline * (video.fmt.pix.height - 2) &&
+			b.bytesused < (uint64_t)video.fmt.pix.bytesperline * video.fmt.pix.height &&
 			b.bytesused <= buffers[b.index].length;
 		const char *bad = ov5693_short_ok ? NULL :
 			(b.flags & V4L2_BUF_FLAG_ERROR) ? "error-marked" :
