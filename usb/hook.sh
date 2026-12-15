@@ -229,10 +229,12 @@ gbos_enable_latitude7320_sensors() {
     log "hook: experimental Latitude 7320 Sensors HAL disabled (SENSOR_HAL=0)"
     return 0
   fi
-  if [ "$(cat "$_sensor_sysfs/class/dmi/id/sys_vendor" 2>/dev/null)" != "Dell Inc." ] ||
-     [ "$(cat "$_sensor_sysfs/class/dmi/id/product_name" 2>/dev/null)" != "Latitude 7320 Detachable" ] ||
-     [ "$(cat "$_sensor_sysfs/class/dmi/id/board_name" 2>/dev/null)" != "0TNW0H" ]; then
-    log "hook: experimental Sensors HAL not selected (DMI is not Latitude 7320 Detachable / 0TNW0H)"
+  _s_vend=$(cat "$_sensor_sysfs/class/dmi/id/sys_vendor" 2>/dev/null)
+  _s_prod=$(cat "$_sensor_sysfs/class/dmi/id/product_name" 2>/dev/null)
+  _s_board=$(cat "$_sensor_sysfs/class/dmi/id/board_name" 2>/dev/null)
+  if ! { [ "$_s_vend" = "Dell Inc." ] && [ "$_s_prod" = "Latitude 7320 Detachable" ] && [ "$_s_board" = "0TNW0H" ]; } &&
+     ! { [ "$_s_vend" = "Microsoft Corporation" ] && [ "$_s_prod" = "Surface Pro 8" ]; }; then
+    log "hook: experimental Sensors HAL not selected (DMI is not Latitude 7320 Detachable / Surface Pro 8)"
     return 0
   fi
   if [ ! -s "$_sensor_source" ]; then
@@ -920,6 +922,10 @@ gbos_tablet_capable() { # $1 = sysfs root; prints why, returns 1 on a plain lapt
   if [ "$(cat "$1/class/dmi/id/sys_vendor" 2>/dev/null)" = "Dell Inc." ] &&
      [ "$(cat "$1/class/dmi/id/product_name" 2>/dev/null)" = "Latitude 7320 Detachable" ]; then
     echo "Latitude 7320 Detachable"; return 0
+  fi
+  if [ "$(cat "$1/class/dmi/id/sys_vendor" 2>/dev/null)" = "Microsoft Corporation" ] &&
+     [ "$(cat "$1/class/dmi/id/product_name" 2>/dev/null)" = "Surface Pro 8" ]; then
+    echo "Surface Pro 8"; return 0
   fi
   _tc=$(cat "$1/class/dmi/id/chassis_type" 2>/dev/null)
   case "$_tc" in 30|31|32) echo "chassis type $_tc"; return 0 ;; esac
