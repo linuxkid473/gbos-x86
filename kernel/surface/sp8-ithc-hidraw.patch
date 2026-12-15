@@ -1,6 +1,8 @@
+diff --git a/drivers/hid/ithc/ithc-main.c b/drivers/hid/ithc/ithc-main.c
+index 094d878..e6ccf57 100644
 --- a/drivers/hid/ithc/ithc-main.c
 +++ b/drivers/hid/ithc/ithc-main.c
-@@ -267,16 +267,41 @@ static struct pci_driver ithc_driver = {
+@@ -421,16 +421,54 @@ static struct pci_driver ithc_driver = {
  	.driver.probe_type = PROBE_PREFER_ASYNCHRONOUS,
  };
  
@@ -10,6 +12,11 @@
 + * InputReader opens every event* node with EPOLLWAKEUP, which otherwise causes
 + * ithc_suspend()'s HID teardown to fire Pending Wakeup Sources and abort s2idle.
 + */
++static bool ithc_hid_drv_match(struct hid_device *hdev, bool ignore_special_driver)
++{
++	return hdev->dev.parent && hdev->dev.parent->driver == &ithc_driver.driver;
++}
++
 +static int ithc_hid_drv_probe(struct hid_device *hdev, const struct hid_device_id *id)
 +{
 +	int ret = hid_parse(hdev);
@@ -26,6 +33,7 @@
 +static struct hid_driver ithc_hid_driver = {
 +	.name = "ithc-hidraw",
 +	.id_table = ithc_hid_drv_ids,
++	.match = ithc_hid_drv_match,
 +	.probe = ithc_hid_drv_probe,
 +};
 +
@@ -48,3 +56,5 @@
  	ithc_debug_exit_module();
 +	hid_unregister_driver(&ithc_hid_driver);
  }
+ 
+ module_init(ithc_init);
