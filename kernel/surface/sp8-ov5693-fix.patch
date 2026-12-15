@@ -1,0 +1,30 @@
+--- a/drivers/media/i2c/ov5693.c
++++ b/drivers/media/i2c/ov5693.c
+@@ -296,7 +296,7 @@ static const struct cci_reg_sequence ov5693_global_regs[] = {
+ 	{CCI_REG8(0x4307), 0x31},
+ 	{CCI_REG8(0x4511), 0x05},
+ 	{CCI_REG8(0x4512), 0x01},
+-	{CCI_REG8(0x4800), 0x04},
++	{CCI_REG8(0x4800), 0x24},
+ 	{CCI_REG8(0x481f), 0x30},
+ 	{CCI_REG8(0x4826), 0x2c},
+ 	{CCI_REG8(0x4d02), 0xfd},
+@@ -608,6 +608,9 @@ static int ov5693_enable_streaming(struct ov5693_device *ov5693, bool enable)
+ {
+ 	int ret = 0;
+ 
++	if (enable)
++		cci_write(ov5693->regmap, CCI_REG8(0x4800), 0x24, &ret);
++
+ 	cci_write(ov5693->regmap, OV5693_SW_STREAM_REG,
+ 		  enable ? OV5693_START_STREAMING : OV5693_STOP_STREAMING,
+ 		  &ret);
+@@ -1260,6 +1263,8 @@ static int ov5693_probe(struct i2c_client *client)
+ 	ov5693->mode.crop = ov5693_default_crop;
+ 	ov5693->mode.format = ov5693_default_fmt;
+ 	ov5693->mode.vts = __ov5693_calc_vts(ov5693->mode.format.height);
++	ov5693->mode.inc_x_odd = 1;
++	ov5693->mode.inc_y_odd = 1;
+ 
+ 	ret = ov5693_init_controls(ov5693);
+ 	if (ret)

@@ -25,7 +25,7 @@ REAR_USB_PID=0001
 CAMERA_INFO=/vendor/etc/camera/internal_usb_camera_info.txtpb
 echo "=== Latitude 7320 IPU6 camera bridge $(date) ==="
 
-if ! grep -qx 'Latitude 7320 Detachable' /sys/class/dmi/id/product_name 2>/dev/null; then
+if ! grep -qxE 'Latitude 7320 Detachable|Surface Pro 8' /sys/class/dmi/id/product_name 2>/dev/null; then
     echo "Not Latitude 7320 Detachable; refusing to start"
     exit 0
 fi
@@ -82,6 +82,12 @@ case "$REAR_ROTATION" in
     ''|0) REAR_ROTATION=0 ;;
     180) ;;
     *) echo "WARNING: CAMERA_REAR_ROTATION=$REAR_ROTATION is not 0 or 180; using 0"; REAR_ROTATION=0 ;;
+esac
+FRONT_ROTATION=$(cfg CAMERA_FRONT_ROTATION)
+case "$FRONT_ROTATION" in
+    ''|0) FRONT_ROTATION= ;;
+    180) ;;
+    *) echo "WARNING: CAMERA_FRONT_ROTATION=$FRONT_ROTATION is not 0 or 180; using 0"; FRONT_ROTATION= ;;
 esac
 if [ "$REAR" = 1 ] && [ ! -s "$REAR_DESC" ]; then
     echo "WARNING: missing rear UVC descriptor $REAR_DESC; rear camera off"
@@ -523,7 +529,9 @@ if [ "$INTEL_FRONT" = 1 ]; then
     fi
 fi
 if [ "$INTEL_FRONT" != 1 ]; then
-    "$BRIDGE" /dev/media0 "$FRONT_OUT" ${CAL:+"$CAL"} \
+    FRONT_SENSOR=
+    grep -qx "Surface Pro 8" /sys/class/dmi/id/product_name 2>/dev/null && FRONT_SENSOR=ov5693
+    "$BRIDGE" ${FRONT_SENSOR:+--sensor "$FRONT_SENSOR"} ${FRONT_ROTATION:+--rotate "$FRONT_ROTATION"} /dev/media0 "$FRONT_OUT" ${CAL:+"$CAL"} \
         >> "$LOGDIR/camera-bridge-runtime.txt" 2>&1 &
     BRIDGE_PID=$!
     echo "Started bridge pid=$BRIDGE_PID ($BRIDGE)"
@@ -534,7 +542,7 @@ if [ "$INTEL_FRONT" != 1 ] && ! wait_active "$LOGDIR/camera-bridge-runtime.txt" 
     kill "$BRIDGE_PID" 2>/dev/null || true
     wait "$BRIDGE_PID" 2>/dev/null || true
     BRIDGE=$BRIDGE_CPU
-    "$BRIDGE" /dev/media0 "$FRONT_OUT" ${CAL:+"$CAL"} \
+    "$BRIDGE" ${FRONT_SENSOR:+--sensor "$FRONT_SENSOR"} ${FRONT_ROTATION:+--rotate "$FRONT_ROTATION"} /dev/media0 "$FRONT_OUT" ${CAL:+"$CAL"} \
         >> "$LOGDIR/camera-bridge-runtime.txt" 2>&1 &
     BRIDGE_PID=$!
     echo "Started bridge pid=$BRIDGE_PID ($BRIDGE)"
@@ -581,7 +589,9 @@ fi
 # --- end of rear bridge choice ---
 if [ "$REAR" = 1 ] || [ "$LC_REAR" = 1 ]; then
     [ "$REAR" = 1 ] && prepare_node 65
-    "$REAR_BRIDGE" --sensor ov8856 --rotate "$REAR_ROTATION" /dev/media0 "$REAR_OUT" ${CAL:+"$CAL"} \
+    REAR_SENSOR=ov8856
+    grep -qx "Surface Pro 8" /sys/class/dmi/id/product_name 2>/dev/null && REAR_SENSOR=ov13858
+    "$REAR_BRIDGE" --sensor "$REAR_SENSOR" --rotate "$REAR_ROTATION" /dev/media0 "$REAR_OUT" ${CAL:+"$CAL"} \
         > "$REAR_LOG" 2>&1 &
     REAR_PID_RUN=$!
     echo "Started rear bridge pid=$REAR_PID_RUN ($REAR_BRIDGE, output $REAR_OUT)"
@@ -647,13 +657,13 @@ EXIT_IDLE_FAILED=4
 FRONT_IDLE_STOP=$IDLE_STOP
 REAR_IDLE_STOP=$IDLE_STOP
 start_front() {
-    "$BRIDGE" --idle-stop "$FRONT_IDLE_STOP" /dev/media0 "$FRONT_OUT" ${CAL:+"$CAL"} \
+    "$BRIDGE" ${FRONT_SENSOR:+--sensor "$FRONT_SENSOR"} ${FRONT_ROTATION:+--rotate "$FRONT_ROTATION"} --idle-stop "$FRONT_IDLE_STOP" /dev/media0 "$FRONT_OUT" ${CAL:+"$CAL"} \
         >> "$LOGDIR/camera-bridge-runtime.txt" 2>&1 &
     BRIDGE_PID=$!
     FRONT_SINCE=$(date +%s)
 }
 start_rear() {
-    "$REAR_BRIDGE" --sensor ov8856 --rotate "$REAR_ROTATION" --idle-stop "$REAR_IDLE_STOP" /dev/media0 "$REAR_OUT" ${CAL:+"$CAL"} \
+    "$REAR_BRIDGE" --sensor "${REAR_SENSOR:-ov8856}" --rotate "$REAR_ROTATION" --idle-stop "$REAR_IDLE_STOP" /dev/media0 "$REAR_OUT" ${CAL:+"$CAL"} \
         >> "$REAR_LOG" 2>&1 &
     REAR_PID_RUN=$!
     REAR_SINCE=$(date +%s)

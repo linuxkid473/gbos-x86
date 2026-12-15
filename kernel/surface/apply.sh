@@ -42,6 +42,9 @@ apply_once $P/0001-mwifiex-Add-quirk-resetting-the-PCI-bridge-on-MS-Sur.patch
 apply_once $P/0002-mwifiex-pcie-disable-bridge_d3-for-Surface-gen4.patch
 apply_once $P/0003-hid-Add-support-for-Intel-Precise-Touch-and-Stylus.patch
 apply_once $P/0004-hid-ipts-Fix-size-of-synthesized-HID-data-report.patch
+apply_once $P/surface-pro-8-9-cameras.patch
+apply_once $P/sp8-ov13858-int3472.patch
+apply_once $P/sp8-ov5693-fix.patch
 
 python3 - drivers/iommu/intel/iommu.c <<'EOF'
 import sys

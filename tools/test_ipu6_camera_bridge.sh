@@ -29,12 +29,12 @@ set -- video_nr=64,65 "card_label=$LOOPBACK_LABEL,$REAR_LABEL" exclusive_caps=1,
 [ "$#" -eq 3 ]
 [ "$2" = card_label=GBOS_IPU6_Camera,GBOS_IPU6_Rear_Camera ]
 # The rear bridge runs the OV8856 profile on video65; the front command line is unchanged.
-grep -Fq '"$REAR_BRIDGE" --sensor ov8856 --rotate "$REAR_ROTATION" /dev/media0 "$REAR_OUT"' "$BRIDGE"
-grep -Fq '"$BRIDGE" /dev/media0 "$FRONT_OUT" ${CAL:+"$CAL"}' "$BRIDGE"
+grep -Fq '"$REAR_BRIDGE" --sensor "$REAR_SENSOR" --rotate "$REAR_ROTATION" /dev/media0 "$REAR_OUT"' "$BRIDGE"
+grep -Fq '"$BRIDGE" ${FRONT_SENSOR:+--sensor "$FRONT_SENSOR"} ${FRONT_ROTATION:+--rotate "$FRONT_ROTATION"} /dev/media0 "$FRONT_OUT" ${CAL:+"$CAL"}' "$BRIDGE"
 grep -Fq 'REAR_LOG=$LOGDIR/camera-bridge-rear-runtime.txt' "$BRIDGE"
 # Order: the rear starts only after the front streams, and the HAL restart comes after both.
 front_ready=$(grep -n 'wait_active "$LOGDIR/camera-bridge-runtime.txt" "$BRIDGE_PID"' "$BRIDGE" | tail -n 1 | cut -d: -f1)
-rear_start=$(grep -n '"$REAR_BRIDGE" --sensor ov8856' "$BRIDGE" | head -n 1 | cut -d: -f1)
+rear_start=$(grep -n '"$REAR_BRIDGE" --sensor "$REAR_SENSOR"' "$BRIDGE" | head -n 1 | cut -d: -f1)
 rear_ready=$(grep -n 'wait_active "$REAR_LOG" "$REAR_PID_RUN"' "$BRIDGE" | tail -n 1 | cut -d: -f1)
 hal_restart=$(grep -n 'killall -9 android.hardware.camera.provider-usb-service' "$BRIDGE" | cut -d: -f1)
 [ -n "$front_ready" ] && [ -n "$rear_start" ] && [ -n "$rear_ready" ] && [ -n "$hal_restart" ]
@@ -212,7 +212,7 @@ echo "$sup_out" | grep -q 'GPU bridge exited; restarts use the CPU converter'
 ! grep -q '^GPU' "$tmp/args"
 [ "$(grep -c '^--idle-stop 0 /dev/media0 /dev/video64' "$tmp/args")" = 3 ]
 # The rear gets its own switch; the front's setting is untouched by it.
-grep -Fq '"$REAR_BRIDGE" --sensor ov8856 --rotate "$REAR_ROTATION" --idle-stop "$REAR_IDLE_STOP" /dev/media0 "$REAR_OUT"' "$BRIDGE"
+grep -Fq '"$REAR_BRIDGE" --sensor "${REAR_SENSOR:-ov8856}" --rotate "$REAR_ROTATION" --idle-stop "$REAR_IDLE_STOP" /dev/media0 "$REAR_OUT"' "$BRIDGE"
 # A rear GPU bridge that exits is restarted with its CPU build, and keeps its output (here the
 # libcamera frame channel); the front's choice is not touched.
 : > "$tmp/args"
