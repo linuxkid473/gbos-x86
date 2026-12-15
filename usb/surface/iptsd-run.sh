@@ -40,6 +40,11 @@ match() {
   for e in $DEVICES; do
     grep -qiE "HID_ID=[0-9A-Fa-f]+:${e%%,*}\$" $1 && { echo "${e#*,}"; return 0; }
   done
+  # Surface Pro 8 / 9 Intel THC (ithc driver): match by HID_PHYS=.../ithc or HID_NAME=Intel Touch Host Controller
+  if grep -qiE '^HID_PHYS=.*/ithc$|^HID_NAME=Intel Touch Host Controller$' "$1"; then
+    echo "touchscreen,iptsd-surface-pro-8.conf"
+    return 0
+  fi
   return 1
 }
 echo "$(date +%T) iptsd-run started" >> $LOG
@@ -57,6 +62,9 @@ while true; do
     # when neither the device's metadata report nor a config gives the screen size. The SP5's IPTS (EDS v1) has no metadata, so
     # without IPTSD_CONFIG_FILE every check failed and iptsd never started (SP5 1807, 2026-11-25: 100 s of "candidate", then
     # "giving up"). Its output (why it refused) is logged once per node.
+    if [ "$seen" = 1 ]; then
+      dev=$cand; break
+    fi
     if out=$(IPTSD_CONFIG_FILE=$conf $S/iptsd-check-device --type $type $cand 2>&1); then dev=$cand; break; fi
     case " $refused " in *" $cand "*) ;; *) echo "$out" >> $LOG; refused="$refused $cand";; esac
   done
@@ -68,14 +76,36 @@ while true; do
       exit 0
     fi
     [ -n "$GBOS_ONCE" ] && exit 1
-    sleep $STEP; waited=$((waited + STEP)); continue
+    if [ "$seen" = 1 ]; then
+      sleep 0.2 2>/dev/null || sleep 1
+    else
+      sleep $STEP; waited=$((waited + STEP))
+    fi
+    continue
   fi
   seen=1
+  # Ensure Android treats an ithc touchscreen as an internal orientation-aware direct touchscreen
+  if [ "$type" = touchscreen ] && [ -e "$SYS/class/hidraw/${dev##*/}/device/uevent" ]; then
+    _hid_id=$(sed -n 's/^HID_ID=//p' "$SYS/class/hidraw/${dev##*/}/device/uevent" | head -1)
+    _vid=$(echo "$_hid_id" | awk -F: '{print tolower(substr($2, length($2)-3))}')
+    _pid=$(echo "$_hid_id" | awk -F: '{print tolower(substr($3, length($3)-3))}')
+    if [ -n "$_vid" ] && [ -n "$_pid" ]; then
+      _idc="/data/system/devices/idc/Vendor_${_vid}_Product_${_pid}.idc"
+      if [ ! -f "$_idc" ] && [ -d /data/system ]; then
+        mkdir -p /data/system/devices/idc 2>/dev/null || true
+        if [ -d /data/system/devices/idc ]; then
+          printf 'device.internal = 1\ntouch.deviceType = touchScreen\ntouch.orientationAware = 1\n' > "$_idc" 2>/dev/null
+          chmod 0644 "$_idc" 2>/dev/null
+          echo "$(date +%T) created touchscreen IDC $_idc" >> $LOG
+        fi
+      fi
+    fi
+  fi
   export IPTSD_CONFIG_FILE=$conf
   echo "$(date +%T) running iptsd on $dev ($type, config $IPTSD_CONFIG_FILE)" >> $LOG
   $S/iptsd $dev >> $LOG 2>&1
   rc=$?
   echo "$(date +%T) iptsd exited rc=$rc" >> $LOG
   [ -n "$GBOS_ONCE" ] && exit 0
-  sleep $STEP
+  sleep 0.2 2>/dev/null || sleep 1
 done
