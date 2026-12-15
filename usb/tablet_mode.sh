@@ -107,13 +107,30 @@ tm_rotation_nudge() {
   _cu=$(am get-current-user 2>/dev/null || true)
   [ -n "$_cu" ] || return 0
   [ -f "$TM_RUN/rot_nudged.$_cu" ] && return 0
+  _pend="$TM_RUN/rot_nudge_pending.$_cu"
+  if [ -f "$_pend" ]; then
+    if settings --user "$_cu" put system accelerometer_rotation 1 >/dev/null 2>&1; then
+      rm -f "$_pend"
+      touch "$TM_RUN/rot_nudged.$_cu"
+      tm_log "rotation: restored accelerometer_rotation=1 for current user $_cu"
+    fi
+    return 0
+  fi
   _ar=$(settings --user "$_cu" get system accelerometer_rotation 2>/dev/null || true)
   case "$_ar" in
     1)
-      settings --user "$_cu" put system accelerometer_rotation 0 >/dev/null 2>&1
-      settings --user "$_cu" put system accelerometer_rotation 1 >/dev/null 2>&1
-      touch "$TM_RUN/rot_nudged.$_cu"
-      tm_log "rotation: nudged accelerometer_rotation 0->1 for current user $_cu"
+      touch "$_pend"
+      if settings --user "$_cu" put system accelerometer_rotation 0 >/dev/null 2>&1; then
+        if settings --user "$_cu" put system accelerometer_rotation 1 >/dev/null 2>&1; then
+          rm -f "$_pend"
+          touch "$TM_RUN/rot_nudged.$_cu"
+          tm_log "rotation: nudged accelerometer_rotation 0->1 for current user $_cu"
+        else
+          tm_log "rotation: WARNING: failed to restore accelerometer_rotation=1 for user $_cu; will retry"
+        fi
+      else
+        rm -f "$_pend"
+      fi
       ;;
     0)
       touch "$TM_RUN/rot_nudged.$_cu"
@@ -131,7 +148,7 @@ tm_rotation_check() {
   fi
   if cmd window fixed-to-user-rotation disabled >/dev/null 2>&1; then
     tm_log "rotation: fixed-to-user-rotation was '$_mode' ($1); re-applied disabled, now '$(echo $(cmd window fixed-to-user-rotation 2>&1))'; user-rotation: $(echo $(cmd window user-rotation 2>&1))"
-    rm -f "$TM_RUN"/rot_nudged.*
+    rm -f "$TM_RUN"/rot_nudged.* "$TM_RUN"/rot_nudge_pending.*
     tm_rotation_nudge
   else
     tm_log "rotation: ERROR: fixed-to-user-rotation was '$_mode' ($1) and cmd window fixed-to-user-rotation disabled failed"
