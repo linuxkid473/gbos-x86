@@ -182,6 +182,10 @@ static const struct sensor_profile sensor_profiles[] = {
 	{ "ov5675", "front OV5678 (ov5675 driver)", "ov5678", 1 },
 	/* Rear: OV8856 (module 0BA801T3), GRBG10 Bayer at 3280x2464 (HANDOFF 2026-11-17). */
 	{ "ov8856", "rear OV8856", "ov8856", 0 },
+	/* Surface Pro 8 front OV5693 (INT33BE): standard 10-bit Bayer */
+	{ "ov5693", "front OV5693", "ov5693", 0 },
+	/* Surface Pro 8 rear OV13858 (OVTID858): standard 10-bit Bayer */
+	{ "ov13858", "rear OV13858", "ov13858", 0 },
 };
 
 static const struct sensor_profile *find_sensor_profile(const char *entity)
@@ -1800,8 +1804,11 @@ static int ae_control_from_query(struct ae_control *c, const struct v4l2_queryct
 	c->id = q->id;
 	if (q->flags & (V4L2_CTRL_FLAG_DISABLED | V4L2_CTRL_FLAG_READ_ONLY))
 		return -1;
-	if (min <= 0 && q->id == V4L2_CID_DIGITAL_GAIN && q->default_value > 0)
+	if (q->id == V4L2_CID_DIGITAL_GAIN && q->default_value > min)
 		min = q->default_value;
+	/* OV5693 reports analogue gain in 1/16x units (1..127, 16 = 1.0x). */
+	if (q->id == V4L2_CID_ANALOGUE_GAIN && min == 1 && q->maximum == 127)
+		min = 16;
 	if (min <= 0 || q->maximum < min)
 		return -1;
 	c->min = min;
@@ -3007,6 +3014,8 @@ static int capture_to_loopback(const char *media_dev, const char *out_dev,
 	if (!fourcc || setup_link(mfd, &path, path.output->flags | MEDIA_LNK_FL_ENABLED))
 		goto done;
 	linked = 1;
+	if (sensor.format.field == V4L2_FIELD_ANY)
+		sensor.format.field = V4L2_FIELD_NONE;
 	set = sensor;
 	if (subformat(cfd, path.csi_sink->index, &set, VIDIOC_SUBDEV_S_FMT) ||
 	    !same_subformat(&set, &sensor))
@@ -3036,8 +3045,12 @@ static int capture_to_loopback(const char *media_dev, const char *out_dev,
 		goto done;
 	cap.fd = vfd;
 	cap.min_size = video.fmt.pix.sizeimage;
-	if (capture_start(&cap))
-		goto done;
+	if (idle_stop_s <= 0) {
+		if (capture_start(&cap))
+			goto done;
+	} else {
+		idle.stopped = 1;
+	}
 	output = malloc(OUT_FRAME_BYTES);
 	if (!output)
 		goto done;
@@ -3053,7 +3066,8 @@ static int capture_to_loopback(const char *media_dev, const char *out_dev,
 	}
 	ae_init(&ae, sfd, (int)sensor.format.height);
 	have_lens = !find_lens(&graph, &topology, path.sensor->id, lens_path, sizeof(lens_path));
-	af_init(&af, have_lens ? lens_path : NULL);
+	if (!idle.stopped)
+		af_init(&af, have_lens ? lens_path : NULL);
 	signal(SIGINT, stop_bridge);
 	signal(SIGTERM, stop_bridge);
 	int usage_events = sink.channel || loopback_subscribe_usage(sink.fd);
@@ -3173,7 +3187,13 @@ static int capture_to_loopback(const char *media_dev, const char *out_dev,
 			fflush(stdout);
 			continue;
 		}
-		const char *bad = (b.flags & V4L2_BUF_FLAG_ERROR) ? "error-marked" :
+		int ov5693_short_ok = !strcmp(profile->entity, "ov5693") &&
+			video.fmt.pix.height > 2 &&
+			b.bytesused >= (uint64_t)video.fmt.pix.bytesperline * (video.fmt.pix.height - 2) &&
+			b.bytesused < (uint64_t)video.fmt.pix.bytesperline * video.fmt.pix.height &&
+			b.bytesused <= buffers[b.index].length;
+		const char *bad = ov5693_short_ok ? NULL :
+			(b.flags & V4L2_BUF_FLAG_ERROR) ? "error-marked" :
 			b.bytesused < (uint64_t)video.fmt.pix.bytesperline * video.fmt.pix.height ||
 			b.bytesused > buffers[b.index].length ? "short" : NULL;
 		if (bad) {
