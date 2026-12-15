@@ -3014,6 +3014,8 @@ static int capture_to_loopback(const char *media_dev, const char *out_dev,
 	if (!fourcc || setup_link(mfd, &path, path.output->flags | MEDIA_LNK_FL_ENABLED))
 		goto done;
 	linked = 1;
+	if (sensor.format.field == V4L2_FIELD_ANY)
+		sensor.format.field = V4L2_FIELD_NONE;
 	set = sensor;
 	if (subformat(cfd, path.csi_sink->index, &set, VIDIOC_SUBDEV_S_FMT) ||
 	    !same_subformat(&set, &sensor))
