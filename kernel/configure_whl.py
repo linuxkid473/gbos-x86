@@ -125,7 +125,7 @@ GENERIC['SERIAL_8250_RUNTIME_UARTS'] = '4'
 # SURFACE_ACPI_NOTIFY: battery/AC events come from the Surface Aggregator through ACPI (SAN), else no battery status;
 # SURFACE_GPE: lid wake (Pro 5 is in surface_gpe.c's DMI table); SOC_BUTTON_ARRAY + SURFACE_PRO3_BUTTON: power/volume buttons;
 # HID_IPTS: touchscreen + pen (drivers/hid/ipts, added by kernel/surface/apply.sh; iptsd in usb/surface reads it).
-_m('SURFACE_ACPI_NOTIFY', 'SURFACE_GPE', 'INPUT_SOC_BUTTON_ARRAY', 'SURFACE_PRO3_BUTTON', 'HID_IPTS')
+_m('SURFACE_ACPI_NOTIFY', 'SURFACE_GPE', 'INPUT_SOC_BUTTON_ARRAY', 'SURFACE_PRO3_BUTTON', 'HID_IPTS', 'HID_ITHC')
 # Surface Laptop 1/2: integrated keyboard (ACPI MSHW0096) uses surface_kbd.
 # This is distinct from SURFACE_HID, which serves newer Surface generations.
 _m('SURFACE_KBD')
