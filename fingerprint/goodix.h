@@ -20,6 +20,7 @@
 
 #define GOODIX_VID 0x27c6
 #define GOODIX_PID 0x6384
+#define GOODIX_PID_MAJESTIC 0x6f94
 #define GOODIX_EP_OUT 0x01
 #define GOODIX_EP_IN 0x83
 #define GOODIX_USB_BULK 0xc0185502
@@ -145,11 +146,14 @@ static inline bool goodix_probe_node(const char *path, uint16_t *pid)
 		return false;
 	n = (int)read(fd, descriptor, sizeof(descriptor));
 	close(fd);
+	uint16_t dpid;
 	if (n < (int)sizeof(descriptor) || descriptor[1] != 1 ||
-	    (descriptor[8] | (uint16_t)descriptor[9] << 8) != GOODIX_VID ||
-	    (descriptor[10] | (uint16_t)descriptor[11] << 8) != GOODIX_PID)
+	    (descriptor[8] | (uint16_t)descriptor[9] << 8) != GOODIX_VID)
 		return false;
-	*pid = (uint16_t)(descriptor[10] | (uint16_t)descriptor[11] << 8);
+	dpid = (uint16_t)(descriptor[10] | (uint16_t)descriptor[11] << 8);
+	if (dpid != GOODIX_PID && dpid != GOODIX_PID_MAJESTIC)
+		return false;
+	*pid = dpid;
 	return true;
 }
 
