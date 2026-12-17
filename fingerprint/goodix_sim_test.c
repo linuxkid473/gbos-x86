@@ -453,8 +453,8 @@ static void test_names(void)
 static void test_policy(void)
 {
 	static const int32_t ids[] = { 0x11 };
-	struct fp_policy live = { "aaaaaaaa", true, true, 10, ids, 1, true, false };
-	struct fp_policy install = { "bbbbbbbb", false, false, 10, ids, 1, true, false };
+	struct fp_policy live = { "aaaaaaaa", true, true, 10, ids, 1, true, false , false };
+	struct fp_policy install = { "bbbbbbbb", false, false, 10, ids, 1, true, false , false };
 	struct fp_policy p;
 
 	/* live boot, no install */
@@ -514,7 +514,7 @@ static void test_policy(void)
 static void test_reconcile_live(void)
 {
 	static const int32_t ids[] = { 0x11 };
-	struct fp_policy p = { "aaaaaaaa", true, true, 10, ids, 1, true, false };
+	struct fp_policy p = { "aaaaaaaa", true, true, 10, ids, 1, true, false , false };
 	struct goodix s;
 	int deleted, failed, fail = 0;
 
@@ -537,7 +537,7 @@ static void test_reconcile_live(void)
 static void test_reconcile_install(void)
 {
 	static const int32_t ids[] = { 0x11, 0x22 };
-	struct fp_policy p = { "bbbbbbbb", false, false, 10, ids, 2, true, false };
+	struct fp_policy p = { "bbbbbbbb", false, false, 10, ids, 2, true, false , false };
 	struct goodix s;
 	int deleted, failed, fail = 0;
 
@@ -568,7 +568,7 @@ static void test_reconcile_install(void)
 /* the first enrolment on the install meets the stale template of a pre-install live boot */
 static void test_install_stale_template(void)
 {
-	struct fp_policy p = { "bbbbbbbb", false, false, 10, NULL, 0, true, true };
+	struct fp_policy p = { "bbbbbbbb", false, false, 10, NULL, 0, true, true , false };
 	struct goodix_template dup;
 	struct goodix s;
 	int fail, restarted = 0;
@@ -604,7 +604,7 @@ static int enroll(struct goodix *s, const char *uid, int *fail, struct goodix_te
 /* boot-10: 12 stages complete, then check-duplicate says 2 because yesterday's template is still stored */
 static void test_boot10_stale_template(void)
 {
-	struct fp_policy p = { "aaaaaaaa", true, true, 10, NULL, 0, true, false };
+	struct fp_policy p = { "aaaaaaaa", true, true, 10, NULL, 0, true, false , false };
 	struct goodix_template dup;
 	struct goodix s;
 	int fail, deleted, failed;
@@ -642,7 +642,7 @@ static void test_boot10_stale_template(void)
 static void test_duplicate_kept(void)
 {
 	static const int32_t ids[] = { 0x11 };
-	struct fp_policy p = { "aaaaaaaa", true, false, 10, ids, 1, true, false };
+	struct fp_policy p = { "aaaaaaaa", true, false, 10, ids, 1, true, false , false };
 	struct goodix_template dup;
 	struct goodix s;
 	int fail;
@@ -656,6 +656,14 @@ static void test_duplicate_kept(void)
 	assert(enroll(&s, "GBOS-L-aaaaaaaa-u10-00000042", &fail, &dup) == GOODIX_DUPLICATE);
 	assert(!fp_on_duplicate(&s, &p, &dup, fail) && sim.n == 1);
 	assert(logged("not created by gbOS86"));
+
+	/* --replace-foreign: the user asked to take that finger over; the foreign template is deleted */
+	p.delete_foreign = true;
+	assert(fp_on_duplicate(&s, &p, &dup, fail) && sim.n == 0);
+	assert(logged("--replace-foreign"));
+	p.delete_foreign = false;
+	store("FP1-20261117-7-3F2A9B11-user", 1);
+	sim.finger = 1;
 
 	/* the same finger enrolled twice for this user */
 	sim.db[0].finger = 0;
@@ -759,7 +767,7 @@ static void test_cancel_in_response_wait(void)
 static void test_delete_verified(void)
 {
 	static const int32_t none[1] = { 0 };
-	struct fp_policy p = { "aaaaaaaa", true, true, 10, none, 0, true, false };
+	struct fp_policy p = { "aaaaaaaa", true, true, 10, none, 0, true, false , false };
 	struct goodix_template listed[GOODIX_MAX_TEMPLATES];
 	struct goodix s;
 	size_t count;
@@ -1084,7 +1092,7 @@ static void test_sleep_during_capture(void)
 /* boot-11 again: after the verified delete, the enrollment starts over instead of failing */
 static void test_boot11_restart(void)
 {
-	struct fp_policy p = { "5f0bf067", true, true, 10, NULL, 0, true, false };
+	struct fp_policy p = { "5f0bf067", true, true, 10, NULL, 0, true, false , false };
 	struct goodix_template dup;
 	struct goodix s;
 	int fail, restarted;

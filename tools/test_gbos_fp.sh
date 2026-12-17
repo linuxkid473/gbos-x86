@@ -61,6 +61,15 @@ printf '%s\n' "$RC" | grep -q 'service gbos_fp /postinstall/gbos/gbos_fp' &&
 
 [ -z "$(run_service 0)" ] && ok "FINGERPRINT=0 opt-out" || bad "fingerprint opt-out"
 
+RC=$(FINGERPRINT_REPLACE_FOREIGN=1 run_service default)
+printf '%s\n' "$RC" | grep -q '^service gbos_fp /postinstall/gbos/gbos_fp .*--replace-foreign --log ' \
+  && ok "FINGERPRINT_REPLACE_FOREIGN=1 passes --replace-foreign" || bad "replace-foreign flag"
+! run_service default | grep -q -- '--replace-foreign' \
+  && ok "no --replace-foreign by default" || bad "replace-foreign default"
+grep -q '"--replace-foreign"' "$ROOT/fingerprint/gbos_fp.c" \
+  && grep -q 'delete_foreign' "$ROOT/fingerprint/gbos_fp_policy.h" \
+  && ok "HAL parses --replace-foreign" || bad "HAL ignores --replace-foreign"
+
 # usb/ror_clear.sh rides with the HAL: started at boot_completed as root, only when the script is on the volume.
 : > "$W/gbos/ror_clear.sh"
 RC=$(run_service default)
