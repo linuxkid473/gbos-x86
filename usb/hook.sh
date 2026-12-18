@@ -1111,13 +1111,15 @@ gbos_touchpads() {
   }' ${INPUTS:-/proc/bus/input/devices} 2>/dev/null | sort -u
 }
 
-# The Goodix MOC backend supports this exact USB product only. USBDEVS is for regression tests.
+# Goodix MOC backend: the 0x6384 sensor and 0x6f94 (MagicBook 14 2026) use the same USB protocol.
+# USBDEVS is for regression tests.
 gbos_goodix_fp() {
   for d in ${USBDEVS:-/sys/bus/usb/devices}/*; do
     [ "$(cat "$d/idVendor" 2>/dev/null)" = 27c6 ] || continue
-    [ "$(cat "$d/idProduct" 2>/dev/null)" = 6384 ] || continue
-    echo 27c6:6384
-    return
+    _gfp=$(cat "$d/idProduct" 2>/dev/null)
+    case "$_gfp" in
+      6384|6f94) echo "27c6:$_gfp"; return ;;
+    esac
   done
 }
 
@@ -1344,6 +1346,7 @@ fi
         elif [ -z "${SYS:-}" ] && [ -z "$(findfs LABEL=GBOSSYS 2>/dev/null)" ]; then
           FPARGS=" --no-gbos-install"
         fi
+        [ "${FINGERPRINT_REPLACE_FOREIGN:-0}" = 1 ] && FPARGS="$FPARGS --replace-foreign"
         FPLOG=$(gbos_system_log fingerprint.txt)
         FPRC="# Experimental Goodix MOC HAL for the exact USB sensor $FPDEV.
 service gbos_fp /postinstall/gbos/gbos_fp$FPARGS --log $FPLOG
@@ -1373,7 +1376,7 @@ on property:sys.boot_completed=1
         fi
         log "hook: fingerprint: starting Goodix HAL for $FPDEV${FPARGS:+ ($FPARGS)}"
       else
-        log "hook: fingerprint: Goodix 27c6:6384 not present; CrosFP left as-is"
+        log "hook: fingerprint: Goodix 27c6:6384/6f94 not present; CrosFP left as-is"
       fi
     else
       log "hook: fingerprint: gbos_fp binary missing; CrosFP left as-is"

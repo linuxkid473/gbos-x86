@@ -256,6 +256,7 @@ static bool data_live;			/* DATA_DIR is on tmpfs: forgotten at reboot */
 static bool no_install;			/* --no-gbos-install: hook.sh found no LABEL=GBOSSYS */
 static bool installed;			/* --installed (booted from the NVMe install), /data persistent per
 					 * statfs and its instance id stable: gbos_fp_policy.h FP_DELETE_REPLACED */
+static bool replace_foreign;		/* --replace-foreign: on a duplicate, delete another OS's template too */
 static struct { int32_t user; int64_t value, expires; } challenges[16];	/* under mu */
 static struct { int32_t user; int64_t until; } timed[8];		/* under mu, monotonic ms */
 static AIBinder_Class *fp_cls, *session_cls, *cb_cls, *cancel_cls;
@@ -429,6 +430,7 @@ static struct fp_policy session_policy(const struct session *ss)
 	struct fp_policy p = {
 		.instance = instance, .live = data_live, .no_install = no_install, .user = ss->user,
 		.ids = ss->st.ids, .n = ss->st.n, .ids_trusted = ss->st.trusted, .installed = installed,
+		.delete_foreign = replace_foreign,
 	};
 
 	return p;
@@ -1370,7 +1372,11 @@ static binder_status_t write_sensor_props(AParcel *out)
 	AParcel_writeInt32(out, MAX_ENROLL);
 	AParcel_writeInt32(out, 1);		/* ComponentInfo[1] */
 	comp = begin_parcelable(out);
-	write_str(out, "Goodix fingerprint sensor (27c6:6384)");
+	{
+		char desc[48];
+		snprintf(desc, sizeof desc, "Goodix fingerprint sensor (%s)", hw_version);
+		write_str(out, desc);
+	}
 	write_str(out, hw_version);
 	write_str(out, fw_version);
 	write_str(out, serial);
@@ -1492,6 +1498,8 @@ int main(int argc, char **argv, char **envp)
 			no_install = true;
 		else if (strcmp(argv[i], "--installed") == 0)
 			boot_installed = true;
+		else if (strcmp(argv[i], "--replace-foreign") == 0)
+			replace_foreign = true;
 		else if (strcmp(argv[i], "--log") == 0 && i + 1 < argc) {
 			log_fd = open(argv[++i], O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0644);
 			if (log_fd < 0)

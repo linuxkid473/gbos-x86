@@ -53,6 +53,8 @@ struct fp_policy {
 	bool ids_trusted;	/* the user's state file was read, or does not exist (false on a read error) */
 	bool installed;		/* booted from the NVMe install (hook.sh --installed), /data confirmed persistent
 				 * by statfs, and this /data's instance file read or newly created */
+	bool delete_foreign;	/* --replace-foreign: on a duplicate match, also delete a template that is not
+				 * gbos_fp's (Windows Hello, fprintd) so the user can enroll that finger here */
 };
 
 enum fp_verdict {
@@ -235,11 +237,12 @@ static inline bool fp_on_duplicate(struct goodix *s, const struct fp_policy *p,
 		return false;
 	}
 	v = fp_classify(p, dup->uid);
-	if (fp_verdict_deletes(v)) {
+	if (fp_verdict_deletes(v) || (v == FP_KEEP_NOT_GBOS && p->delete_foreign)) {
 		r = goodix_delete(s, dup->uid, &fail);
 		if (r == GOODIX_OK) {
-			FP_LOGW("user %d: this finger was already stored on the sensor as %s (%s): deleted it "
-				"(no longer listed)", (int)p->user, dup->uid, fp_verdict_text(v));
+			FP_LOGW("user %d: this finger was already stored on the sensor as %s (%s): deleted it%s "
+				"(no longer listed)", (int)p->user, dup->uid, fp_verdict_text(v),
+				v == FP_KEEP_NOT_GBOS ? " (--replace-foreign)" : "");
 			return true;
 		}
 		if (r == GOODIX_NORECORD)

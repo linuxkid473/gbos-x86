@@ -61,6 +61,15 @@ printf '%s\n' "$RC" | grep -q 'service gbos_fp /postinstall/gbos/gbos_fp' &&
 
 [ -z "$(run_service 0)" ] && ok "FINGERPRINT=0 opt-out" || bad "fingerprint opt-out"
 
+RC=$(FINGERPRINT_REPLACE_FOREIGN=1 run_service default)
+printf '%s\n' "$RC" | grep -q '^service gbos_fp /postinstall/gbos/gbos_fp .*--replace-foreign --log ' \
+  && ok "FINGERPRINT_REPLACE_FOREIGN=1 passes --replace-foreign" || bad "replace-foreign flag"
+! run_service default | grep -q -- '--replace-foreign' \
+  && ok "no --replace-foreign by default" || bad "replace-foreign default"
+grep -q '"--replace-foreign"' "$ROOT/fingerprint/gbos_fp.c" \
+  && grep -q 'delete_foreign' "$ROOT/fingerprint/gbos_fp_policy.h" \
+  && ok "HAL parses --replace-foreign" || bad "HAL ignores --replace-foreign"
+
 # usb/ror_clear.sh rides with the HAL: started at boot_completed as root, only when the script is on the volume.
 : > "$W/gbos/ror_clear.sh"
 RC=$(run_service default)
@@ -114,6 +123,12 @@ grep -q '"--no-gbos-install"' "$ROOT/fingerprint/gbos_fp.c" &&
 
 printf '6383\n' > "$W/usb/1-1/idProduct"
 [ -z "$(run_service 1)" ] && ok "unmatched USB product does not start HAL" || bad "USB product scoping"
+
+printf '6f94\n' > "$W/usb/1-1/idProduct"
+RC=$(run_service default)
+printf '%s\n' "$RC" | grep -q '^service gbos_fp /postinstall/gbos/gbos_fp' &&
+  printf '%s\n' "$RC" | grep -q 'exact USB sensor 27c6:6f94' \
+  && ok "Goodix 27c6:6f94 (MagicBook 14 2026) selects the same HAL" || bad "Goodix 6f94 selection"
 
 printf '6384\n' > "$W/usb/1-1/idProduct"
 mv "$W/gbos/gbos_fp" "$W/gbos/gbos_fp.missing"
