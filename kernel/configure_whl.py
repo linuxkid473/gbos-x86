@@ -149,7 +149,12 @@ _m('DELL_LAPTOP', 'DELL_WMI', 'DELL_SMBIOS', 'DELL_WMI_DESCRIPTOR', 'THINKPAD_AC
    'ASUS_WMI', 'ASUS_NB_WMI', 'ACER_WMI', 'SAMSUNG_LAPTOP', 'MSI_WMI', 'TOSHIBA_ACPI', 'SONY_LAPTOP',
    'FUJITSU_LAPTOP', 'PANASONIC_LAPTOP', 'LG_LAPTOP', 'INTEL_HID_EVENT', 'INTEL_VBTN', 'INTEL_WMI_SBL_FW_UPDATE',
    'INTEL_PMC_CORE', 'INT3400_THERMAL', 'INT340X_THERMAL', 'INTEL_RAPL', 'X86_PKG_TEMP_THERMAL', 'WMI',
-   'CHROME_PLATFORMS', 'ACPI_WMI', 'RFKILL_INPUT')
+   'ACPI_WMI', 'RFKILL_INPUT')
+# ChromeOS platforms & EC keyboard backlight (Chromebooks with UEFI, e.g. ASUS C436 / hatch).
+# CHROME_PLATFORMS is a boolean menuconfig symbol, so it must be =y (setting =m caused olddefconfig to drop it).
+_y('CHROME_PLATFORMS')
+_m('CROS_EC', 'CROS_EC_LPC', 'MFD_CROS_EC_DEV', 'CROS_KBD_LED_BACKLIGHT', 'CROS_EC_CHARDEV',
+   'LEDS_CROS_EC', 'CHROMEOS_TBMC', 'CHROMEOS_ACPI')
 # AMD s2idle: without amd_pmc the SoC never reaches S0i3 during suspend (amdgpu logs "Power consumption will be higher as the kernel
 # has not been compiled with CONFIG_AMD_PMC", ~40% battery overnight; issue 51). Binds by ACPI id (AMDI0005..) through coldplug.
 # AMD_PMF is left out: it needs AMDTEE + AMD_SFH_HID and is not required for S0i3.

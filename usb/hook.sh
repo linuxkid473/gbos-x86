@@ -2005,7 +2005,13 @@ if [ -f "$_kbi" ]; then
       && log "hook: keyboard backlight: ${_kbl% *}/brightness is now system:system 0664" \
       || log "hook: keyboard backlight: could not hand ${_kbl% *}/brightness to system (Android cannot set it)"
   else
-    log "hook: keyboard backlight: Google's IDC kept (its LED exists, or no *::kbd_backlight LED: $(ls /sys/class/leds 2>/dev/null | tr '\n' ' '))"
+    if [ -d /sys/devices/platform/GOOG0002:00/leds/chromeos::kbd_backlight ]; then
+      gbos_kbd_backlight_owner /sys/devices/platform/GOOG0002:00/leds/chromeos::kbd_backlight \
+        && log "hook: keyboard backlight: Google's IDC kept; GOOG0002:00/leds/chromeos::kbd_backlight/brightness is now system:system 0664" \
+        || log "hook: keyboard backlight: Google's IDC kept (could not chown GOOG0002:00 brightness)"
+    else
+      log "hook: keyboard backlight: Google's IDC kept (its LED exists, or no *::kbd_backlight LED: $(ls /sys/class/leds 2>/dev/null | tr '\n' ' '))"
+    fi
   fi
 fi
 # --- native bridge (ARM apps) ---
