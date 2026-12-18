@@ -1070,17 +1070,27 @@ cmd_cleanup() {
 # with pm, like the KernelSU manager. Skipped when the same APK (by sha256) was installed before. Log: logs/boot-N/updater-app.txt.
 cmd_install_app() {
   su_gbos "${1:-}"; _n=${2:-0}
-  _apk=$G/gbos86-updater.apk; _log=$G/logs/boot-$_n/updater-app.txt; _stamp=/data/local/tmp/.gbos86-updater.sha256
+  _apk=$G/gbos86-updater.apk; _log=$G/logs/boot-$_n/updater-app.txt; _ta=${SU_APP_TMP:-/data/local/tmp}; _stamp=$_ta/.gbos86-updater.sha256
   [ -f "$_apk" ] || exit 0
   { echo "mounts: $SU_PI: $(su_mntline "$SU_PI")"; echo "mounts: $SU_RW_DIR/stick: $(su_mntline "$SU_RW_DIR/stick")"; } >> "$_log" 2>/dev/null
   _h=$(su_sha "$_apk")
   if pm path "$SU_PKG" >/dev/null 2>&1 && [ "$(cat "$_stamp" 2>/dev/null)" = "$_h" ]; then echo "updater app $_h already installed" >> "$_log"
   else
-    cp "$_apk" /data/local/tmp/gbos86-updater.apk || exit 1
+    cp "$_apk" "$_ta/gbos86-updater.apk" || exit 1
     _new=1; pm path "$SU_PKG" >/dev/null 2>&1 && _new=0
-    _o=$(pm install -r /data/local/tmp/gbos86-updater.apk 2>&1)
+    _o=$(pm install -r "$_ta/gbos86-updater.apk" 2>&1)
     echo "pm install gbos86-updater.apk ($_h): $_o" >> "$_log"
-    rm -f /data/local/tmp/gbos86-updater.apk
+    # The installed app is signed with another key (the first Updater builds were signed with a key that is gone; releases since
+    # 2026-12-18 use a new one): Android refuses to update it in place. Uninstall it (its settings go with it) and install this one.
+    # Only for that error, and only once.
+    case "$_o" in *INSTALL_FAILED_UPDATE_INCOMPATIBLE*|*"signatures do not match"*|*INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES*)
+      echo "installed Updater is signed with another key: uninstalling it, then installing this one" >> "$_log"
+      pm uninstall "$SU_PKG" >> "$_log" 2>&1
+      _new=1
+      _o=$(pm install -r "$_ta/gbos86-updater.apk" 2>&1)
+      echo "pm install gbos86-updater.apk ($_h) after uninstall: $_o" >> "$_log";;
+    esac
+    rm -f "$_ta/gbos86-updater.apk"
     case "$_o" in *Success*)
       echo "$_h" > "$_stamp"
       # first install only (a later "don't allow" stays): let it show the "update available" notification

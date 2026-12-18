@@ -454,6 +454,21 @@ check "lockdown: boot-ok refuses instead of failing silently" "! LK mi-fatro boo
 chmod 755 "$PI/gbos"
 check "lockdown: install-app logs the mount lines every boot" "mkdir -p '$T/ia/logs/boot-4' && : > '$T/ia/gbos86-updater.apk' && PATH=/nonexistent LK mi-ro-dev install-app '$T/ia' 4 >/dev/null 2>&1; grep -q 'mounts: $PI: 30 25' '$T/ia/logs/boot-4/updater-app.txt' && grep -q 'mounts: $RWD/stick: 32 20' '$T/ia/logs/boot-4/updater-app.txt'"
 
+# install-app: an installed Updater signed with another key (pm: INSTALL_FAILED_UPDATE_INCOMPATIBLE) is uninstalled and the new one installed, once
+FB=$T/fakepm; mkdir -p "$FB" "$T/ia2/logs/boot-4"; : > "$T/ia2/gbos86-updater.apk"; echo old > "$T/fakepm.state"
+cat > "$FB/pm" <<EOPM
+#!/bin/sh
+S=$T/fakepm.state
+case "\$1" in
+  path) [ -f "\$S" ] && [ "\$(cat \$S)" != gone ];;
+  uninstall) echo gone > "\$S"; echo Success;;
+  install) if [ "\$(cat \$S)" = old ]; then echo "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]"; exit 1; fi; echo new > "\$S"; echo Success;;
+  list) ;;
+esac
+EOPM
+chmod 755 "$FB/pm"
+check "install-app: an Updater signed with another key is uninstalled and replaced" "mkdir -p '$T/ia2tmp'; SU_APP_TMP='$T/ia2tmp' PATH='$FB':\$PATH LK mi-ro-dev install-app '$T/ia2' 4 >/dev/null 2>&1; [ \"\$(cat '$T/fakepm.state')\" = new ] && grep -q 'signed with another key' '$T/ia2/logs/boot-4/updater-app.txt' && grep -q 'after uninstall: Success' '$T/ia2/logs/boot-4/updater-app.txt'"
+
 # --- cleanup: the folder an installed update was staged from is deleted from the laptop's storage, and only that one
 CG=$T/cg/gbos; CB=$T/cg/media0; CR=$T/cg/rec/staged-source; mkdir -p "$CG/update" "$CB/Download/gbos86-update-5-abc" "$T/cg/rec"
 echo 'gbos86-set 1 seq 5' > "$CB/Download/gbos86-update-5-abc/manifest"; echo f > "$CB/Download/gbos86-update-5-abc/hook.sh"
