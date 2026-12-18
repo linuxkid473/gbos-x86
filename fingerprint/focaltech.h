@@ -21,10 +21,19 @@ static inline bool ft_pid_supported(uint16_t pid)
 #define FT_TID_LEN 32
 #define FT_MAX_CMD_DATA 1024
 #define FT_RX_BUF_SIZE 1024
+#ifndef FT_TID_MAP_PATH
+#define FT_TID_MAP_PATH "/data/vendor/crosfp/gbos_fp/ft_tids.bin"
+#endif
 
 #define FT_CODE_OK 0x04
 #define FT_CODE_DATA_FULL 0x05
 #define FT_CODE_EMPTY 0x09
+
+struct ft_local_entry {
+	uint8_t used;
+	uint8_t tid[FT_TID_LEN];
+	char uid[FT_USER_ID_LEN + 1];
+};
 
 struct ft_enrolled_item {
 	uint8_t uid_prefix[FT_UID_PREFIX_LEN];
@@ -367,6 +376,118 @@ static inline void ft_map_tables(const struct ft_enrolled_item *items, const str
 	*count = n;
 }
 
+static inline void ft_local_load(struct ft_local_entry *entries)
+{
+	int fd;
+	size_t total = sizeof(*entries) * FT_MAX_FINGERS;
+	long n;
+	int flags = O_RDONLY | O_CLOEXEC;
+
+#ifdef O_NOFOLLOW
+	flags |= O_NOFOLLOW;
+#endif
+	memset(entries, 0, total);
+	fd = open(FT_TID_MAP_PATH, flags);
+	if (fd < 0)
+		return;
+	n = read(fd, entries, total);
+	close(fd);
+	if (n != (long)total)
+		memset(entries, 0, total);
+}
+
+static inline void ft_local_save(const struct ft_local_entry *entries)
+{
+	char tmp[256];
+	size_t total = sizeof(*entries) * FT_MAX_FINGERS;
+	int flags = O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC;
+	int fd;
+	bool ok;
+
+	if (snprintf(tmp, sizeof(tmp), "%s.tmp", FT_TID_MAP_PATH) >= (int)sizeof(tmp))
+		return;
+#ifdef O_NOFOLLOW
+	flags |= O_NOFOLLOW;
+#endif
+	fd = open(tmp, flags, 0600);
+	if (fd < 0)
+		return;
+	ok = write(fd, entries, total) == (long)total && fsync(fd) == 0;
+	close(fd);
+	if (ok)
+		(void)rename(tmp, FT_TID_MAP_PATH);
+}
+
+static inline void ft_local_set(const uint8_t *tid, const char *uid)
+{
+	struct ft_local_entry entries[FT_MAX_FINGERS];
+	int free_idx = -1;
+	size_t ulen = strlen(uid);
+
+	if (ulen == 0 || ulen > FT_USER_ID_LEN)
+		return;
+	ft_local_load(entries);
+	for (int i = 0; i < FT_MAX_FINGERS; i++) {
+		if (entries[i].used && memcmp(entries[i].tid, tid, FT_TID_LEN) == 0) {
+			free_idx = i;
+			break;
+		}
+		if (!entries[i].used && free_idx < 0)
+			free_idx = i;
+	}
+	if (free_idx < 0)
+		return;
+	memset(&entries[free_idx], 0, sizeof(entries[free_idx]));
+	entries[free_idx].used = 1;
+	memcpy(entries[free_idx].tid, tid, FT_TID_LEN);
+	memcpy(entries[free_idx].uid, uid, ulen);
+	ft_local_save(entries);
+}
+
+static inline void ft_local_del(const uint8_t *tid)
+{
+	struct ft_local_entry entries[FT_MAX_FINGERS];
+	bool changed = false;
+
+	ft_local_load(entries);
+	for (int i = 0; i < FT_MAX_FINGERS; i++) {
+		if (entries[i].used && memcmp(entries[i].tid, tid, FT_TID_LEN) == 0) {
+			memset(&entries[i], 0, sizeof(entries[i]));
+			changed = true;
+		}
+	}
+	if (changed)
+		ft_local_save(entries);
+}
+
+static inline void ft_apply_local_map(struct goodix_template *templates, size_t count)
+{
+	struct ft_local_entry entries[FT_MAX_FINGERS];
+	bool loaded = false;
+
+	for (size_t i = 0; i < count; i++) {
+		if (templates[i].uid_len > 0)
+			continue;
+		if (!loaded) {
+			ft_local_load(entries);
+			loaded = true;
+		}
+		for (int j = 0; j < FT_MAX_FINGERS; j++) {
+			if (!entries[j].used)
+				continue;
+			if (memcmp(entries[j].tid, templates[i].tid, FT_TID_LEN) == 0) {
+				size_t ulen = strlen(entries[j].uid);
+				if (ulen > 0 && ulen <= GOODIX_MAX_UID) {
+					memcpy(templates[i].uid, entries[j].uid, ulen);
+					templates[i].uid[ulen] = 0;
+					templates[i].uid_len = ulen;
+				}
+				break;
+			}
+		}
+	}
+}
+
 static inline int ft_list_templates(struct goodix *s, struct goodix_template *templates,
 				    size_t *count, int *fail)
 {
@@ -377,6 +498,7 @@ static inline int ft_list_templates(struct goodix *s, struct goodix_template *te
 	if (r != GOODIX_OK)
 		return r;
 	ft_map_tables(items, &uids, templates, count);
+	ft_apply_local_map(templates, *count);
 	return GOODIX_OK;
 }
 
@@ -560,6 +682,7 @@ static inline int ft_enroll(struct goodix *s, const char *uid, const struct good
 		*fail = code;
 		return GOODIX_FAILED;
 	}
+	ft_local_set(new_uid, uid);
 	return GOODIX_OK;
 }
 
@@ -615,6 +738,7 @@ static inline int ft_delete_template(struct goodix *s, const struct goodix_templ
 		*fail = code;
 		return GOODIX_FAILED;
 	}
+	ft_local_del(t->tid);
 
 	if ((r = ft_list_templates(s, after, &nafter, fail)) != GOODIX_OK)
 		return r;

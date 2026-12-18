@@ -13,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#define FT_TID_MAP_PATH "/tmp/gbos_ft_test_tids.bin"
 #include "goodix.h"
 
 int main(void)
@@ -89,6 +90,23 @@ int main(void)
 	assert(count == 2);
 	assert(strcmp(tmpls[0].uid, "WINHELLO-USER") == 0);
 	assert(strcmp(tmpls[1].uid, "GBOS-1234-u10-99") == 0);
+
+	/* When 0xaf returns empty (e.g. 2808:6553), local tid map restores GBOS- names while keeping unnamed prints unnamed */
+	unlink(FT_TID_MAP_PATH);
+	unlink(FT_TID_MAP_PATH ".tmp");
+	memset(items, 0, sizeof(items));
+	ft_map_tables(items, &uids, tmpls, &count);
+	assert(count == 2);
+	assert(tmpls[0].uid_len == 0 && tmpls[1].uid_len == 0);
+	ft_local_set(uids.uid[1], "GBOS-1234-u10-99");
+	ft_apply_local_map(tmpls, count);
+	assert(tmpls[0].uid_len == 0);
+	assert(strcmp(tmpls[1].uid, "GBOS-1234-u10-99") == 0);
+	ft_local_del(uids.uid[1]);
+	ft_map_tables(items, &uids, tmpls, &count);
+	ft_apply_local_map(tmpls, count);
+	assert(tmpls[1].uid_len == 0);
+	unlink(FT_TID_MAP_PATH);
 
 	printf("FOCALTECH_UNIT_TEST_PASS\n");
 	return 0;
