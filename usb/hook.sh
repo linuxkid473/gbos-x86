@@ -983,7 +983,8 @@ gbos_tablet_mode_config() {
 # folded shut and turns off the composer's display 0 (the first connected monitor, reported as "Built-in Screen"): one monitor
 # stays black, and after a hot-plug the next one takes its place. A uinput device that has SW_LID, created by Android's own
 # uinput command (/system/bin/uinput) at "on boot", before system_server asks, reports the lid open (a new switch reads 0 = open).
-# VIRTUAL_LID=auto (default: only without a built-in panel connector (eDP, LVDS, DSI) and without a lid switch), 1 always, 0 never.
+# VIRTUAL_LID=auto (default: only without a lid switch, and either a desktop chassis type in DMI or no built-in panel connector
+# (eDP, LVDS, DSI)), 1 always, 0 never.
 # The device description goes to /dev/gbos-virtual-lid.json (stage0's /dev moves into Android); log logs/boot-N/virtual-lid.txt.
 gbos_virtual_lid_config() {
   GBOS_VIRTUAL_LID_START=
@@ -995,11 +996,17 @@ gbos_virtual_lid_config() {
     0) log "hook: virtual lid off (VIRTUAL_LID=0)"; return 0 ;;
     1) _vl_why="VIRTUAL_LID=1" ;;
     auto)
+      # A desktop chassis (SMBIOS type 3-7, 13 all-in-one, 15-17, 23, 24, 35 mini PC, 36 stick PC) has no lid even when its
+      # panel is wired as eDP (all-in-ones; issue 153: no lid also suspends DRAS, so there is no sound).
+      _vl_desk=
+      case "$(cat "$_vl_sys/class/dmi/id/chassis_type" 2>/dev/null)" in
+        3|4|5|6|7|13|15|16|17|23|24|35|36) _vl_desk=$(cat "$_vl_sys/class/dmi/id/chassis_type") ;;
+      esac
       _vl_conn=0
       for _vl_c in "$_vl_sys"/class/drm/card*-*; do
         [ -e "$_vl_c" ] || continue
         case "${_vl_c##*/}" in
-          card*-eDP-*|card*-LVDS-*|card*-DSI-*) return 0 ;;
+          card*-eDP-*|card*-LVDS-*|card*-DSI-*) [ -n "$_vl_desk" ] || return 0; _vl_conn=$((_vl_conn + 1)) ;;
           card*-Writeback-*) ;;
           *) _vl_conn=$((_vl_conn + 1)) ;;
         esac
@@ -1012,7 +1019,8 @@ gbos_virtual_lid_config() {
       if grep -q -i '^B: SW=.*[13579bdf]$' "$_vl_input" 2>/dev/null; then
         return 0
       fi
-      _vl_why="no built-in panel connector, no lid switch" ;;
+      if [ -n "$_vl_desk" ]; then _vl_why="desktop chassis (type $_vl_desk), no lid switch"
+      else _vl_why="no built-in panel connector, no lid switch"; fi ;;
     *) log "hook: VIRTUAL_LID='$VIRTUAL_LID' ignored (auto, 1 or 0)"; return 0 ;;
   esac
   if [ ! -f "${GBOS_NEW_ROOT:-/new}/system/bin/uinput" ]; then

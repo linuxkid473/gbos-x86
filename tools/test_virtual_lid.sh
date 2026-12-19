@@ -102,6 +102,20 @@ run; ! queued || fail "no connectors but queued"
 grep -q 'no display connectors found' "$T/log" || fail "no-connector log"
 ok "no connectors: skipped"
 
+# 4b. DMI chassis type (after connectors(), which recreates $T/sys).
+chassis() { mkdir -p "$T/sys/class/dmi/id"; echo "$1" > "$T/sys/class/dmi/id/chassis_type"; }
+cp "$T/devices.desktop" "$T/devices"
+connectors card1-eDP-1 card1-DP-1; chassis 13
+run; queued || fail "all-in-one with an eDP panel not queued ($(cat "$T/log"))"
+grep -q 'queued: desktop chassis (type 13), no lid switch' "$T/log" || fail "all-in-one log: $(cat "$T/log")"
+cp "$T/devices.lid" "$T/devices"; run; ! queued || fail "all-in-one with a lid switch queued"
+cp "$T/devices.desktop" "$T/devices"
+connectors card1-eDP-1 card1-DP-1; chassis 10
+run; ! queued || fail "notebook (chassis 10) with eDP queued"
+connectors card1-HDMI-A-1 card1-HDMI-A-2 card1-HDMI-A-3; chassis 13   # issue 153: OptiPlex 7450 AIO, panel on HDMI-A-2
+run; queued || fail "OptiPlex 7450 AIO layout not queued"
+ok "chassis: all-in-one with eDP gets it, not with a lid switch, not a notebook; issue 153 layout gets it"
+
 # 5. VIRTUAL_LID=0 / 1 / junk.
 connectors card1-DP-1 card1-HDMI-A-1
 VIRTUAL_LID=0; run; ! queued || fail "VIRTUAL_LID=0 queued"
