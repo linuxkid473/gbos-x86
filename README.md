@@ -123,6 +123,10 @@ without changing the source config with `GBOS_DEBUG_LOGS=1 sh tools/make_gbos86_
      `boringssl_self_test64` passes. `tools/boringssl-android/qemu_test.py` runs that self-test and BoringSSL's 1943 tests
      on a Haswell CPU model. Only used when its exports match Google's copy (`compare_exports.py`); otherwise
      `port_build.py` falls back to the old SHA-NI redirect patch (`tools/sha_redirect.py`).
+   - `libcrypto_httpengine.so` (tethering APEX, Cronet's own BoringSSL, used by every HTTPS download of Play and apps built on
+     Cronet): the same source built as the `httpengine` flavour (`BORINGSSL_FLAVOR=httpengine tools/boringssl-android/build.sh`),
+     with the 323 exports and the `INTERSECTED_SYMBOLS` version libhttpengine.so links against. Without it a first boot spent
+     ~59 million emulated VAES/VPCLMULQDQ instructions in two minutes (laptop frozen, fan at full speed).
 
    **When they are bound.** `usb/early_patch.sh` (sourced from `gbos.cfg`) wraps `chroot` in stage0 and binds the
    system/vendor `libz` + `libcrypto` just before the first `dmctl` call. Without it, every `dmctl` process

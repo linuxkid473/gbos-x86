@@ -30,6 +30,10 @@ ap.add_argument('--accel', choices=['auto', 'kvm', 'tcg'], default='auto',
                 help='tcg = the QEMU CPU itself, which refuses instructions the CPU model lacks (with --noisaemu: SIGILL, the real proof)')
 ap.add_argument('--noisaemu', action='store_true', help="boot with noisaemu: our kernel's instruction emulator off")
 ap.add_argument('--google', action='store_true', help="control run: keep Google's own libcrypto (no bind); expect a SIGILL with --tcg --noisaemu")
+ap.add_argument('--httpengine', action='store_true',
+                help='test the BORINGSSL_FLAVOR=httpengine build: crypto_test runs against its libcrypto-test.so (same flags, full exports; '
+                     'the shipped libcrypto_httpengine.so exports only 323 symbols), and there is no FIPS self-test to pass')
+ap.add_argument('--native', action='store_true', help="use this computer's qemu-system-x86_64 instead of the gbos-qemu docker image")
 a = ap.parse_args()
 b = pathlib.Path(a.build)
 out = pathlib.Path(os.environ.get('OUT', tempfile.mkdtemp(prefix='ssltest.')))
@@ -79,7 +83,7 @@ poweroff -f
 files = [('dev', 0o40755, b'', 0, 0), ('dev/console', 0o20600, b'', 5, 1), ('proc', 0o40755, b'', 0, 0), ('sys', 0o40755, b'', 0, 0),
          ('bin', 0o40755, b'', 0, 0), ('new', 0o40755, b'', 0, 0), ('t', 0o40755, b'', 0, 0),
          ('bin/busybox', 0o100755, pathlib.Path(a.busybox).read_bytes(), 0, 0), ('init', 0o100755, init.encode(), 0, 0),
-         ('t/libcrypto.so', 0o100644, (b / 'libcrypto.so').read_bytes(), 0, 0),
+         ('t/libcrypto.so', 0o100644, (b / ('libcrypto-test.so' if a.httpengine else 'libcrypto.so')).read_bytes(), 0, 0),
          ('t/crypto_test', 0o100755, (b / 'crypto_test').read_bytes(), 0, 0)]
 import tarfile
 with tempfile.TemporaryDirectory() as t:
@@ -87,19 +91,27 @@ with tempfile.TemporaryDirectory() as t:
         with tarfile.open(b / 'testdata.tar') as tf:
             tf.extractall(os.path.join(t, 't', 'src'), filter='data')
     (out / 'rd.cpio').write_bytes(pack(t, extra=files))
-subprocess.run(['docker', 'build', '-q', '-t', 'gbos-qemu', '-'], input=b'FROM debian:trixie-slim\nRUN apt-get update -qq && '
-               b'apt-get install -y -qq --no-install-recommends qemu-system-x86 >/dev/null && rm -rf /var/lib/apt/lists/*\n',
-               check=True, stdout=subprocess.DEVNULL)
+if not a.native:
+    subprocess.run(['docker', 'build', '-q', '-t', 'gbos-qemu', '-'], input=b'FROM debian:trixie-slim\nRUN apt-get update -qq && '
+                   b'apt-get install -y -qq --no-install-recommends qemu-system-x86 >/dev/null && rm -rf /var/lib/apt/lists/*\n',
+                   check=True, stdout=subprocess.DEVNULL)
 parts = pathlib.Path(a.parts).resolve()
-kvm = a.accel == 'kvm' or (a.accel == 'auto' and os.path.exists('/dev/kvm'))
-cmd = ['docker', 'run', '--rm'] + (['--device', '/dev/kvm'] if kvm else []) + [
-       '-v', f'{parts}:/parts:ro', '-v', f'{out}:/o', '-v', f'{pathlib.Path(a.kernel).resolve()}:/kernel:ro', 'gbos-qemu',
-       'qemu-system-x86_64', '-machine', 'q35' + (',accel=kvm' if kvm else ''), '-cpu', a.cpu, '-m', a.mem, '-smp', '4',
-       '-nographic', '-no-reboot', '-nic', 'none', '-kernel', '/kernel', '-initrd', '/o/rd.cpio',
-       '-append', 'console=ttyS0 8250.nr_uarts=1 loglevel=4 panic=-1 rdinit=/init' + (' noisaemu' if a.noisaemu else '')]
+kvm = a.accel == 'kvm' or (a.accel == 'auto' and os.path.exists('/dev/kvm') and not a.native)
+if a.native:
+    pp, oo, kk = str(parts), str(out), str(pathlib.Path(a.kernel).resolve())
+    cmd = ['qemu-system-x86_64', '-machine', 'q35' + (',accel=kvm' if kvm else ''), '-cpu', a.cpu, '-m', a.mem, '-smp', '4',
+           '-nographic', '-no-reboot', '-nic', 'none', '-kernel', kk, '-initrd', f'{oo}/rd.cpio',
+           '-append', 'console=ttyS0 8250.nr_uarts=1 loglevel=4 panic=-1 rdinit=/init' + (' noisaemu' if a.noisaemu else '')]
+else:
+    pp, oo = '/parts', '/o'
+    cmd = ['docker', 'run', '--rm'] + (['--device', '/dev/kvm'] if kvm else []) + [
+           '-v', f'{parts}:/parts:ro', '-v', f'{out}:/o', '-v', f'{pathlib.Path(a.kernel).resolve()}:/kernel:ro', 'gbos-qemu',
+           'qemu-system-x86_64', '-machine', 'q35' + (',accel=kvm' if kvm else ''), '-cpu', a.cpu, '-m', a.mem, '-smp', '4',
+           '-nographic', '-no-reboot', '-nic', 'none', '-kernel', '/kernel', '-initrd', '/o/rd.cpio',
+           '-append', 'console=ttyS0 8250.nr_uarts=1 loglevel=4 panic=-1 rdinit=/init' + (' noisaemu' if a.noisaemu else '')]
 print('qemu: %s, cpu %s%s%s' % ('kvm' if kvm else 'tcg', a.cpu, ', noisaemu' if a.noisaemu else '', ", Google's libcrypto" if a.google else ''))
 for i, (serial, img) in enumerate([('system', 'system_a'), ('vendor', 'vendor_a'), ('product', 'product_a'), ('system_ext', 'system_ext_a')]):
-    cmd += ['-drive', f'if=none,id=d{i},file=/parts/{img}.img,format=raw,readonly=on', '-device', f'nvme,drive=d{i},serial={serial}']
+    cmd += ['-drive', f'if=none,id=d{i},file={pp}/{img}.img,format=raw,readonly=on', '-device', f'nvme,drive=d{i},serial={serial}']
 log = out / 'qemu.log'
 try:
     subprocess.run(cmd, stdout=open(log, 'wb'), stderr=subprocess.STDOUT, timeout=a.timeout)
@@ -117,7 +129,7 @@ elif emu_crypto:
     print('libcrypto needed the kernel emulator:\n  ' + '\n  '.join(emu_crypto))
 else:
     print('emulation profile: no libcrypto entry%s' % ('' if 'isa_emu_prof' in prof else ' (fewer than 2^20 emulated instructions in total)'))
-ok = ('SELFTEST_EXIT=0' in txt and '[  PASSED  ]' in txt and '[  FAILED  ]' not in txt
+ok = (('SELFTEST_EXIT=0' in txt or a.httpengine) and '[  PASSED  ]' in txt and '[  FAILED  ]' not in txt
       and (kvm or a.google or not emu_crypto))
 print('BORINGSSL_QEMU_PASS' if ok else 'BORINGSSL_QEMU_FAIL')
 sys.exit(0 if ok else 1)

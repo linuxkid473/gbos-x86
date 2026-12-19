@@ -45,6 +45,8 @@ TARGETS = [
 APEX_REF = ('com.google.android.conscrypt', 'lib64/libcrypto.so', 'boringssl_replace.py', 'patched/conscrypt.libcrypto.so')
 # boringssl_replace.py's "replaced" result: one shared file instead of a per-copy patch
 OURS = 'patched/libcrypto.so'
+# Cronet's own BoringSSL in the tethering APEX (not a copy of libcrypto.so: other exports, other name): replaced by our httpengine build.
+HTTPENGINE_REF = ('lib64/libcrypto_httpengine.so', 'httpengine_replace.py', 'patched/libcrypto_httpengine.so')
 
 # <hal> blocks removed from system_ext's VINTF manifest: Trusty KeyMint/RKP/SecureClock (km_compat serves them instead).
 HIDE_HALS = {('android.hardware.security.keymint', 'IKeyMintDevice/default'),
@@ -104,7 +106,7 @@ def changed_regions(a, b):
     return out
 
 
-def patch_one(tree_root, tree, rel, patcher, shipped, outdir, label):
+def patch_one(tree_root, tree, rel, patcher, shipped, outdir, label, ours=None):
     """Run one patcher on tree/rel. -> dict(entry) or None when it could not be patched."""
     src = os.path.join(base(tree_root, tree) if not tree.startswith('apex/') else os.path.join(tree_root, tree), rel)
     if not os.path.isfile(src):
@@ -117,9 +119,9 @@ def patch_one(tree_root, tree, rel, patcher, shipped, outdir, label):
         note('FAIL', '%s: %s found no match (exit %s): %s' % (label, patcher, rc, out.splitlines()[-1] if out else ''))
         return None
     if out.startswith('replaced'):
-        ship = os.path.join(USB, OURS)
+        ship = os.path.join(USB, ours or OURS)
         note('OK', '%s: %s [orig %s]' % (label, out.splitlines()[0], orig_sha[:12]))
-        return {'orig_sha': orig_sha, 'patched': ship, 'shipped': OURS}
+        return {'orig_sha': orig_sha, 'patched': ship, 'shipped': ours or OURS}
     if out.startswith('sha_redirect'):
         note('WARN', '%s: %s' % (label, out.splitlines()[0]))
     a, b = open(src, 'rb').read(), open(dst, 'rb').read()
@@ -389,6 +391,24 @@ def main(argv):
                      'not patched today' if 'patches=0' not in txt else 'nothing to patch'))
     else:
         note('FAIL', 'APEX %s has no lib64/libcrypto.so in WORK/apex (extraction failed or the APEX changed)' % name)
+
+    # Cronet's BoringSSL (libcrypto_httpengine.so): every APEX copy with the same hash gets our httpengine build
+    hrel, hpatcher, hship = HTTPENGINE_REF
+    hcopies = {}
+    for d in sorted(glob.glob(os.path.join(root, 'apex', '*'))):
+        p = os.path.join(d, hrel)
+        if os.path.isfile(p):
+            hcopies.setdefault(sha(p), []).append(os.path.basename(d))
+    if not hcopies:
+        note('WARN', 'no APEX has %s: Cronet downloads would not be affected by the BoringSSL replacement (the APEX changed?)' % hrel)
+    for h, names in sorted(hcopies.items()):
+        e = patch_one(root, 'apex/' + names[0], hrel, hpatcher, hship, outdir, 'apex/%s/%s' % (names[0], hrel), ours=hship)
+        if e:
+            entries.append(('apex', hrel, e['orig_sha'], e['shipped']))
+            copies.append((e['patched'], os.path.join(USB, e['shipped'])))
+            note('INFO', '%s %s (%s): bound to our BoringSSL' % (hrel, h[:12], ', '.join(names)))
+        else:
+            note('WARN', '%s %s (%s): not replaced; Cronet TLS runs on the emulator (slow)' % (hrel, h[:12], ', '.join(names)))
 
     # 2. derived VINTF manifest
     mf = gen_system_ext_manifest(root, outdir)
