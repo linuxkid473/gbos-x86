@@ -759,6 +759,132 @@ gbos_drm_setup() {
 }
 gbos_drm_setup
 
+# --- terminal GPU acceleration ---
+# Expose Google's Terminal GPU-accelerated renderer (Gfxstream) RRO ONLY when the hardware Vulkan
+# stack is verified end-to-end (never when software rendering is active or render nodes are unverified).
+# Test overrides: SYSFS, DEV_DRI, DEV_KVM, DEV_UDMABUF, NEWROOT, G, TERMINAL_GPU_APK.
+gbos_terminal_gpu_ensure_overlay_rw() {
+  _tg_dir="$1"
+  [ -d "$_tg_dir" ] || return 1
+  if ( : > "$_tg_dir/.gbos_rw_probe" ) 2>/dev/null; then
+    rm -f "$_tg_dir/.gbos_rw_probe" 2>/dev/null || true
+    return 0
+  fi
+  mkdir -p /tmp/gbos-tovl || return 1
+  mount --bind "$_tg_dir" /tmp/gbos-tovl || return 1
+  mount -t tmpfs -o mode=0755 tmpfs "$_tg_dir" || { umount /tmp/gbos-tovl 2>/dev/null || true; return 1; }
+  for _tg_f in /tmp/gbos-tovl/*; do
+    [ -f "$_tg_f" ] || continue
+    touch "$_tg_dir/${_tg_f##*/}" && mount --bind "$_tg_f" "$_tg_dir/${_tg_f##*/}"       || log "hook: terminal GPU: could not keep Google's overlay ${_tg_f##*/}"
+  done
+  return 0
+}
+
+gbos_terminal_gpu_select() {
+  _tg_new=${NEWROOT:-/new}
+  _tg_sys=${SYSFS:-/sys}
+  _tg_dri=${DEV_DRI:-/dev/dri}
+  _tg_kvm=${DEV_KVM:-/dev/kvm}
+  _tg_udma=${DEV_UDMABUF:-/dev/udmabuf}
+  _tg_apk=${TERMINAL_GPU_APK:-$G/display/gbos-terminal-gfxstream.apk}
+  _tg_ovl_dir=$_tg_new/vendor/overlay
+  _tg_ovl_name=gbos-terminal-gfxstream.apk
+  _tg_vk_want=${GBOS_VKINTEL_SHA:-"5c687450523ea9ed9e8d4d9cc98ef4fef6c8d592d46db4bf425ad571dc6f7c73 1fd3a1230c4bbd3815d958d305548b7dd2d74f6ad84e7dfa6f96819352dfa5b3"}
+
+  # Remove any stale staged overlay if writable before running checks
+  rm -f "$_tg_ovl_dir/$_tg_ovl_name" "$_tg_ovl_dir/$_tg_ovl_name.part" 2>/dev/null || true
+
+  if [ "${TERMINAL_GPU:-auto}" = 0 ]; then
+    log "hook: terminal GPU acceleration: unavailable (TERMINAL_GPU=0)"
+    return 1
+  fi
+  if [ "${GPU_SW:-0}" = 1 ] || [ "${GPU_SOFTWARE:-auto}" = 1 ]; then
+    log "hook: terminal GPU acceleration: unavailable (software rendering active: GPU_SW=${GPU_SW:-0} GPU_SOFTWARE=${GPU_SOFTWARE:-auto})"
+    return 1
+  fi
+
+  # Ensure /dev/kvm and /dev/udmabuf device nodes if kernel exposes them in sysfs
+  if [ ! -c "$_tg_kvm" ] && [ -f "$_tg_sys/class/misc/kvm/dev" ]; then
+    _tg_kd=$(cat "$_tg_sys/class/misc/kvm/dev" 2>/dev/null)
+    [ -n "$_tg_kd" ] && mknod -m 0666 "$_tg_kvm" c "${_tg_kd%:*}" "${_tg_kd#*:}" 2>/dev/null || true
+  fi
+  [ -c "$_tg_kvm" ] || { log "hook: terminal GPU acceleration: unavailable (reason=kvm_device_unavailable)"; return 1; }
+
+  if [ ! -c "$_tg_udma" ] && [ -f "$_tg_sys/class/misc/udmabuf/dev" ]; then
+    _tg_ud=$(cat "$_tg_sys/class/misc/udmabuf/dev" 2>/dev/null)
+    [ -n "$_tg_ud" ] && mknod -m 0666 "$_tg_udma" c "${_tg_ud%:*}" "${_tg_ud#*:}" 2>/dev/null || true
+  fi
+  [ -c "$_tg_udma" ] || { log "hook: terminal GPU acceleration: unavailable (reason=udmabuf_unavailable)"; return 1; }
+
+  # Verify a real Intel Gen 9+ DRM render node (i915 or xe) is bound and accessible
+  _tg_render=
+  _tg_drv=
+  _tg_pci=
+  for _tg_rc in "$_tg_sys"/class/drm/renderD[0-9]*; do
+    [ -e "$_tg_rc" ] || continue
+    _tg_rname=${_tg_rc##*/}
+    _tg_rd=$(readlink "$_tg_rc/device/driver" 2>/dev/null); _tg_rd=${_tg_rd##*/}
+    case "$_tg_rd" in i915|xe) ;; *) continue;; esac
+    [ "$(cat "$_tg_rc/device/vendor" 2>/dev/null)" = "0x8086" ] || continue
+    gbos_gpu_intel_has_vulkan "$_tg_rd" || continue
+    _tg_pdev=$(cat "$_tg_rc/device/device" 2>/dev/null)
+    if [ ! -c "$_tg_dri/$_tg_rname" ] && [ -f "$_tg_rc/dev" ]; then
+      _tg_rdev=$(cat "$_tg_rc/dev" 2>/dev/null)
+      mkdir -p -m 0755 "$_tg_dri" 2>/dev/null || true
+      [ -n "$_tg_rdev" ] && mknod -m 0666 "$_tg_dri/$_tg_rname" c "${_tg_rdev%:*}" "${_tg_rdev#*:}" 2>/dev/null || true
+    fi
+    if [ -c "$_tg_dri/$_tg_rname" ]; then
+      chmod 0666 "$_tg_dri/$_tg_rname" 2>/dev/null || true
+      _tg_render=$_tg_dri/$_tg_rname
+      _tg_drv=$_tg_rd
+      _tg_pci=$_tg_pdev
+      break
+    fi
+  done
+  [ -n "$_tg_render" ] || {
+    log "hook: terminal GPU acceleration: unavailable (reason=intel_render_node_unavailable cards=$(gbos_gpu_cards 2>/dev/null | tr '
+' ';'))"
+    return 1
+  }
+
+  # Verify host Vulkan loader and unmodified Google Intel Vulkan HAL (never SwiftShader/unverified)
+  [ -f "$_tg_new/system/lib64/libvulkan.so" ] || {
+    log "hook: terminal GPU acceleration: unavailable (reason=host_vulkan_loader_unavailable)"
+    return 1
+  }
+  [ -f "$_tg_new/vendor/lib64/hw/vulkan.intel.so" ] || {
+    log "hook: terminal GPU acceleration: unavailable (reason=intel_vulkan_hal_missing)"
+    return 1
+  }
+  _tg_vk_have=$(sha256sum "$_tg_new/vendor/lib64/hw/vulkan.intel.so" 2>/dev/null | cut -d' ' -f1)
+  case " $_tg_vk_want " in *" $_tg_vk_have "*) ;; *) false;; esac || {
+    log "hook: terminal GPU acceleration: unavailable (reason=intel_vulkan_hal_unverified have=$_tg_vk_have want=$_tg_vk_want)"
+    return 1
+  }
+
+  # Verify AVF APEX and signed RRO APK exist
+  _tg_virt=0
+  for _tg_ax in "$_tg_new/system/apex/com.google.android.virt"* "$_tg_new/system/apex/com.android.virt"*; do
+    [ -e "$_tg_ax" ] && { _tg_virt=1; break; }
+  done
+  [ "$_tg_virt" = 1 ] || { log "hook: terminal GPU acceleration: unavailable (reason=virt_apex_unavailable)"; return 1; }
+  [ -s "$_tg_apk" ] || { log "hook: terminal GPU acceleration: unavailable (reason=overlay_apk_unavailable)"; return 1; }
+
+  gbos_terminal_gpu_ensure_overlay_rw "$_tg_ovl_dir" || {
+    log "hook: terminal GPU acceleration: unavailable (reason=vendor_overlay_not_writable)"
+    return 1
+  }
+  if cp "$_tg_apk" "$_tg_ovl_dir/$_tg_ovl_name.part" 2>/dev/null      && chmod 0644 "$_tg_ovl_dir/$_tg_ovl_name.part" 2>/dev/null      && mv -f "$_tg_ovl_dir/$_tg_ovl_name.part" "$_tg_ovl_dir/$_tg_ovl_name" 2>/dev/null; then
+    log "hook: terminal GPU acceleration: enabled (overlay=$_tg_ovl_name driver=$_tg_drv pci=${_tg_pci:-unknown} render_node=$_tg_render vulkan_sha256=verified)"
+    return 0
+  fi
+  rm -f "$_tg_ovl_dir/$_tg_ovl_name.part" 2>/dev/null || true
+  log "hook: terminal GPU acceleration: unavailable (reason=overlay_copy_failed)"
+  return 1
+}
+# --- end terminal GPU acceleration ---
+gbos_terminal_gpu_select || true
+
 # Full CPU speed while Android boots, on every machine. Only for the boot: at boot_completed gbos.rc hands the CPUs back to Google's
 # powertool (optimize.sh cpu balanced, see gbos_cpu_power there), except in software rendering or with CPU_PERFORMANCE=1 in gbos.cfg.
 for _g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
