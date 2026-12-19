@@ -1393,6 +1393,16 @@ on property:sys.boot_completed=1
   elif [ -f $G/run.sh ]; then
     log "hook: gbos/run.sh present but ignored (RUN_SH_BACKCHANNEL is not 1 in gbos.cfg)"
   fi
+  GBOS_BERBERIS_PROPS=""
+  _nb_rc_want=""
+  case "${NATIVE_BRIDGE:-auto}" in
+    ndk|berberis|libndk_translation.so) _nb_rc_want=ndk ;;
+    houdini|libhoudini.so) _nb_rc_want=houdini ;;
+    *) grep -q 'AuthenticAMD' "${CPUINFO:-/proc/cpuinfo}" 2>/dev/null && _nb_rc_want=ndk || _nb_rc_want=houdini ;;
+  esac
+  if [ "$_nb_rc_want" = ndk ] && [ -n "${G:-}" ] && [ -f "$G/berberis17.tar.gz" ]; then
+    GBOS_BERBERIS_PROPS="    setprop berberis.mode heavy-optimize"
+  fi
   cat > /tmp/sysinit/gbos.rc <<RC
 # Rotate at 1 MB: on this stick, data written past ~4 MB of a file that stays open never reaches
 # the FAT cluster chain before power-off (fsck: "size ... should at most be 4046848"). Rotating
@@ -1749,6 +1759,7 @@ on early-init
     setprop remote_provisioning.tee.rkp_only 0
     setprop remote_provisioning.strongbox.rkp_only 0
 $GBOS_APPCAST_PROPS
+$GBOS_BERBERIS_PROPS
 on init && property:trusty.security_vm.enabled=1
     setprop desktop.security_vm.vm_image /system_ext/etc/vm/trusty_vm/desktop_trusty_ext_boot_signed.elf
     setprop trusty.security_vm.vm_cid 200
@@ -2020,12 +2031,64 @@ gbos_native_bridge_pick() {
     *) if grep -q 'AuthenticAMD' "${CPUINFO:-/proc/cpuinfo}" 2>/dev/null; then echo ndk; else echo houdini; fi;;
   esac
 }
+# Generate ARM64 cpuinfo matching all present host CPUs from a 2-CPU template.
+gbos_berberis17_cpuinfo() {
+  _ci_tpl=$1; _ci_present=$2; _ci_out=$3
+  [ -f "$_ci_tpl" ] || return 1
+  _ci_body=$(awk '/^processor[ \t]*:/ { if (_s) exit; _s=1; next } _s && /^[ \t]*$/ { exit } _s { print }' "$_ci_tpl")
+  [ -n "$_ci_body" ] || return 1
+  _ci_list=""
+  [ -f "$_ci_present" ] && IFS= read -r _ci_list < "$_ci_present" 2>/dev/null
+  [ -n "$_ci_list" ] || _ci_list="0-1"
+  _ci_old_ifs=$IFS
+  IFS=,
+  : > "$_ci_out" || { IFS=$_ci_old_ifs; return 1; }
+  _ci_first=1
+  for _ci_rng in $_ci_list; do
+    case "$_ci_rng" in
+      *-*)
+        _ci_a=${_ci_rng%-*}
+        _ci_b=${_ci_rng#*-}
+        case "$_ci_a$_ci_b" in ''|*[!0-9]*) continue ;; esac
+        _ci_i=$_ci_a
+        while [ "$_ci_i" -le "$_ci_b" ]; do
+          [ "$_ci_first" = 1 ] && _ci_first=0 || printf '\n' >> "$_ci_out"
+          printf 'processor\t: %s\n%s\n' "$_ci_i" "$_ci_body" >> "$_ci_out"
+          _ci_i=$((_ci_i + 1))
+        done
+        ;;
+      *)
+        case "$_ci_rng" in ''|*[!0-9]*) continue ;; esac
+        [ "$_ci_first" = 1 ] && _ci_first=0 || printf '\n' >> "$_ci_out"
+        printf 'processor\t: %s\n%s\n' "$_ci_rng" "$_ci_body" >> "$_ci_out"
+        ;;
+    esac
+  done
+  IFS=$_ci_old_ifs
+  [ "$_ci_first" = 0 ]
+}
 # $1 = root of the mounted Android partitions (/new). Rewrites ro.dalvik.vm.native.bridge in the prop files that name the
-# other bridge (bind-mounted copies; the erofs images are untouched).
+# other bridge (bind-mounted copies; the erofs images are untouched) and, when ndk is active with gbos/berberis17.tar.gz,
+# overlays the matching Android 17 emulator Berberis stack onto /new/system.
 gbos_native_bridge_apply() {
   _nb_want=$(gbos_native_bridge_pick)
   case "$_nb_want" in ndk) _nb_lib=libndk_translation.so; _nb_old=libhoudini.so;; *) _nb_lib=libhoudini.so; _nb_old=libndk_translation.so;; esac
-  if [ ! -f "$1/system/lib64/$_nb_lib" ] && [ ! -f "$1/vendor/lib64/$_nb_lib" ]; then
+  _nb_b17=0
+  _nb_bdir="${TMPDIR:-/tmp}/berberis17"
+  if [ "$_nb_want" = ndk ] && [ -n "${G:-}" ] && [ -f "$G/berberis17.tar.gz" ]; then
+    if mkdir -p "$_nb_bdir" && mount -t tmpfs -o mode=0755 tmpfs "$_nb_bdir"; then
+      if [ -x /gbos/busybox ]; then _nb_tar="/gbos/busybox tar"; else _nb_tar="tar"; fi
+      if $_nb_tar -xzf "$G/berberis17.tar.gz" -C "$_nb_bdir"; then
+        _nb_b17=1
+        log "hook: native bridge: staged berberis17.tar.gz into $_nb_bdir"
+      else
+        log "hook: native bridge: failed to extract $G/berberis17.tar.gz, using image Berberis"
+      fi
+    else
+      log "hook: native bridge: failed to mount tmpfs at $_nb_bdir, using image Berberis"
+    fi
+  fi
+  if [ "$_nb_b17" != 1 ] && [ ! -f "$1/system/lib64/$_nb_lib" ] && [ ! -f "$1/vendor/lib64/$_nb_lib" ]; then
     log "hook: native bridge: $_nb_lib not in this image, left as it is (NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
     return 1
   fi
@@ -2033,11 +2096,80 @@ gbos_native_bridge_apply() {
   for _nb_f in "$1/system/build.prop" "$1/system/etc/prop.default" "$1/system_ext/etc/build.prop" "$1/product/etc/build.prop" "$1/vendor/default.prop" "$1/vendor/build.prop" "$1/odm/etc/build.prop"; do
     [ -f "$_nb_f" ] && grep -q "^ro\.dalvik\.vm\.native\.bridge=$_nb_old\$" "$_nb_f" 2>/dev/null || continue
     _nb_i=$((_nb_i + 1))
-    sed "s/^ro\.dalvik\.vm\.native\.bridge=$_nb_old\$/ro.dalvik.vm.native.bridge=$_nb_lib/" "$_nb_f" > "${TMPDIR:-/tmp}/nb_prop_${_nb_i}.prop" \
-      && mount --bind "${TMPDIR:-/tmp}/nb_prop_${_nb_i}.prop" "$_nb_f" \
-      && log "hook: native bridge: switched to $_nb_lib in ${_nb_f#$1} (NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
+    _nb_pf="${TMPDIR:-/tmp}/nb_prop_${_nb_i}.prop"
+    if [ "$_nb_b17" = 1 ] && [ "$_nb_f" = "$1/system/build.prop" ]; then
+      sed -e "s/^ro\.dalvik\.vm\.native\.bridge=$_nb_old\$/ro.dalvik.vm.native.bridge=$_nb_lib/" \
+          -e "s/^ro\.berberis\.version=.*/ro.berberis.version=16.0.0/" \
+          -e "s/^ro\.ndk_translation\.version=.*/ro.ndk_translation.version=16.0.0/" \
+          "$_nb_f" > "$_nb_pf" \
+        && { grep -q '^ro\.berberis\.flags=' "$_nb_pf" 2>/dev/null || printf '\nro.berberis.flags=accurate-sigsegv\n' >> "$_nb_pf"; } \
+        && chmod 0644 "$_nb_pf" \
+        && mount --bind "$_nb_pf" "$_nb_f" \
+        && log "hook: native bridge: switched to $_nb_lib in ${_nb_f#$1} (berberis17 props, NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
+    else
+      sed "s/^ro\.dalvik\.vm\.native\.bridge=$_nb_old\$/ro.dalvik.vm.native.bridge=$_nb_lib/" "$_nb_f" > "$_nb_pf" \
+        && chmod 0644 "$_nb_pf" \
+        && mount --bind "$_nb_pf" "$_nb_f" \
+        && log "hook: native bridge: switched to $_nb_lib in ${_nb_f#$1} (NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
+    fi
   done
   [ "$_nb_i" = 0 ] && log "hook: native bridge: $_nb_lib (no prop file named $_nb_old; NATIVE_BRIDGE=${NATIVE_BRIDGE:-auto})"
+  if [ "$_nb_b17" = 1 ]; then
+    for _nb_hl in libndk_translation.so libberberis_exec_region.so; do
+      if [ -f "$_nb_bdir/lib64/$_nb_hl" ] && [ -f "$1/system/lib64/$_nb_hl" ]; then
+        chmod 0644 "$_nb_bdir/lib64/$_nb_hl" \
+          && mount --bind "$_nb_bdir/lib64/$_nb_hl" "$1/system/lib64/$_nb_hl" \
+          && log "hook: native bridge: berberis17 bound /system/lib64/$_nb_hl" \
+          || log "hook: native bridge: berberis17 FAILED binding /system/lib64/$_nb_hl"
+      fi
+    done
+    if [ -d "$_nb_bdir/lib64_arm64" ] && [ -d "$1/system/lib64/berberis/arm64" ]; then
+      if mount -t tmpfs -o mode=0755 tmpfs "$1/system/lib64/berberis/arm64" \
+         && cp -a "$_nb_bdir/lib64_arm64/." "$1/system/lib64/berberis/arm64/" \
+         && chmod 0644 "$1/system/lib64/berberis/arm64/"*.so; then
+        _nb_so_cnt=$(ls -1 "$1/system/lib64/berberis/arm64/"*.so 2>/dev/null | wc -l)
+        log "hook: native bridge: berberis17 populated /system/lib64/berberis/arm64 ($_nb_so_cnt .so files)"
+      else
+        log "hook: native bridge: berberis17 FAILED populating /system/lib64/berberis/arm64"
+      fi
+    fi
+    if [ -d "$1/system/bin" ] && [ -d "$_nb_bdir/bin_arm64" ] && [ -f "$_nb_bdir/bin/ndk_translation_program_runner_binfmt_misc_arm64" ]; then
+      mkdir -p "$_nb_bdir/bin_up/arm64" "$_nb_bdir/bin_up/berberis/arm64" "$_nb_bdir/bin_wk" \
+        && cp -a "$_nb_bdir/bin_arm64/." "$_nb_bdir/bin_up/arm64/" \
+        && cp -a "$_nb_bdir/bin_arm64/." "$_nb_bdir/bin_up/berberis/arm64/" \
+        && cp -f "$_nb_bdir/bin/ndk_translation_program_runner_binfmt_misc_arm64" "$_nb_bdir/bin_up/ndk_translation_program_runner_binfmt_misc_arm64" \
+        && chmod 0755 "$_nb_bdir/bin_up" "$_nb_bdir/bin_up/arm64" "$_nb_bdir/bin_up/berberis" "$_nb_bdir/bin_up/berberis/arm64" \
+           "$_nb_bdir/bin_up/arm64/app_process64" "$_nb_bdir/bin_up/arm64/linker64" \
+           "$_nb_bdir/bin_up/berberis/arm64/app_process64" "$_nb_bdir/bin_up/berberis/arm64/linker64" \
+           "$_nb_bdir/bin_up/ndk_translation_program_runner_binfmt_misc_arm64" \
+        && mount -t overlay overlay -o "lowerdir=$1/system/bin,upperdir=$_nb_bdir/bin_up,workdir=$_nb_bdir/bin_wk" "$1/system/bin" \
+        && log "hook: native bridge: berberis17 mounted /system/bin overlay (arm64 + berberis/arm64 + binfmt runner)" \
+        || {
+          log "hook: native bridge: berberis17 /system/bin overlay failed, falling back to bind mounts"
+          if [ -f "$1/system/bin/ndk_translation_program_runner_binfmt_misc_arm64" ]; then
+            chmod 0755 "$_nb_bdir/bin/ndk_translation_program_runner_binfmt_misc_arm64" \
+              && mount --bind "$_nb_bdir/bin/ndk_translation_program_runner_binfmt_misc_arm64" "$1/system/bin/ndk_translation_program_runner_binfmt_misc_arm64" \
+              && log "hook: native bridge: berberis17 bound binfmt runner (fallback)"
+          fi
+          if [ -d "$1/system/bin/berberis/arm64" ]; then
+            mount -t tmpfs -o mode=0755 tmpfs "$1/system/bin/berberis/arm64" \
+              && cp -a "$_nb_bdir/bin_arm64/." "$1/system/bin/berberis/arm64/" \
+              && chmod 0755 "$1/system/bin/berberis/arm64/app_process64" "$1/system/bin/berberis/arm64/linker64" \
+              && log "hook: native bridge: berberis17 populated /system/bin/berberis/arm64 (fallback)"
+          fi
+        }
+    fi
+    if [ -f "$_nb_bdir/etc/cpuinfo.arm64.txt" ] && [ -f "$1/system/etc/berberis/cpuinfo.arm64.txt" ]; then
+      if gbos_berberis17_cpuinfo "$_nb_bdir/etc/cpuinfo.arm64.txt" "${CPU_PRESENT:-/sys/devices/system/cpu/present}" "$_nb_bdir/cpuinfo.arm64.txt" \
+         && chmod 0644 "$_nb_bdir/cpuinfo.arm64.txt" \
+         && mount --bind "$_nb_bdir/cpuinfo.arm64.txt" "$1/system/etc/berberis/cpuinfo.arm64.txt"; then
+        _nb_cpus=$(grep -c '^processor' "$_nb_bdir/cpuinfo.arm64.txt" 2>/dev/null)
+        log "hook: native bridge: berberis17 bound /system/etc/berberis/cpuinfo.arm64.txt (${_nb_cpus:-?} CPUs)"
+      else
+        log "hook: native bridge: berberis17 FAILED generating/binding cpuinfo.arm64.txt"
+      fi
+    fi
+  fi
   return 0
 }
 # --- end native bridge ---
