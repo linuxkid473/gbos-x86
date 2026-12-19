@@ -27,10 +27,13 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LC_ALL=C; export LC_ALL
 die() { echo "make_system_update: $*" >&2; exit 1; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT HUP INT TERM
+# An encrypted signing key asks for its passphrase on every openssl call. tools/release.sh asks once and exports it as
+# GBOS_KEY_PASSPHRASE (a CI run gets it from a secret); openssl reads it from the environment, so it is never on a command line.
+PASSIN=; [ -z "${GBOS_KEY_PASSPHRASE:-}" ] || PASSIN="-passin env:GBOS_KEY_PASSPHRASE"
 
 in_git() { git -C "$1" rev-parse --show-toplevel >/dev/null 2>&1; }
 pub_of_key() { # KEY.pem -> public key file text
-  _m=$(openssl rsa -in "$1" -noout -modulus) || die "cannot read $1"
+  _m=$(openssl rsa $PASSIN -in "$1" -noout -modulus) || die "cannot read $1"
   _m=${_m#Modulus=}
   [ ${#_m} = 768 ] || die "$1 is not an RSA-3072 key"
   printf 'gbos86-sysupdate-key 1\nrsa3072 %s\n' "$_m"
@@ -211,7 +214,7 @@ cmd_build() {
   [ -e "$B" ] && die "$B exists"
   mkdir -p "$B/files"
   cp "$T/manifest" "$B/manifest"
-  openssl dgst -sha256 -sign "$KEY" -out "$T/sig.bin" "$B/manifest" || die "signing failed"
+  openssl dgst -sha256 -sign "$KEY" $PASSIN -out "$T/sig.bin" "$B/manifest" || die "signing failed"
   printf 'rsa3072-sha256 %s\n' "$(od -An -tx1 -v "$T/sig.bin" | tr -d ' \n')" > "$B/manifest.sig"
   [ "$(stat -c %s "$B/manifest.sig")" = 784 ] || die "the key is not RSA-3072"
   # files/: everything (full) or what differs from the base (delta)

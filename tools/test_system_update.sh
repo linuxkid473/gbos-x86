@@ -469,6 +469,11 @@ EOPM
 chmod 755 "$FB/pm"
 check "install-app: an Updater signed with another key is uninstalled and replaced" "mkdir -p '$T/ia2tmp'; SU_APP_TMP='$T/ia2tmp' PATH='$FB':\$PATH LK mi-ro-dev install-app '$T/ia2' 4 >/dev/null 2>&1; [ \"\$(cat '$T/fakepm.state')\" = new ] && grep -q 'signed with another key' '$T/ia2/logs/boot-4/updater-app.txt' && grep -q 'after uninstall: Success' '$T/ia2/logs/boot-4/updater-app.txt'"
 
+# an encrypted signing key: the passphrase comes from GBOS_KEY_PASSPHRASE (tools/release.sh asks once; CI gets it from a secret)
+openssl pkcs8 -topk8 -v2 aes-256-cbc -in "$KEY" -passout pass:testpw -out "$T/enc.pem" 2>/dev/null
+check "encrypted key: pubkey with GBOS_KEY_PASSPHRASE gives the same public key" "[ \"\$(GBOS_KEY_PASSPHRASE=testpw sh '$ROOT/tools/make_system_update.sh' pubkey '$T/enc.pem')\" = \"\$(sh '$ROOT/tools/make_system_update.sh' pubkey '$KEY')\" ]"
+check "encrypted key: a wrong passphrase is refused" "! GBOS_KEY_PASSPHRASE=nope sh '$ROOT/tools/make_system_update.sh' pubkey '$T/enc.pem' >/dev/null 2>&1"
+
 # --- cleanup: the folder an installed update was staged from is deleted from the laptop's storage, and only that one
 CG=$T/cg/gbos; CB=$T/cg/media0; CR=$T/cg/rec/staged-source; mkdir -p "$CG/update" "$CB/Download/gbos86-update-5-abc" "$T/cg/rec"
 echo 'gbos86-set 1 seq 5' > "$CB/Download/gbos86-update-5-abc/manifest"; echo f > "$CB/Download/gbos86-update-5-abc/hook.sh"

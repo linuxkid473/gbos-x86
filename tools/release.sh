@@ -264,6 +264,13 @@ fi
 say "3. signing key"
 grep -qE '^rsa3072 [0-9A-Fa-f]{768}$' usb/sysupdate.pub || die "usb/sysupdate.pub is the placeholder (no key): laptops would refuse everything"
 if [ -n "$KEY" ]; then
+  # an encrypted key: ask for the passphrase once for the whole run (it stays in this process's environment, never on disk or in a
+  # command line); a CI run sets GBOS_KEY_PASSPHRASE itself
+  if [ -z "${GBOS_KEY_PASSPHRASE:-}" ] && [ -t 0 ] && grep -q 'BEGIN ENCRYPTED PRIVATE KEY' "$KEY" 2>/dev/null; then
+    printf '  signing key passphrase (asked once, kept only in this run): ' >&2
+    stty -echo 2>/dev/null || true; IFS= read -r GBOS_KEY_PASSPHRASE || true; stty echo 2>/dev/null || true; echo >&2
+    export GBOS_KEY_PASSPHRASE
+  fi
   sh tools/make_system_update.sh pubkey "$KEY" > "$T/pub" || die "cannot read the private key (wrong passphrase?)"
   [ "$(grep '^rsa3072 ' "$T/pub" | tr a-f A-F)" = "$(grep '^rsa3072 ' usb/sysupdate.pub | tr a-f A-F)" ] \
     || die "the signing key ($KEY) is not the key of usb/sysupdate.pub: laptops would refuse this update"

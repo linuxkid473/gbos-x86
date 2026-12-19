@@ -229,8 +229,9 @@ say "feed"
 } > "$T/feed.body"
 # one file, so replacing it on GitHub is never half done: the signed text (up to "end N"), then its signature as the last line
 { cat "$T/feed.body"; echo "end $(wc -l < "$T/feed.body")"; } > "$T/feed.signed"
-openssl dgst -sha256 -sign "$KEY" -out "$T/fsig" "$T/feed.signed" || die "signing the feed failed"
-openssl rsa -in "$KEY" -pubout -out "$T/k.pem" 2>/dev/null
+PASSIN=; [ -z "${GBOS_KEY_PASSPHRASE:-}" ] || PASSIN="-passin env:GBOS_KEY_PASSPHRASE"   # see tools/make_system_update.sh
+openssl dgst -sha256 -sign "$KEY" $PASSIN -out "$T/fsig" "$T/feed.signed" || die "signing the feed failed"
+openssl rsa $PASSIN -in "$KEY" -pubout -out "$T/k.pem" 2>/dev/null
 openssl dgst -sha256 -verify "$T/k.pem" -signature "$T/fsig" "$T/feed.signed" >/dev/null || die "the feed signature does not verify"
 { cat "$T/feed.signed"; printf 'rsa3072-sha256 %s\n' "$(od -An -tx1 -v "$T/fsig" | tr -d ' \n')"; } > "$REL/gbos86-update.feed"
 [ "$(tail -n 1 "$REL/gbos86-update.feed" | wc -c)" = 784 ] || die "the key is not RSA-3072"
