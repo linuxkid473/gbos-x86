@@ -17,6 +17,7 @@ grep -q '^CONFIG_INTEL_SKL_INT3472=m$' "$TMP/config"
 for setting in GPIO_TPS68470 REGULATOR_TPS68470 COMMON_CLK_TPS68470; do
     grep -q "^CONFIG_${setting}=m$" "$TMP/config"
 done
+grep -q '^CONFIG_X86_MSR=y$' "$TMP/config"
 python3 "$ROOT/kernel/configure_whl.py" --check "$TMP/config" > "$TMP/check.log" 2>&1 || {
     cat "$TMP/check.log" >&2
     exit 1

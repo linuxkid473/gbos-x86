@@ -150,6 +150,9 @@ _m('DELL_LAPTOP', 'DELL_WMI', 'DELL_SMBIOS', 'DELL_WMI_DESCRIPTOR', 'THINKPAD_AC
    'FUJITSU_LAPTOP', 'PANASONIC_LAPTOP', 'LG_LAPTOP', 'INTEL_HID_EVENT', 'INTEL_VBTN', 'INTEL_WMI_SBL_FW_UPDATE',
    'INTEL_PMC_CORE', 'INT3400_THERMAL', 'INT340X_THERMAL', 'INTEL_RAPL', 'X86_PKG_TEMP_THERMAL', 'WMI',
    'CHROME_PLATFORMS', 'ACPI_WMI', 'RFKILL_INPUT')
+# /dev/cpu/N/msr for root tools (issue 120: firmware asserts BD PROCHOT and holds the CPU at 800 MHz; clearing bit 0 of MSR 0x1FC
+# needs MSR access from userspace). Built in: msr.ko has no device table, so modalias coldplug would never load it.
+_y('X86_MSR')
 # AMD s2idle: without amd_pmc the SoC never reaches S0i3 during suspend (amdgpu logs "Power consumption will be higher as the kernel
 # has not been compiled with CONFIG_AMD_PMC", ~40% battery overnight; issue 51). Binds by ACPI id (AMDI0005..) through coldplug.
 # AMD_PMF is left out: it needs AMDTEE + AMD_SFH_HID and is not required for S0i3.
@@ -213,7 +216,7 @@ REQUIRED = ['DRM_I915', 'TRIM_UNUSED_KSYMS', 'MODULE_SIG_PROTECT', 'ANDROID_BIND
             'MOUSE_PS2_ELANTECH', 'MOUSE_PS2_ELANTECH_SMBUS', 'MOUSE_ELAN_I2C_SMBUS',
             'SND_HDA_SCODEC_MAX98390_I2C', 'SURFACE_KBD',
             'INTEL_VSEC', 'INTEL_PMT_TELEMETRY', 'INTEL_PMC_CORE',
-            'UCSI_ACPI', 'INTEL_MEI_HDCP']
+            'UCSI_ACPI', 'INTEL_MEI_HDCP', 'X86_MSR']
 
 
 def parse(text):
