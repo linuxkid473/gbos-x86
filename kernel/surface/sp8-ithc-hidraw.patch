@@ -1,0 +1,60 @@
+diff --git a/drivers/hid/ithc/ithc-main.c b/drivers/hid/ithc/ithc-main.c
+index 094d878..e6ccf57 100644
+--- a/drivers/hid/ithc/ithc-main.c
++++ b/drivers/hid/ithc/ithc-main.c
+@@ -421,16 +421,54 @@ static struct pci_driver ithc_driver = {
+ 	.driver.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ };
+ 
++/*
++ * Bind ithc HID devices with HID_CONNECT_HIDRAW only so raw /dev/input/event*
++ * nodes are not created (iptsd uses /dev/hidraw* directly). On Android,
++ * InputReader opens every event* node with EPOLLWAKEUP, which otherwise causes
++ * ithc_suspend()'s HID teardown to fire Pending Wakeup Sources and abort s2idle.
++ */
++static bool ithc_hid_drv_match(struct hid_device *hdev, bool ignore_special_driver)
++{
++	return hdev->dev.parent && hdev->dev.parent->driver == &ithc_driver.driver;
++}
++
++static int ithc_hid_drv_probe(struct hid_device *hdev, const struct hid_device_id *id)
++{
++	int ret = hid_parse(hdev);
++	if (ret)
++		return ret;
++	return hid_hw_start(hdev, HID_CONNECT_HIDRAW);
++}
++
++static const struct hid_device_id ithc_hid_drv_ids[] = {
++	{ HID_DEVICE(BUS_PCI, HID_GROUP_ANY, HID_ANY_ID, HID_ANY_ID) },
++	{ }
++};
++
++static struct hid_driver ithc_hid_driver = {
++	.name = "ithc-hidraw",
++	.id_table = ithc_hid_drv_ids,
++	.match = ithc_hid_drv_match,
++	.probe = ithc_hid_drv_probe,
++};
++
+ static int __init ithc_init(void)
+ {
++	int ret = hid_register_driver(&ithc_hid_driver);
++	if (ret)
++		return ret;
+ 	ithc_debug_init_module();
+-	return pci_register_driver(&ithc_driver);
++	ret = pci_register_driver(&ithc_driver);
++	if (ret)
++		hid_unregister_driver(&ithc_hid_driver);
++	return ret;
+ }
+ 
+ static void __exit ithc_exit(void)
+ {
+ 	pci_unregister_driver(&ithc_driver);
+ 	ithc_debug_exit_module();
++	hid_unregister_driver(&ithc_hid_driver);
+ }
+ 
+ module_init(ithc_init);
