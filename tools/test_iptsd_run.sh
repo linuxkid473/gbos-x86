@@ -5,7 +5,7 @@
 #   - the Surface Laptop 1 touchscreen (HID_ID ...1B96:00000979) is checked as a touchscreen and gets its EDS-v1 profile
 #   - the Surface Laptop 3 touchscreen (HID_ID ...045E:00000984) is checked as a touchscreen and gets iptsd-surface-laptop-3.conf
 #   - the Surface Pro 9 touchscreen (ithc, HID_ID 0001:...045E:00000C52) is checked as a touchscreen and gets iptsd.conf
-#   - the Surface Pro 8 touchscreen (ithc, HID_ID 0001:...045E:00000C37) likewise, next to its Type Cover
+#   - the Surface Pro 8 touchscreen (ithc, HID_ID 0001:...045E:00000C37) likewise, next to its Type Cover, with iptsd-surface-pro-8.conf
 #   - a rejecting iptsd-check-device means no start
 #   - no such touchpad: gives up (exit 0) after WAIT; without the binaries it exits at once and writes no log
 #   - the service in hook.sh is oneshot (the script exits by itself on other laptops, init must not restart it)
@@ -96,7 +96,7 @@ run $G $S GBOS_ONCE=1; rc=$?
 grep -q -- '--type touchscreen /dev/hidraw0' $G/checked 2>/dev/null && ok "SP9 checked as --type touchscreen" || bad "SP9 check args: $(cat $G/checked 2>&1)"
 grep -q -- 'hidraw2' $G/checked 2>/dev/null && bad "SP9 sensor hub was checked: $(cat $G/checked)" || ok "SP9 sensor hub is not a candidate"
 grep -q 'config .*/surface/iptsd.conf$' $G/ran 2>/dev/null && ok "SP9 runs with iptsd.conf" || bad "SP9 config: $(cat $G/ran 2>&1)"
-# 1g. Surface Pro 8 (Intel): ithc touchscreen 045E:0C37 (id from public reports, issue 103), next to the Type Cover
+# 1g. Surface Pro 8 (Intel): ithc touchscreen 045E:0C37 (confirmed on hardware 2026-12-14), next to the Type Cover
 S=$W/sys1g; G=$W/g1g
 mkdev $S hidraw0 0003:0000045E:000007E8 "Microsoft Surface Type Cover"
 mkdev $S hidraw1 0001:0000045E:00000C37 "Intel Touch Host Controller"
@@ -105,7 +105,7 @@ run $G $S GBOS_ONCE=1; rc=$?
 [ $rc = 0 ] && grep -q 'iptsd on /dev/hidraw1 ' $G/ran 2>/dev/null && ok "SP8 touchscreen: iptsd started on /dev/hidraw1" || bad "SP8: rc=$rc ran=$(cat $G/ran 2>&1)"
 grep -q -- '--type touchscreen /dev/hidraw1' $G/checked 2>/dev/null && ok "SP8 checked as --type touchscreen" || bad "SP8 check args: $(cat $G/checked 2>&1)"
 grep -q -- 'hidraw0' $G/checked 2>/dev/null && bad "SP8 Type Cover was checked: $(cat $G/checked)" || ok "SP8 Type Cover is not a candidate"
-grep -q 'config .*/surface/iptsd.conf$' $G/ran 2>/dev/null && ok "SP8 runs with iptsd.conf" || bad "SP8 config: $(cat $G/ran 2>&1)"
+grep -q 'config .*/surface/iptsd-surface-pro-8.conf$' $G/ran 2>/dev/null && ok "SP8 runs with iptsd-surface-pro-8.conf" || bad "SP8 config: $(cat $G/ran 2>&1)"
 # a product id that only starts like 001F must not match
 S=$W/sys1c; G=$W/g1c; mkdev $S hidraw0 0044:00001B96:0000001F0 "not IPTS"; mkstick $G 0
 run $G $S GBOS_WAIT=0; rc=$?
