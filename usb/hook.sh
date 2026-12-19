@@ -1964,6 +1964,7 @@ DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_c
 # 7320, NVMe boot 14: 650 times in two minutes). gbos_kbd_backlight_idc writes a copy that points at this laptop's own
 # *::kbd_backlight LED (dell::kbd_backlight here), with brightness steps that land on each of its levels: Android's levels are
 # 0-255 and EventHub scales them by the LED's max_brightness (Dell: 2 levels), so Google's 0..54 would all round to off.
+# Only used when Android should drive the LED (gbos_kbd_backlight_mode below).
 gbos_kbd_backlight_idc() { # SRC_IDC OUT_IDC [SYSFS_ROOT]: prints "LED_DIR MAX" when it wrote OUT_IDC
   _ks=${3:-}
   _kn=$(sed -n 's/^device\.additionalSysfsLedsNode *= *//p' "$1" 2>/dev/null | head -n 1)
@@ -1995,17 +1996,48 @@ gbos_kbd_backlight_owner() { # LED_DIR [SYSFS_ROOT]
   [ -f "$_kf" ] || return 1
   chown 1000:1000 "$_kf" && chmod 0664 "$_kf"
 }
+# Who drives the LED (issues 152, 156, 166: the backlight went off on the next key press or touchpad move). Android's
+# KeyboardBacklightController writes the LED on every user activity, and until someone presses Android's own backlight
+# up/down keys (which these laptops don't have) it writes the ambient light value, which stays 0 without a light sensor.
+# A change made by the laptop's Fn key happens in the firmware and Android never reads it back, so the next key press turns
+# the light off again. So Android only gets the LED when it has a light sensor (the Latitude 7320's sensor HAL, selected
+# above); otherwise the IDC loses its LED line, the firmware and its Fn keys keep the backlight, and EventHub stops
+# writing to the missing Chromebook LED. gbos.cfg KBD_BACKLIGHT=auto (default) | android | firmware.
+gbos_kbd_backlight_mode() { # sets _kbm (android|firmware) and _kbw (why)
+  case "${KBD_BACKLIGHT:-auto}" in
+    android|firmware) _kbm=$KBD_BACKLIGHT; _kbw="KBD_BACKLIGHT=$KBD_BACKLIGHT" ;;
+    *)
+      [ "${KBD_BACKLIGHT:-auto}" = auto ] || log "hook: KBD_BACKLIGHT=$KBD_BACKLIGHT unknown, using auto"
+      if [ "${GBOS_SENSOR_HAL_SELECTED:-0}" = 1 ]; then
+        _kbm=android; _kbw="auto: Android has a light sensor"
+      else
+        _kbm=firmware; _kbw="auto: no light sensor, Android would turn it off on every key press"
+      fi ;;
+  esac
+}
+gbos_kbd_backlight_noled() { # SRC_IDC OUT_IDC: copy without Android's keyboard backlight LED
+  sed -e '/^device\.additionalSysfsLedsNode *=/d' "$1" > "$2"
+}
 _kbi=/new/vendor/usr/idc/AT_Translated_Set_2_keyboard.idc
+_kbo=/tmp/AT_Translated_Set_2_keyboard.idc
 if [ -f "$_kbi" ]; then
-  if _kbl=$(gbos_kbd_backlight_idc "$_kbi" /tmp/AT_Translated_Set_2_keyboard.idc); then
-    mount --bind /tmp/AT_Translated_Set_2_keyboard.idc "$_kbi" \
-      && log "hook: keyboard backlight: Android now drives ${_kbl% *} (max_brightness ${_kbl##* }) instead of the Chromebook EC's LED" \
+  gbos_kbd_backlight_mode
+  _kbn=$(sed -n 's/^device\.additionalSysfsLedsNode *= *//p' "$_kbi" 2>/dev/null | head -n 1)
+  _kbl=
+  if [ -z "$_kbn" ] || [ -d "$_kbn" ]; then
+    log "hook: keyboard backlight: Google's IDC kept (no LED line, or its LED exists)"
+  elif [ "$_kbm" = android ] && _kbl=$(gbos_kbd_backlight_idc "$_kbi" "$_kbo"); then
+    mount --bind "$_kbo" "$_kbi" \
+      && log "hook: keyboard backlight: Android now drives ${_kbl% *} (max_brightness ${_kbl##* }) instead of the Chromebook EC's LED ($_kbw)" \
       || log "hook: keyboard backlight: bind of the keyboard IDC FAILED"
     gbos_kbd_backlight_owner "${_kbl% *}" \
       && log "hook: keyboard backlight: ${_kbl% *}/brightness is now system:system 0664" \
       || log "hook: keyboard backlight: could not hand ${_kbl% *}/brightness to system (Android cannot set it)"
   else
-    log "hook: keyboard backlight: Google's IDC kept (its LED exists, or no *::kbd_backlight LED: $(ls /sys/class/leds 2>/dev/null | tr '\n' ' '))"
+    [ "$_kbm" = android ] && _kbw="$_kbw, but no usable *::kbd_backlight LED"
+    gbos_kbd_backlight_noled "$_kbi" "$_kbo" && mount --bind "$_kbo" "$_kbi" \
+      && log "hook: keyboard backlight: left to the firmware and its Fn keys, Android does not drive it ($_kbw; LEDs: $(ls /sys/class/leds 2>/dev/null | grep kbd_backlight | tr '\n' ' '))" \
+      || log "hook: keyboard backlight: bind of the keyboard IDC without the LED FAILED"
   fi
 fi
 # --- native bridge (ARM apps) ---
