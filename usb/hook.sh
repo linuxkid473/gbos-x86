@@ -1112,6 +1112,21 @@ gbos_touchpads() {
 }
 
 # The Goodix MOC backend supports this exact USB product only. USBDEVS is for regression tests.
+# Detect ST VD55G0 (SMO55F0) IR camera for experimental gbos_face HAL.
+gbos_ir_face_sensor() {
+  [ -d /sys/bus/acpi/devices/SMO55F0:00 ] || [ -d /sys/bus/i2c/devices/i2c-SMO55F0:00 ] || return 1
+  echo "SMO55F0"
+}
+
+# Overlay a read-only vendor folder with a tmpfs containing its existing entries plus one new file.
+# $1 = folder, $2 = filename, $3 = staging folder, $4 = source file.
+gbos_vendor_add_file() {
+  [ -d "$1" ] && [ -f "$4" ] || return 2
+  rm -rf "$3" && mkdir -p "$3" && cp -a "$1/." "$3/" && cp "$4" "$3/$2" && chmod 0644 "$3/$2" || return 2
+  mount -t tmpfs -o mode=0755 tmpfs "$1" || return 2
+  cp -a "$3/." "$1/" || { umount "$1"; return 2; }
+}
+
 gbos_goodix_fp() {
   for d in ${USBDEVS:-/sys/bus/usb/devices}/*; do
     [ "$(cat "$d/idVendor" 2>/dev/null)" = 27c6 ] || continue
@@ -1377,6 +1392,55 @@ on property:sys.boot_completed=1
       fi
     else
       log "hook: fingerprint: gbos_fp binary missing; CrosFP left as-is"
+    fi
+  fi
+  FACERC=
+  if [ "${FACE_UNLOCK:-1}" != 0 ]; then
+    if [ -x "$G/gbos_face" ]; then
+      FACEDEV=$(gbos_ir_face_sensor)
+      if [ -n "$FACEDEV" ]; then
+        FACELOG=$(gbos_system_log face.txt)
+        cat > /tmp/android.hardware.biometrics.face.perm.xml <<'FACEXML'
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <feature name="android.hardware.biometrics.face" />
+</permissions>
+FACEXML
+        cat > /tmp/android.hardware.biometrics.face.vintf.xml <<'FACEVINTF'
+<manifest version="9.0" type="device">
+    <hal format="aidl">
+        <name>android.hardware.biometrics.face</name>
+        <version>5</version>
+        <fqname>IFace/default</fqname>
+    </hal>
+</manifest>
+FACEVINTF
+        _fpok=1
+        gbos_vendor_add_file /new/vendor/etc/permissions android.hardware.biometrics.face.xml /tmp/vperm /tmp/android.hardware.biometrics.face.perm.xml || _fpok=0
+        gbos_vendor_add_file /new/vendor/etc/vintf/manifest android.hardware.biometrics.face.xml /tmp/vvintf /tmp/android.hardware.biometrics.face.vintf.xml || _fpok=0
+        if [ "$_fpok" = 1 ]; then
+          FACERC="# Experimental ST VD55G0 IR face HAL ($FACEDEV), Class 2 WEAK.
+service gbos_face /postinstall/gbos/gbos_face --log $FACELOG
+    class hal
+    user system
+    group system camera video
+    seclabel u:r:hal_face_default:s0
+    interface aidl android.hardware.biometrics.face.IFace/default
+    disabled
+    oneshot
+on post-fs-data
+    mkdir /data/vendor/gbos_face 0770 system system
+    chown system system /sys/class/leds/SMO55F0_00::privacy_led/brightness
+    start gbos_face"
+          log "hook: face: starting gbos_face HAL for $FACEDEV (VINTF + feature injected)"
+        else
+          log "hook: face: failed to overlay vendor permission/VINTF XML for $FACEDEV"
+        fi
+      else
+        log "hook: face: SMO55F0 IR camera not present; skipping gbos_face"
+      fi
+    else
+      log "hook: face: gbos_face binary missing; skipping"
     fi
   fi
   # Debug backchannel, off by default: with RUN_SH_BACKCHANNEL=1 in gbos.cfg, a gbos/run.sh put on the volume (from another computer) is
@@ -1730,6 +1794,8 @@ service gbos_soft_gk /postinstall/gbos/soft_gk
 $GBOS_THERMAL_HAL_RC
 
 $FPRC
+
+$FACERC
 
 $GBOS_ATH11K_PS_RC
 
