@@ -39,6 +39,9 @@
 /gatekeeper/soft_gk
 /fingerprint/libs/
 /fingerprint/gbos_fp
+/face/gbos_face
+/usb/gbos_face
+/usb/face_models/
 /fingerprint/goodix_test
 *.o
 __pycache__/
