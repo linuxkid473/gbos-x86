@@ -136,3 +136,8 @@ open(regs, 'w').write(r)
 open(tbl, 'w').write(t)
 print('surface: mei Ice Lake iTouch id added')
 EOF
+
+# Surface Pro 9 IR camera (SMO55F0 / ST VD55G0, ported from linux-surface/kernel PR #169)
+apply_once $P/05-ipu-bridge-smo55f0.patch
+apply_once $P/06-int3472-dovdd-smo55f0.patch
+apply_once $P/07-vd55g0-ir-camera.patch

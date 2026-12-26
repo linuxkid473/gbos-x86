@@ -163,7 +163,7 @@ _m('MMC_SDHCI', 'MMC_SDHCI_PCI', 'MMC_REALTEK_PCI', 'MISC_RTSX_PCI', 'MISC_RTSX_
 # Board data and sensor/VCM wiring are applied by isa_emu_patch/camera_7320.py.
 # Android Camera3 integration and hardware frame capture remain separate requirements.
 _y('MEDIA_PCI_SUPPORT')
-_m('IPU_BRIDGE', 'VIDEO_INTEL_IPU6', 'VIDEO_OV5675', 'VIDEO_OV8856', 'VIDEO_DW9714', 'INTEL_SKL_INT3472',
+_m('IPU_BRIDGE', 'VIDEO_INTEL_IPU6', 'VIDEO_OV5675', 'VIDEO_OV8856', 'VIDEO_DW9714', 'VIDEO_VD55G', 'INTEL_SKL_INT3472',
    'GPIO_TPS68470', 'REGULATOR_TPS68470', 'COMMON_CLK_TPS68470')
 # Audio: every common HDA codec, plus SOF for machines with DMIC/SoundWire (HDA is still preferred when it works).
 _m('SND_HDA_CODEC_CIRRUS', 'SND_HDA_CODEC_CS420X', 'SND_HDA_CODEC_CS421X', 'SND_HDA_CODEC_CS8409', 'SND_HDA_CODEC_CONEXANT',
