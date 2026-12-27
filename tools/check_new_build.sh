@@ -7,7 +7,7 @@
 #   3. as a fallback, scrapes build ids from a third-party index (aluminium-os.com, same board page) and from cros.tech's version table;
 #      neither is Google, both can lag or change layout, so treat "nothing newer" as "nothing newer that they list";
 #   4. with an id as argument (a build you heard about), probes dl.google.com/.../lapis-user/<id>/recovery.zip directly;
-#   5. asks Google's update server what it offers lapis/parts' build (tools/ota_check.py; needs docker), which knows new builds first.
+#   5. asks Google's update server what it offers lapis/parts' build (tools/ota_check.py; needs dump.erofs or docker), which knows new builds first.
 # Prints what it found and, for a newer build, the exact steps from porting.md. Downloads nothing but headers, the small catalog and two HTML pages.
 #   tools/check_new_build.sh [BUILD_ID]
 . "$(dirname "$0")/../lapis/BUILD"
@@ -50,16 +50,22 @@ for i in $(printf '%s\n' $IDS | sort -u); do [ "$i" -gt "$BUILD_ID" ] 2>/dev/nul
 # Google's update server (the check-in a Googlebook makes; tools/ota_check.py) knows a build before its recovery image is
 # in the catalog. Asked for lapis/parts' build, which is the pinned one after ./build.sh.
 R=$(cd "$(dirname "$0")/.." && pwd)
-if [ -f "$R/lapis/parts/vendor_a.img" ] && command -v docker >/dev/null 2>&1; then
-  OTA=$(python3 -I "$R/tools/ota_check.py" --from "$R/lapis/parts" 2>/dev/null)
+if [ -f "$R/lapis/parts/vendor_a.img" ]; then
+  ERR=$(mktemp)
+  OTA=$(python3 -I "$R/tools/ota_check.py" --from "$R/lapis/parts" 2>"$ERR"); ORC=$?
+  WHY=$(tail -n 1 "$ERR"); rm -f "$ERR"
   OPOST=$(printf '%s\n' "$OTA" | sed -n 's/^OTA_POST=//p'); OTYPE=$(printf '%s\n' "$OTA" | sed -n 's/^OTA_TYPE=//p')
   OSIZE=$(printf '%s\n' "$OTA" | sed -n 's/^OTA_SIZE=//p'); OID=$(printf '%s\n' "$OPOST" | sed -n 's#.*/\([0-9][0-9]*\):.*#\1#p')
   if [ -n "$OID" ]; then
     echo "update server: offers $OPOST ($OTYPE, $((OSIZE / 1000000)) MB)"
     [ "$OID" -gt "$BUILD_ID" ] 2>/dev/null && case " $NEWER " in *" $OID "*) ;; *) NEWER="$NEWER $OID"; OTAONLY=$OID;; esac
-  else
+  elif [ "$ORC" = 1 ]; then
     echo "update server: no update offered for lapis/parts' build"
+  else
+    echo "update server: NOT CHECKED (${WHY:-ota_check.py exit $ORC})"; UNCHECKED=1
   fi
+else
+  echo "update server: NOT CHECKED (no lapis/parts/vendor_a.img: ./build.sh makes it)"; UNCHECKED=1
 fi
 if [ -n "$NEWER" ]; then
   echo; echo "NEWER build(s): $NEWER"
@@ -70,5 +76,5 @@ if [ -n "$NEWER" ]; then
   echo "  3. tools/port_build.sh --write --product; sh tools/test_port_scripts.sh"
   echo "  see porting.md"
 else
-  echo; echo "no build newer than $BUILD_ID found"
+  echo; echo "no build newer than $BUILD_ID found${UNCHECKED:+ (update server not checked)}"
 fi

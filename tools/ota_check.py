@@ -16,7 +16,7 @@ Exit 0 with an offer, 1 when Google offers nothing (the build is current), 2 on 
 Idea from Project Churro (tools/updater/ota-check.sh); our own code. The protobuf field numbers are Google's
 (android_checkin.proto), as used by the open-source OTA probers.
 """
-import argparse, gzip, io, os, struct, subprocess, sys, urllib.request, zipfile
+import argparse, gzip, io, os, shutil, struct, subprocess, sys, urllib.request, zipfile
 
 CHECKIN = 'https://android.googleapis.com/checkin'
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -187,15 +187,22 @@ def package_info(url, want_parts):
 
 
 def build_props(parts_dir):
-    """vendor build.prop of PARTS_DIR/vendor_a.img (fingerprint, build time) via the gbos-erofs container."""
-    try:
-        Z = ',z' if subprocess.run(['getenforce'], capture_output=True, text=True).stdout.strip() == 'Enforcing' else ''
-    except FileNotFoundError:
-        Z = ''
-    out = subprocess.run(['docker', 'run', '--rm', '-v', '%s:/p:ro%s' % (os.path.abspath(parts_dir), Z), 'gbos-erofs',
-                          'dump.erofs', '--cat', '--path=/build.prop', '/p/vendor_a.img'],
-                         capture_output=True, text=True, check=True).stdout
-    p = dict(l.split('=', 1) for l in out.splitlines() if '=' in l and not l.startswith('#'))
+    """vendor build.prop of PARTS_DIR/vendor_a.img (fingerprint, build time) via dump.erofs: the local one, else the
+    gbos-erofs container's."""
+    cmd = ['dump.erofs', '--cat', '--path=/build.prop']
+    img = os.path.join(os.path.abspath(parts_dir), 'vendor_a.img')
+    if shutil.which('dump.erofs'):
+        out = subprocess.run(cmd + [img], capture_output=True, text=True)
+    else:
+        out = None
+    if out is None or out.returncode or not out.stdout:  # an older dump.erofs has no --cat
+        try:
+            Z = ',z' if subprocess.run(['getenforce'], capture_output=True, text=True).stdout.strip() == 'Enforcing' else ''
+        except FileNotFoundError:
+            Z = ''
+        out = subprocess.run(['docker', 'run', '--rm', '-v', '%s:/p:ro%s' % (os.path.abspath(parts_dir), Z), 'gbos-erofs']
+                             + cmd + ['/p/vendor_a.img'], capture_output=True, text=True, check=True)
+    p = dict(l.split('=', 1) for l in out.stdout.splitlines() if '=' in l and not l.startswith('#'))
     return p['ro.vendor.build.fingerprint'], int(p['ro.vendor.build.date.utc'])
 
 
@@ -212,7 +219,11 @@ def main():
             ap.error('--fingerprint needs --timestamp (without it Google may offer an older build)')
         fp, ts = a.fingerprint, a.timestamp
     else:
-        fp, ts = build_props(a.parts)
+        try:  # exit 2, not Python's 1: 1 means "Google offers no update"
+            fp, ts = build_props(a.parts)
+        except Exception as e:
+            print('cannot read build.prop from %s/vendor_a.img: %s' % (a.parts, e), file=sys.stderr)
+            return 2
     step = 0
     while True:
         # fingerprint: BRAND/product/device:release/build id/incremental:type/tags
