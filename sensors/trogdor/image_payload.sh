@@ -31,6 +31,7 @@ case "${1:-}" in
     # (build/sensor-hal-inputs/INPUTS/ndk -> ../ndk), which would dangle with only INPUTS mounted.
     inputs_parent=$(dirname "$inputs")
     docker run --rm --pull=never \
+      -e GBOS_SENSOR_API="${GBOS_SENSOR_API:-35}" \
       -v "$inputs_parent:/inputs-root:ro" \
       -v "$inputs:/inputs:ro" \
       -v "$ROOT:/src:ro" \

@@ -77,6 +77,9 @@ local Android clang r584948b (`include/c++/v1`, `std::__1`, ABI 1) as `libcxx17/
 thirteen libraries from the target `vendor_a.img` (liblog from `system_a.img`). Keep the inputs
 under the ignored `build/sensor-hal-inputs/`.
 
+The default NDK link target is API 35. Set `GBOS_SENSOR_API=30` to use API 30
+stubs with a VNDK 30 target. This changes compilation and linking together.
+
 With an Android-capable clang and the inputs available in the same environment:
 
 ```

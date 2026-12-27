@@ -71,7 +71,10 @@ def main():
             includes.extend(("-isystem", base))
 
     clang = str(args.clang.resolve())
-    target_flags = ["--target=x86_64-linux-android35", f"--sysroot={sysroot}"]
+    api = os.environ.get("GBOS_SENSOR_API", "35")
+    if api not in ("30", "35"):
+        parser.error("GBOS_SENSOR_API must be 30 or 35")
+    target_flags = [f"--target=x86_64-linux-android{api}", f"--sysroot={sysroot}"]
     flags = [
         "-std=gnu++17", "-fPIC", "-fno-rtti", "-nostdinc++",
         "-isystem", str(include_roots[0]), "-I", str(source_dir),
