@@ -21,8 +21,9 @@
 #define FACE_NN_ERROR       -3
 
 #define FACE_YUNET_MIN_SCORE 0.65f
-#define FACE_EYE_MIN_SINGLE  0.25f
-#define FACE_EYE_MIN_MEAN    0.40f
+#define FACE_EYE_MIN_SINGLE  0.15f
+#define FACE_EYE_MIN_MEAN    0.20f
+#define FACE_EYE_MIN_STRONG  0.25f
 
 struct face_nn_result {
 	float face_score;
@@ -520,9 +521,13 @@ static int face_nn_process(const uint8_t *y10_on, uint32_t bpl, uint32_t w, uint
 	g_nn.ort->ReleaseValue(o_out);
 
 	if (check_eyes) {
+		float min_eye = res->eye_l < res->eye_r ? res->eye_l : res->eye_r;
+		float max_eye = res->eye_l > res->eye_r ? res->eye_l : res->eye_r;
 		float mean_eye = 0.5f * (res->eye_l + res->eye_r);
-		if (res->eye_l < FACE_EYE_MIN_SINGLE || res->eye_r < FACE_EYE_MIN_SINGLE ||
-		    mean_eye < FACE_EYE_MIN_MEAN) {
+		/* Accept both eyes open, or one clearly open eye when the far eye is shadowed by IR angle/glasses. */
+		bool both_ok = (min_eye >= FACE_EYE_MIN_SINGLE && mean_eye >= FACE_EYE_MIN_MEAN);
+		bool strong_one = (max_eye >= FACE_EYE_MIN_STRONG);
+		if (!both_ok && !strong_one) {
 			res->infer_ms = (int32_t)(now_ms() - t0);
 			return FACE_NN_EYES_CLOSED;
 		}

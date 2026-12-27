@@ -698,6 +698,13 @@ static void run_op(struct op *op)
 		struct ir_capture_result cap;
 		bool req_eyes = ss->st.feat_require_attention;
 		int rc = ir_capture_pair(&cap, &op->cancelled, req_eyes);
+		if (!op->cancelled && rc == 0 && cap.liveness_ok && cap.nn_rc == FACE_NN_EYES_CLOSED) {
+			/* Retry once after 150ms so a natural blink does not cause an instant reject. */
+			for (int w = 0; w < 3 && !op->cancelled; w++)
+				usleep(50 * 1000);
+			if (!op->cancelled)
+				rc = ir_capture_pair(&cap, &op->cancelled, req_eyes);
+		}
 		if (op->cancelled) {
 			cb_error(ss, ERR_CANCELED, 0);
 			break;

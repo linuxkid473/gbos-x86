@@ -26,7 +26,7 @@ Models are **not** committed to git; `face/fetch_models.sh` downloads them into 
 | `ocec_s.onnx` | PINTO0309/OCEC / MIT | ~483 KB | Per-eye openness check (`[2,3,24,40]`, local min/max normalized) |
 
 - **Multi-subtemplate enrollment**: single stock Android 17 enrollment captures 4 consecutive valid frames (`remaining: 3 -> 2 -> 1 -> 0`, 450 ms apart) under one `faceId`; authentication takes the highest cosine similarity (threshold `0.40`).
-- **Require eyes open (`REQUIRE_ATTENTION`)**: when enabled in Settings, both eyes must pass OCEC-S (`single >= 0.25`, `mean >= 0.40`), otherwise authentication fails with `AcquiredInfo.POOR_GAZE`.
+- **Require eyes open (`REQUIRE_ATTENTION`)**: when enabled in Settings, accepts OCEC-S when `(single >= 0.15 && mean >= 0.20) || (max >= 0.25)` (tolerates single-eye IR shadowing at an angle while still rejecting closed eyes), with one 150 ms blink retry before returning `AcquiredInfo.POOR_GAZE`.
 
 ## Build & Test
 
