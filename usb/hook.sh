@@ -2426,6 +2426,19 @@ if [ -f $G/audio/gbos-hda-pch/audio_config.xml ]; then
           && log "hook: audio audio_config for Dell Latitude 7320 Detachable (RT711/RT714) installed"
       fi
     fi
+    if [ -f $G/audio/mixer_paths_atlas.xml ] && [ -f $G/audio/audio_config_atlas.xml ] \
+       && grep -qi '^Atlas$' /sys/class/dmi/id/product_name 2>/dev/null \
+       && grep -q '\[MAX98373' /proc/asound/cards 2>/dev/null; then
+      cp $G/audio/mixer_paths_atlas.xml /tmp/gbos-audio/$AC/mixer_paths.xml \
+        && cp $G/audio/audio_config_atlas.xml /tmp/gbos-audio/$AC/audio_config.xml \
+        && sed "s/<soundcard>PCH/<soundcard>MAX98373/; s#gbos-hda-pch#$AC#" $G/audio/audio_default.xml > /tmp/gbos-audio/audio_default.xml \
+        && cat /tmp/gbos-audio/$AC/audio_config.xml > $L/audio_config.generated.xml 2>/dev/null \
+        && log "hook: audio config + mixer_paths for Google Atlas (AVS MAX98373/DA7219/DMIC) installed"
+      if [ -f $G/audio/atlas_init.sh ]; then
+        sh $G/audio/atlas_init.sh "$G" > $L/atlas-audio-init.txt 2>&1 \
+          && log "hook: audio atlas_init.sh applied (MAX98373/DMIC/DA7219)"
+      fi
+    fi
     # ASRC lives in /tmp of the initramfs, which switch_root deletes: a bind mount of it is empty in Android (dras: "Failed to read
     # /vendor/etc/audio/gbos-gen/audio_config.xml"), so the files are copied into the tmpfs over /vendor/etc/audio below.
     ASRC=/tmp/gbos-audio/$AC; ADEF=/tmp/gbos-audio/audio_default.xml

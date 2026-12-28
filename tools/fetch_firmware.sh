@@ -57,8 +57,8 @@ g() { grep "$@" $W/all.txt || true; }
   g -E '^intel/ibt-'
   # i915 GuC/HuC/DMC (skl..mtl)
   g -E '^i915/'
-  # SOF audio firmware + topologies
-  g -E '^intel/(sof|sof-ipc4|sof-ace-tplg|sof-tplg)'
+  # SOF audio firmware + topologies; AVS (SKL/KBL Chromebooks, e.g. Pixelbook Go Atlas)
+  g -E '^intel/(sof|sof-ipc4|sof-ace-tplg|sof-tplg|avs)'
   # Realtek Wi-Fi/BT
   g -E '^rtw88/(rtw8822b|rtw8822c|rtw8723d|rtw8821c)_'
   g -E '^rtw89/rtw(8852a|8852b|8852bt|8852c|8851b|8922a)_fw'
