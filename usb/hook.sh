@@ -1241,6 +1241,9 @@ fi
   elif grep -qx 'Latitude 7320 Detachable' /sys/class/dmi/id/product_name 2>/dev/null &&
        [ "${CAMERA_BRIDGE:-0}" = 1 ]; then
     SURFACESTART="start gbos_camera"
+  elif grep -qx 'XPS 13 9350' /sys/class/dmi/id/product_name 2>/dev/null &&
+       [ -s "$G/ipu7hal/root.tgz" ] && [ -f "$G/ipu7hal/ipu7-camera-bridge.sh" ]; then
+    SURFACESTART="start gbos_ipu7_camera"
   else
     SURFACESTART="# gbos: no DMI-approved camera bridge or Surface sleep guard"
   fi
@@ -1671,6 +1674,14 @@ service gbos_surface_laptop1_touch_idc /system/bin/sh -c "mkdir -p /data/system/
 
 # Surface Laptop 7 IPU7 webcam bridge daemon
 service gbos_camera /system/bin/sh /postinstall/gbos/surface/surface-camera.sh $N
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
+# Dell XPS 13 9350 Lunar Lake IPU7 on-demand webcam bridge
+service gbos_ipu7_camera /system/bin/sh /postinstall/gbos/ipu7hal/ipu7-camera-bridge.sh $N
     user root
     group root
     seclabel u:r:shell:s0
