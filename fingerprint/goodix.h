@@ -20,6 +20,7 @@
 
 #define GOODIX_VID 0x27c6
 #define GOODIX_PID 0x6384
+#define GOODIX_PID_633C 0x633c
 #define GOODIX_EP_OUT 0x01
 #define GOODIX_EP_IN 0x83
 #define GOODIX_USB_BULK 0xc0185502
@@ -135,9 +136,15 @@ static inline int goodix_bulk(struct goodix *s, unsigned int ep, void *data,
 	return -GOODIX_ERRNO;
 }
 
+static inline bool goodix_pid_supported(uint16_t pid)
+{
+	return pid == GOODIX_PID || pid == GOODIX_PID_633C;
+}
+
 static inline bool goodix_probe_node(const char *path, uint16_t *pid)
 {
 	uint8_t descriptor[18];
+	uint16_t dev_pid;
 	int fd, n;
 
 	fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -145,11 +152,12 @@ static inline bool goodix_probe_node(const char *path, uint16_t *pid)
 		return false;
 	n = (int)read(fd, descriptor, sizeof(descriptor));
 	close(fd);
+	dev_pid = (uint16_t)(descriptor[10] | (uint16_t)descriptor[11] << 8);
 	if (n < (int)sizeof(descriptor) || descriptor[1] != 1 ||
 	    (descriptor[8] | (uint16_t)descriptor[9] << 8) != GOODIX_VID ||
-	    (descriptor[10] | (uint16_t)descriptor[11] << 8) != GOODIX_PID)
+	    !goodix_pid_supported(dev_pid))
 		return false;
-	*pid = (uint16_t)(descriptor[10] | (uint16_t)descriptor[11] << 8);
+	*pid = dev_pid;
 	return true;
 }
 
@@ -444,10 +452,11 @@ static inline int goodix_open_once(struct goodix *s)
 		GOODIX_LOGW("Goodix configuration status 0x%02x (continuing, as libfprint does)",
 			    response.result);
 	if (response.len >= 2)
-		GOODIX_LOGI("Goodix 27c6:6384 firmware %.8s ready, max stored prints %u",
-			    s->fw_version, (unsigned int)response.data[1]);
+		GOODIX_LOGI("Goodix 27c6:%04x firmware %.8s ready, max stored prints %u",
+			    (unsigned int)s->pid, s->fw_version, (unsigned int)response.data[1]);
 	else
-		GOODIX_LOGI("Goodix 27c6:6384 firmware %.8s ready", s->fw_version);
+		GOODIX_LOGI("Goodix 27c6:%04x firmware %.8s ready",
+			    (unsigned int)s->pid, s->fw_version);
 	s->slept_ref = GOODIX_SLEPT_NS();
 	return 0;
 fail:
