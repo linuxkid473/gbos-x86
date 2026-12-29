@@ -1884,6 +1884,8 @@ DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_c
   echo "log.tag.touchpad-inhibitor=ERROR"
   # Read by optimize.sh (gbos_cpu_power): keep the CPU at "performance" after boot.
   if [ "${CPUPERF:-0}" = 1 ]; then echo "ro.gbos.cpu_performance=1"; fi
+  # Read by optimize.sh (gbos_power_save): POWER_SAVE=1 enables PCIe ASPM powersupersave + PCI/USB runtime PM.
+  [ "${POWER_SAVE:-0}" = 1 ] && echo "ro.gbos.power_save=1"
   # Read by optimize.sh (gbos_touchpad_defaults): TOUCHPAD_DEFAULTS=0 keeps Google's touchpad defaults.
   [ "${TOUCHPAD_DEFAULTS:-1}" = 0 ] && echo "ro.gbos.touchpad_defaults=0"
   if [ "$GPU_SW" = 1 ]; then

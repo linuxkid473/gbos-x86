@@ -121,6 +121,36 @@ gbos_thermal_config > "$T/tc.json" && bad "no x86_pkg_temp zone, but a config wa
 rm -rf "$T/thermal"; mkdir -p "$T/thermal"
 gbos_thermal_config > /dev/null && bad "no thermal zones at all, but a config" || ok "no thermal zones at all: nothing"
 
+# ---------------------------------------------------------------- power save
+block "$U/optimize.sh" "power save" "end power save"
+mkpm() {
+  rm -rf "$T/sys" "$KMSG"
+  mkdir -p "$T/sys/module/pcie_aspm/parameters" \
+           "$T/sys/bus/pci/devices/0000:00:02.0/power" \
+           "$T/sys/bus/pci/devices/0000:01:00.0/power" \
+           "$T/sys/bus/pci/drivers/xe" "$T/sys/bus/pci/drivers/ath11k_pci" \
+           "$T/sys/bus/usb/devices/3-2/power"
+  echo default > "$T/sys/module/pcie_aspm/parameters/policy"
+  echo on > "$T/sys/bus/pci/devices/0000:00:02.0/power/control"
+  echo on > "$T/sys/bus/pci/devices/0000:01:00.0/power/control"
+  ln -s ../../../drivers/xe "$T/sys/bus/pci/devices/0000:00:02.0/driver"
+  ln -s ../../../drivers/ath11k_pci "$T/sys/bus/pci/devices/0000:01:00.0/driver"
+  echo on > "$T/sys/bus/usb/devices/3-2/power/control"
+  SYSFS=$T/sys
+}
+mkpm; POWER_SAVE_FORCE=0 gbos_power_save
+[ "$(cat "$T/sys/module/pcie_aspm/parameters/policy")" = default ] && [ ! -e "$KMSG" ] \
+  && ok "power_save off by default: nothing touched" || bad "power_save touched sysfs when off"
+mkpm; POWER_SAVE_FORCE=1 gbos_power_save
+[ "$(cat "$T/sys/module/pcie_aspm/parameters/policy")" = powersupersave ] \
+  && [ "$(cat "$T/sys/bus/pci/devices/0000:00:02.0/power/control")" = auto ] \
+  && [ "$(cat "$T/sys/bus/pci/devices/0000:01:00.0/power/control")" = on ] \
+  && [ "$(cat "$T/sys/bus/usb/devices/3-2/power/control")" = auto ] \
+  && grep -q '^gbos-power-save: aspm=powersupersave pci_auto=1 usb_auto=1 skipped=1$' "$KMSG" \
+  && ok "power_save=1: powersupersave, PCI/USB auto, ath11k_pci skipped" || bad "power_save=1: $(cat "$KMSG" 2>/dev/null)"
+grep -q 'echo "ro.gbos.power_save=1"' "$U/hook.sh" && grep -q 'getprop ro.gbos.power_save' "$U/optimize.sh" \
+  && ok "ro.gbos.power_save: written by hook.sh, read by optimize.sh" || bad "ro.gbos.power_save wiring"
+
 # ---------------------------------------------------------------- wiring
 if grep -q 'cpu[0-9]/cpufreq/scaling_governor performance' "$U/hook.sh"; then bad "gbos.rc still writes performance at boot_completed"; else ok "gbos.rc no longer forces performance at boot_completed"; fi
 grep -q '^    \$CPURC$' "$U/hook.sh" && grep -q 'CPURC="exec u:r:shell:s0 root root -- /system/bin/sh /postinstall/gbos/optimize.sh cpu balanced"' "$U/hook.sh" \
