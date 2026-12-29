@@ -47,7 +47,7 @@ static void *watchdog_thread(void *) {
             if (stalled > 5000) {
                 fprintf(stderr, "ipu7_v4l2_feeder: camera stalled (%lld ms without frames), exiting to reset sensor\n", stalled);
                 fflush(stderr);
-                _exit(1);
+                _exit(2);
             }
         }
     }
