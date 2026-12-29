@@ -96,6 +96,10 @@ mount -o bind "$FAKE_DIR/usb_dev/intf/video4linux/video42" "$V_REAL"
     killall -9 cameraserver 2>/dev/null || true
 ) &
 
-echo "=== Execing ipu7_v4l2_feeder in foreground (/dev/video42, 1920x1080 on-demand) ==="
-exec env LD_LIBRARY_PATH=/usr/lib/ipu7x:/usr/lib CAMERA_CFG_PATH=/etc/camera/ipu7x/ \
-    chroot "$R" /usr/bin/ipu7_v4l2_feeder --out /dev/video42 --width 1920 --height 1080
+echo "=== Running ipu7_v4l2_feeder in foreground (/dev/video42, 1920x1080 on-demand, auto-recover) ==="
+while true; do
+    env LD_LIBRARY_PATH=/usr/lib/ipu7x:/usr/lib CAMERA_CFG_PATH=/etc/camera/ipu7x/ \
+        chroot "$R" /usr/bin/ipu7_v4l2_feeder --out /dev/video42 --width 1920 --height 1080
+    echo "=== ipu7_v4l2_feeder exited ($?), restarting in 1s ==="
+    sleep 1
+done

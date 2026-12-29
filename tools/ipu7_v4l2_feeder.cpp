@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // On-demand Intel IPU7 (libcamhal) -> v4l2loopback (1920x1080 YUYV) camera feeder for gbOS86.
+#include <atomic>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/videodev2.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -27,6 +29,30 @@ using namespace icamera;
 
 static volatile sig_atomic_t g_stop = 0;
 static void on_sig(int) { g_stop = 1; }
+
+static std::atomic<int> g_session_active(0);
+static std::atomic<long long> g_last_frame_ms(0);
+
+static long long now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+}
+
+static void *watchdog_thread(void *) {
+    while (!g_stop) {
+        sleep(1);
+        if (g_session_active.load()) {
+            long long stalled = now_ms() - g_last_frame_ms.load();
+            if (stalled > 5000) {
+                fprintf(stderr, "ipu7_v4l2_feeder: camera stalled (%lld ms without frames), exiting to reset sensor\n", stalled);
+                fflush(stderr);
+                _exit(1);
+            }
+        }
+    }
+    return nullptr;
+}
 
 static bool subscribe_client_usage(int fd) {
     struct v4l2_event_subscription sub = {};
@@ -142,6 +168,9 @@ static int run_session(int cam_id, int out_fd, int w, int h, bool flip180) {
     fprintf(stderr, "ipu7_v4l2_feeder: session started %dx%d (stride=%d, buf=%d, flip180=%d)\n",
             w, h, stride, buf_size, flip180);
 
+    g_last_frame_ms.store(now_ms());
+    g_session_active.store(1);
+
     unsigned long frames = 0;
     int idle_frames = 0;
     while (!g_stop) {
@@ -162,6 +191,7 @@ static int run_session(int cam_id, int out_fd, int w, int h, bool flip180) {
             usleep(10000);
             continue;
         }
+        g_last_frame_ms.store(now_ms());
         nv12_to_yuyv((const uint8_t *)out_buf->addr, yuyv, w, h, stride, flip180);
         ssize_t wr = write(out_fd, yuyv, (size_t)w * h * 2);
         (void)wr;
@@ -173,6 +203,7 @@ static int run_session(int cam_id, int out_fd, int w, int h, bool flip180) {
         camera_stream_qbuf(cam_id, &out_buf, 1);
     }
 
+    g_session_active.store(0);
     free(yuyv);
     camera_device_stop(cam_id);
     camera_device_close(cam_id);
@@ -246,6 +277,10 @@ int main(int argc, char **argv) {
     }
 
     bool has_ev = subscribe_client_usage(out_fd);
+    pthread_t wd_tid;
+    if (pthread_create(&wd_tid, nullptr, watchdog_thread, nullptr) == 0) {
+        pthread_detach(wd_tid);
+    }
     fprintf(stderr, "ipu7_v4l2_feeder: ready on %s (%dx%d YUYV, on-demand=%d, event_wait=%d, readers=%d)\n",
             out_dev, w, h, !always_on, has_ev, get_readers(out_fd));
 
