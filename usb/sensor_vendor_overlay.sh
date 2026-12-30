@@ -10,10 +10,17 @@ gbos_prepare_sensor_vendor_overlay() {
   # /dev is tmpfs already, and stage0 moves it into the new root before switch_root.
   _sensor_tmp=${SENSOR_HAL_TMP:-/dev/.gbos-sensor-hal}
 
+  _s_vend=$(cat "$_sensor_sysfs/class/dmi/id/sys_vendor" 2>/dev/null)
+  _s_prod=$(cat "$_sensor_sysfs/class/dmi/id/product_name" 2>/dev/null)
+  _s_board=$(cat "$_sensor_sysfs/class/dmi/id/board_name" 2>/dev/null)
+  _s_match=0
+  if [ "$_s_vend" = "Dell Inc." ] && [ "$_s_prod" = "Latitude 7320 Detachable" ] && [ "$_s_board" = "0TNW0H" ]; then
+    _s_match=1
+  elif [ "$_s_vend" = "Microsoft Corporation" ] && [ "$_s_prod" = "Surface Pro 8" ]; then
+    _s_match=1
+  fi
   if [ "${SENSOR_HAL:-0}" != 1 ] ||
-     [ "$(cat "$_sensor_sysfs/class/dmi/id/sys_vendor" 2>/dev/null)" != "Dell Inc." ] ||
-     [ "$(cat "$_sensor_sysfs/class/dmi/id/product_name" 2>/dev/null)" != "Latitude 7320 Detachable" ] ||
-     [ "$(cat "$_sensor_sysfs/class/dmi/id/board_name" 2>/dev/null)" != "0TNW0H" ] ||
+     [ "$_s_match" != 1 ] ||
      [ ! -s "$_sensor_source" ] || [ ! -d "$_sensor_vendor/lib64" ] ||
      [ ! -f "$_sensor_hals" ] ||
      ! grep -Fq '/vendor/lib64/android.hardware.sensors@2.1-Desktop-IIO-Subhal.so' "$_sensor_hals"; then

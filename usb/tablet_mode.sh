@@ -64,7 +64,7 @@ tm_switch_devices() {
 tm_tablet_device() { tm_switch_devices | awk '$2 ~ /tablet/ { print $1; exit }'; }
 
 # A tablet or detachable by DMI (chassis type 30 Tablet, 32 Detachable). Convertibles (31) fold their keyboard away and report a switch.
-tm_is_slate() { case "$(cat "$TM_SYS/class/dmi/id/chassis_type" 2>/dev/null)" in 30|32) return 0 ;; esac; return 1; }
+tm_is_slate() { case "$(cat "$TM_SYS/class/dmi/id/chassis_type" 2>/dev/null)" in 30|32) return 0 ;; esac; [ "$(cat "$TM_SYS/class/dmi/id/product_name" 2>/dev/null)" = "Surface Pro 8" ] && return 0; return 1; }
 
 # Tablet state of a slate without SW_TABLET_MODE (Panasonic FZ-G2): 1 when no keyboard is attached, 0 when one is. A keyboard is an
 # input device with autorepeat (EV_REP, bit 20 of "B: EV=") that is not on the i8042 port (Phys isa0060/...): the EC's "AT Translated
@@ -99,13 +99,57 @@ tm_device_state() {
   timeout 10 dumpsys device_state 2>&1 | grep -E 'mCommittedState|mBaseState|mPendingState' | sed 's/^[[:space:]]*//' | tr '\n' ' '
 }
 
+# Re-trigger DisplayRotation's orientation listener once per active user after login (or after
+# fixed-to-user-rotation is re-applied) when accelerometer_rotation is already 1.
+tm_rotation_nudge() {
+  command -v am >/dev/null 2>&1 || return 0
+  command -v settings >/dev/null 2>&1 || return 0
+  _cu=$(am get-current-user 2>/dev/null || true)
+  [ -n "$_cu" ] || return 0
+  [ -f "$TM_RUN/rot_nudged.$_cu" ] && return 0
+  _pend="$TM_RUN/rot_nudge_pending.$_cu"
+  if [ -f "$_pend" ]; then
+    if settings --user "$_cu" put system accelerometer_rotation 1 >/dev/null 2>&1; then
+      rm -f "$_pend"
+      touch "$TM_RUN/rot_nudged.$_cu"
+      tm_log "rotation: restored accelerometer_rotation=1 for current user $_cu"
+    fi
+    return 0
+  fi
+  _ar=$(settings --user "$_cu" get system accelerometer_rotation 2>/dev/null || true)
+  case "$_ar" in
+    1)
+      touch "$_pend"
+      if settings --user "$_cu" put system accelerometer_rotation 0 >/dev/null 2>&1; then
+        if settings --user "$_cu" put system accelerometer_rotation 1 >/dev/null 2>&1; then
+          rm -f "$_pend"
+          touch "$TM_RUN/rot_nudged.$_cu"
+          tm_log "rotation: nudged accelerometer_rotation 0->1 for current user $_cu"
+        else
+          tm_log "rotation: WARNING: failed to restore accelerometer_rotation=1 for user $_cu; will retry"
+        fi
+      else
+        rm -f "$_pend"
+      fi
+      ;;
+    0)
+      touch "$TM_RUN/rot_nudged.$_cu"
+      ;;
+  esac
+}
+
 # ROTATION=1: re-apply the display-0 policy whenever it is not "disabled". $1 = why we looked.
 tm_rotation_check() {
   [ "$TM_ROTATION" = 1 ] || return 0
   _mode=$(echo $(cmd window fixed-to-user-rotation 2>&1))
-  [ "$_mode" = disabled ] && return 0
+  if [ "$_mode" = disabled ]; then
+    tm_rotation_nudge
+    return 0
+  fi
   if cmd window fixed-to-user-rotation disabled >/dev/null 2>&1; then
     tm_log "rotation: fixed-to-user-rotation was '$_mode' ($1); re-applied disabled, now '$(echo $(cmd window fixed-to-user-rotation 2>&1))'; user-rotation: $(echo $(cmd window user-rotation 2>&1))"
+    rm -f "$TM_RUN"/rot_nudged.* "$TM_RUN"/rot_nudge_pending.*
+    tm_rotation_nudge
   else
     tm_log "rotation: ERROR: fixed-to-user-rotation was '$_mode' ($1) and cmd window fixed-to-user-rotation disabled failed"
     return 1
