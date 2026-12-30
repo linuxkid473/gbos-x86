@@ -1,3 +1,4 @@
 linux-firmware commit: 12dfe670ce7c5987a60fab36d974c4a7d2a6eeeb
 sof-bin: v2026.09.2
 ipu6-camera-bins: commit 30e87664829782811a765b0ca9eea3a878a7ff29, ipu6_fw.bin sha256 70cbe88d075dc03938a94a897912409c5fdd56dc987b3db2a9a2a867bb2f5f99
+vd55g-firmware: https://github.com/petm5/vd55g-firmware (extracted from STMicroelectronics/vd55g0-linux-driver commit 9134fe572b77f906344f37ba227f375db73dc026, GPL-2.0); vd55g0-cut1.bin sha256 c55328e33f3c98d82fe2fd0b981bd64309b897afe713c3e06783fe5b98e31e4c, vd55g0-cut2.bin sha256 4feb9ccb05601d395dff578355cc031b77d248a7dc0ba5ebfd831f08303decc7 (not committed to git; place in usb/firmware/ or verify via tools/extract_vd55g0_fw.py)
