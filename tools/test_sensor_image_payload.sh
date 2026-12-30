@@ -21,6 +21,7 @@ set -eu
 [ "$1" = run ]
 [ "$2" = --rm ]
 [ "$3" = --pull=never ]
+[ "$4" = -e ] && [ "$5" = "GBOS_SENSOR_API=${EXPECT_API:-35}" ] || exit 2
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --output ]; then
     shift
@@ -38,7 +39,9 @@ LIB="$W/out/test.so"
 PATH="$W/bin:$PATH" sh "$ROOT/sensors/trogdor/image_payload.sh" build test-inputs test-clang "$LIB"
 sh "$ROOT/sensors/trogdor/image_payload.sh" stage "$LIB" "$W/gbos"
 cmp "$LIB" "$W/gbos/sensors/android.hardware.sensors@2.1-trogdor-subhal.so"
+unset GBOS_SENSOR_API
 MOCK_OUTPUT="$W/out" PATH="$W/bin:$PATH" sh "$ROOT/sensors/trogdor/image_payload.sh" build-docker "$W/inputs" "$LIB" test-clang
+EXPECT_API=30 GBOS_SENSOR_API=30 MOCK_OUTPUT="$W/out" PATH="$W/bin:$PATH" sh "$ROOT/sensors/trogdor/image_payload.sh" build-docker "$W/inputs" "$LIB" test-clang
 cmp "$LIB" "$W/gbos/sensors/android.hardware.sensors@2.1-trogdor-subhal.so"
 if FAIL_BUILD=1 MOCK_OUTPUT="$W/out" PATH="$W/bin:$PATH" sh "$ROOT/sensors/trogdor/image_payload.sh" build-docker "$W/inputs" "$LIB" test-clang; then
   echo "failed sensor build unexpectedly succeeded" >&2
