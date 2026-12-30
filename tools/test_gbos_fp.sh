@@ -115,6 +115,10 @@ grep -q '"--no-gbos-install"' "$ROOT/fingerprint/gbos_fp.c" &&
 printf '6383\n' > "$W/usb/1-1/idProduct"
 [ -z "$(run_service 1)" ] && ok "unmatched USB product does not start HAL" || bad "USB product scoping"
 
+printf '633c\n' > "$W/usb/1-1/idProduct"
+run_service default | grep -q 'service gbos_fp /postinstall/gbos/gbos_fp' \
+  && ok "Goodix 27c6:633c (Dell XPS 13 9350 MOC B0) starts HAL" || bad "27c6:633c detection"
+
 printf '6384\n' > "$W/usb/1-1/idProduct"
 mv "$W/gbos/gbos_fp" "$W/gbos/gbos_fp.missing"
 [ -z "$(run_service 1)" ] && ok "missing HAL binary does not start service" || bad "missing binary handling"

@@ -1344,13 +1344,14 @@ gbos_touchpads() {
   }' ${INPUTS:-/proc/bus/input/devices} 2>/dev/null | sort -u
 }
 
-# The Goodix MOC backend supports this exact USB product only. USBDEVS is for regression tests.
+# The Goodix MOC backend supports verified Goodix MOC USB products. USBDEVS is for regression tests.
 gbos_goodix_fp() {
   for d in ${USBDEVS:-/sys/bus/usb/devices}/*; do
     [ "$(cat "$d/idVendor" 2>/dev/null)" = 27c6 ] || continue
-    [ "$(cat "$d/idProduct" 2>/dev/null)" = 6384 ] || continue
-    echo 27c6:6384
-    return
+    _pid=$(cat "$d/idProduct" 2>/dev/null)
+    case "$_pid" in
+      6384|633c) echo "27c6:$_pid"; return ;;
+    esac
   done
 }
 
@@ -1612,7 +1613,7 @@ on property:sys.boot_completed=1
         fi
         log "hook: fingerprint: starting Goodix HAL for $FPDEV${FPARGS:+ ($FPARGS)}"
       else
-        log "hook: fingerprint: Goodix 27c6:6384 not present; CrosFP left as-is"
+        log "hook: fingerprint: supported Goodix MOC sensor not present; CrosFP left as-is"
       fi
     else
       log "hook: fingerprint: gbos_fp binary missing; CrosFP left as-is"

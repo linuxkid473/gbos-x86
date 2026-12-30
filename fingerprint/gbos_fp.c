@@ -1370,7 +1370,9 @@ static binder_status_t write_sensor_props(AParcel *out)
 	AParcel_writeInt32(out, MAX_ENROLL);
 	AParcel_writeInt32(out, 1);		/* ComponentInfo[1] */
 	comp = begin_parcelable(out);
-	write_str(out, "Goodix fingerprint sensor (27c6:6384)");
+	char comp_id[64];
+	snprintf(comp_id, sizeof(comp_id), "Goodix fingerprint sensor (%s)", hw_version);
+	write_str(out, comp_id);
 	write_str(out, hw_version);
 	write_str(out, fw_version);
 	write_str(out, serial);
