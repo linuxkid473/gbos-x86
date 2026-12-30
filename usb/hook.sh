@@ -1344,13 +1344,12 @@ gbos_touchpads() {
   }' ${INPUTS:-/proc/bus/input/devices} 2>/dev/null | sort -u
 }
 
-# The Goodix MOC backend supports verified Goodix MOC USB products. USBDEVS is for regression tests.
+# Supported USB match-on-chip sensors: Goodix (27c6) and FocalTech (2808). USBDEVS is for regression tests.
 gbos_goodix_fp() {
   for d in ${USBDEVS:-/sys/bus/usb/devices}/*; do
-    [ "$(cat "$d/idVendor" 2>/dev/null)" = 27c6 ] || continue
-    _pid=$(cat "$d/idProduct" 2>/dev/null)
-    case "$_pid" in
-      6384|633c|6f94) echo "27c6:$_pid"; return ;;
+    _id=$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)
+    case "$_id" in
+      27c6:6384|27c6:633c|27c6:6f94|2808:a99a|2808:6553) echo "$_id"; return ;;
     esac
   done
 }
