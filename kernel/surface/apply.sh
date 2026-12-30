@@ -136,3 +136,5 @@ open(regs, 'w').write(r)
 open(tbl, 'w').write(t)
 print('surface: mei Ice Lake iTouch id added')
 EOF
+
+python3 $P/surface_battery_android.py drivers/power/supply/surface_battery.c
