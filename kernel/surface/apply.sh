@@ -22,6 +22,9 @@
 #               (their interrupts carry another requester id). Meteor Lake and newer THCs are not in ithc's table: they stay with
 #               the kernel's own intel-thc-hid (INTEL_QUICKSPI/QUICKI2C, e.g. the Surface Laptop 7 touchpad).
 #               Surface Pro 9 (i5-1235U): touch and pen work with it (issue 103, MrDanMak, boot-17: 045E:0C52).
+#   sp8-ithc-hidraw  Surface Pro 8: ithc registers its HID device with HID_CONNECT_HIDRAW only (and only for HID devices whose
+#               parent is ithc), so Android's InputReader never opens raw /dev/input/event* nodes with EPOLLWAKEUP and ithc's
+#               suspend-time HID teardown no longer aborts s2idle. iptsd reads the hidraw node as before.
 #
 # Source: github.com/linux-surface/linux-surface patches/6.18/0003-mwifiex.patch, 0005-ipts.patch and 0006-ithc.patch at commit
 # 4c057ebc8f38 (2026-11-23), GPL-2.0, authors as in each patch. The one commit of those series this tree does not need (btusb LE
@@ -51,6 +54,7 @@ apply_once $P/0003-hid-Add-support-for-Intel-Precise-Touch-and-Stylus.patch
 apply_once $P/0004-hid-ipts-Fix-size-of-synthesized-HID-data-report.patch
 apply_once $P/0005-iommu-intel-Disable-source-id-verification-for-ITHC.patch
 apply_once $P/0006-hid-Add-support-for-Intel-Touch-Host-Controller.patch
+apply_once $P/sp8-ithc-hidraw.patch
 
 python3 - drivers/iommu/intel/iommu.c <<'EOF'
 import sys

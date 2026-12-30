@@ -178,7 +178,13 @@ if [ -w /sys/bus/serial/drivers/surface_serial_hub/bind ]; then
   done
 fi
 
-echo "gbos_nos2idle" > /sys/power/wake_lock 2>/dev/null
+# Surface Pro 8 (Tiger Lake) supports real s2idle suspend cleanly once ithc is hidraw-only;
+# only hold gbos_nos2idle on other Surface models (e.g. Surface Laptop 7 Lunar Lake).
+ALLOW_S2IDLE=0
+if grep -qx 'Surface Pro 8' /sys/class/dmi/id/product_name 2>/dev/null; then
+  ALLOW_S2IDLE=1
+fi
+[ "$ALLOW_S2IDLE" = "0" ] && echo "gbos_nos2idle" > /sys/power/wake_lock 2>/dev/null
 settings put global lid_behavior 1 2>/dev/null
 
 # Check if User 10 already requested a profile before daemon restart (skip while Battery Saver is active)
@@ -206,7 +212,20 @@ bs_saved_profile=""
 bs_saved_rr=""
 
 while true; do
-  echo "gbos_nos2idle" > /sys/power/wake_lock 2>/dev/null
+  [ "$ALLOW_S2IDLE" = "0" ] && echo "gbos_nos2idle" > /sys/power/wake_lock 2>/dev/null
+
+  # After s2idle resume, ithc tears down and recreates /dev/hidraw*; kill any iptsd still
+  # blocked on a deleted hidraw fd immediately so iptsd-run.sh restarts it in <1s.
+  for _p in $(pidof iptsd 2>/dev/null); do
+    for _fd in "/proc/$_p/fd"/*; do
+      case "$(readlink "$_fd" 2>/dev/null)" in
+        /dev/hidraw*"(deleted)")
+          kill -9 "$_p" 2>/dev/null
+          break
+          ;;
+      esac
+    done
+  done
 
   # Link Android Battery Saver (low_power=1) to hardware low-power + 60 Hz.
   # Only transition on explicit "1" / "0" so transient settings failures never flap state.
@@ -300,7 +319,7 @@ while true; do
   if grep -q "closed" /proc/acpi/button/lid/*/state 2>/dev/null; then
     lid_state="closed"
   fi
-  dpms_state=$(cat /sys/class/drm/card0-eDP-1/dpms 2>/dev/null)
+  dpms_state=$(cat /sys/class/drm/card*-eDP-*/dpms 2>/dev/null | head -n 1)
   cur_brt=$(cat /sys/class/backlight/intel_backlight/brightness 2>/dev/null)
   if [ -n "$cur_brt" ] && [ "$cur_brt" -gt 100 ] 2>/dev/null; then
     saved_brt=$cur_brt
