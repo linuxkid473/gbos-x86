@@ -65,6 +65,7 @@ for src in kernel/libcamera-gbos/*.cpp; do
 	name=$(basename "$src" .cpp)
 	"$TC/bin/clang++" --target=x86_64-linux-android30 -std=c++20 -O2 -fPIC -shared \
 		-ffile-prefix-map="$MAIN/build/src/=" -ffile-prefix-map="$MAIN/build/=" \
+		-ffile-prefix-map="$SRC/=libcamera/" -ffile-prefix-map="$GEN/=libcamera-gen/" \
 		-ffile-prefix-map="$NDK/=ndk/" -ffile-prefix-map="$ROOT/=" \
 		-fno-exceptions -frtti -Wall -Wextra -Werror -Wno-unused-parameter \
 		-DLIBCAMERA_BASE_PRIVATE -DHAVE_LOCALE_T=1 -DHAVE_ANDROID_OS \
