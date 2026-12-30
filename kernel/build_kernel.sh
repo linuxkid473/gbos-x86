@@ -76,6 +76,7 @@ python3 \$P/sdw_sl7.py /build/src > /dev/null
 python3 \$P/sdw_link_skip.py /build/src > /dev/null
 python3 /host/kernel/isa_emu_patch/camera_7320.py /build/src
 P=/host/kernel/kernelsu sh /host/kernel/kernelsu/apply.sh | tail -2
+P=/host/kernel/ipu7 sh /host/kernel/ipu7/apply.sh
 P=/host/kernel/surface sh /host/kernel/surface/apply.sh
 P=/host/kernel/max98390 sh /host/kernel/max98390/apply.sh
 
@@ -86,6 +87,9 @@ cp /build/out/.config.new /build/out/.config
 /build/src/scripts/config --file /build/out/.config \\
   --set-str CMDLINE "\$(cat /host/kernel/isa_emu_patch/generic_cmdline.txt)" \\
   --set-str INITRAMFS_SOURCE ""
+if [ -d /build/inputs/ipu7-drivers ] && [ -d /build/inputs/vision-drivers ]; then
+  /build/src/scripts/config --file /build/out/.config --disable VIDEO_INTEL_IPU7
+fi
 make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 olddefconfig > /dev/null
 
 # 3. the kernel and the modules
@@ -95,6 +99,9 @@ make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 -j$J
 rm -rf /build/modroot_all
 make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 \\
   modules_install INSTALL_MOD_PATH=/build/modroot_all INSTALL_MOD_STRIP=1 > /dev/null
+if [ -d /build/inputs/ipu7-drivers ] && [ -d /build/inputs/vision-drivers ]; then
+  sh /host/kernel/ipu7/build_ipu7_oot.sh /build/modroot_all $C/bin $JOBS
+fi
 sh /host/kernel/make_stage0_initramfs.sh /build/modroot_all /build/out/gbos_stage0.cpio
 /build/src/scripts/config --file /build/out/.config --set-str INITRAMFS_SOURCE /build/out/gbos_stage0.cpio
 make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 olddefconfig > /dev/null

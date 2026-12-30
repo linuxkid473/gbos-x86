@@ -1,0 +1,177 @@
+diff --git a/drivers/misc/icvs/intel_cvs.c b/drivers/misc/icvs/intel_cvs.c
+index 061d8c9..ba051a7 100644
+--- a/drivers/misc/icvs/intel_cvs.c
++++ b/drivers/misc/icvs/intel_cvs.c
+@@ -8,8 +8,10 @@
+ #include <linux/acpi.h>
+ #include <linux/intel_cvs.h>
+ #include <linux/module.h>
++#include <linux/pci.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
++#include <linux/property.h>
+ #include <linux/sysfs.h>
+ #include <linux/fs.h>
+ #include <linux/file.h>
+@@ -20,6 +22,56 @@
+ 
+ struct intel_cvs *cvs;
+ 
++static void cvs_restore_ipu_bridge_swnodes(struct device *dev)
++{
++	static const char * const sensor_hids[] = { "OVTI02C1", "OVTI08F4", "HIMX1092" };
++	const struct software_node *swn;
++	struct fwnode_handle *fwn, *primary;
++	struct pci_dev *pdev;
++	int h, link;
++
++	swn = software_node_find_by_name(NULL, "INT343E");
++	if (!swn)
++		return;
++
++	fwn = software_node_fwnode(swn);
++	pdev = pci_get_device(0x8086, 0x645d, NULL);
++	if (pdev) {
++		if (fwn && dev_fwnode(&pdev->dev) &&
++		    IS_ERR_OR_NULL(dev_fwnode(&pdev->dev)->secondary)) {
++			set_secondary_fwnode(&pdev->dev, fwn);
++			dev_info(dev, "Restored IPU7 INT343E software_node link\n");
++		}
++		pci_dev_put(pdev);
++	}
++	fwnode_handle_put(fwn);
++
++	for (h = 0; h < ARRAY_SIZE(sensor_hids); h++) {
++		for (link = 0; link < 4; link++) {
++			struct acpi_device *adev = NULL;
++			char name[32];
++
++			snprintf(name, sizeof(name), "%s-%d", sensor_hids[h], link);
++			swn = software_node_find_by_name(NULL, name);
++			if (!swn)
++				continue;
++			fwn = software_node_fwnode(swn);
++			for_each_acpi_dev_match(adev, sensor_hids[h], NULL, -1) {
++				if (!adev->status.enabled)
++					continue;
++				primary = acpi_fwnode_handle(adev);
++				if (fwn && primary && IS_ERR_OR_NULL(primary->secondary)) {
++					fwn->secondary = ERR_PTR(-ENODEV);
++					primary->secondary = fwn;
++					dev_info(dev, "Restored %s -> %s software_node link\n",
++						 acpi_dev_name(adev), name);
++				}
++			}
++			fwnode_handle_put(fwn);
++		}
++	}
++}
++
+ static irqreturn_t cvs_irq_handler(int irq, void *devid)
+ {
+ 	struct intel_cvs *icvs = devid;
+@@ -187,6 +239,7 @@ static int cvs_common_probe(struct device *dev, bool is_i2c)
+ 	}
+ 
+ 	icvs->icvs_sensor_state = CV_SENSOR_VISION_ACQUIRED_STATE;
++	cvs_restore_ipu_bridge_swnodes(icvs->dev);
+ 	acpi_dev_clear_dependencies(ACPI_COMPANION(icvs->dev));
+ 
+ exit:
+@@ -321,8 +374,11 @@ int cvs_acquire_camera_sensor_internal(void)
+ 		cvs->icvs_state == CV_FW_FLASHING_STATE)
+ 		return -EBUSY;
+ 
+-	if (cvs->owner != CVS_CAMERA_IPU) {
++	gpiod_direction_input(cvs->resp);
++	if (cvs->owner != CVS_CAMERA_IPU ||
++	    gpiod_get_value_cansleep(cvs->resp) != 0) {
+ 		do {
++			gpiod_direction_output(cvs->req, 0);
+ 			gpiod_set_value_cansleep(cvs->req, 0);
+ 			mdelay(GPIO_READ_DELAY_MS);
+ 			val = gpiod_get_value_cansleep(cvs->resp);
+@@ -352,8 +408,10 @@ int cvs_release_camera_sensor_internal(void)
+ 	if (cvs->int_ref_count == 0)
+ 		return 0;
+ 
++	gpiod_direction_input(cvs->resp);
+ 	if (cvs->owner != CVS_CAMERA_CVS && cvs->int_ref_count == 1) {
+ 		do {
++			gpiod_direction_output(cvs->req, 1);
+ 			gpiod_set_value_cansleep(cvs->req, 1);
+ 			mdelay(GPIO_READ_DELAY_MS);
+ 			val = gpiod_get_value_cansleep(cvs->resp);
+@@ -472,14 +530,28 @@ static DEVICE_ATTR_RO(coredump);
+ static ssize_t cmd_store(struct device *dev, struct device_attribute *attr,
+ 					const char *buf, size_t count)
+ {
+-	if (sysfs_streq(buf, "state"))
++	if (sysfs_streq(buf, "state")) {
+ 		cvs_exec_cmd(GET_DEVICE_STATE);
+-	else if (sysfs_streq(buf, "version"))
++	} else if (sysfs_streq(buf, "version")) {
+ 		cvs_exec_cmd(GET_FW_VERSION);
+-	else if (sysfs_streq(buf, "id"))
++	} else if (sysfs_streq(buf, "id")) {
+ 		cvs_exec_cmd(GET_VID_PID);
+-	else
++	} else if (sysfs_streq(buf, "acquire")) {
++		if (cvs) {
++			int saved = cvs->int_ref_count > 0 ? cvs->int_ref_count : 1;
++			cvs->owner = CVS_CAMERA_NONE;
++			cvs->int_ref_count = 0;
++			if (!cvs_acquire_camera_sensor_internal())
++				cvs->int_ref_count = saved;
++		}
++	} else if (sysfs_streq(buf, "release")) {
++		if (cvs) {
++			cvs->int_ref_count = 1;
++			cvs_release_camera_sensor_internal();
++		}
++	} else {
+ 		dev_err(cvs->dev, "%s:invalid %s command\n", __func__, buf);
++	}
+ 
+ 	return count;
+ }
+@@ -488,7 +560,7 @@ static ssize_t cmd_show(struct device *dev, struct device_attribute *attr,
+ 						char *buf)
+ {
+ 	return sysfs_emit(buf, "command: %s\n",
+-			  "[coredump, state, version, id]");
++			  "[coredump, state, version, id, acquire, release]");
+ }
+ static DEVICE_ATTR_RW(cmd);
+ #endif //DEBUG_CVS
+@@ -686,12 +758,26 @@ static int cvs_resume(struct device *dev)
+ 	if (!icvs)
+ 		return 0;
+ 
+-	/* Always check GPIO response even for platform (no-i2c) variant */
++	/* Always check GPIO response and restore ownership after S0ix / USBIO reset */
+ 	dev_info(dev, "%s entered", __func__);
++	gpiod_direction_input(icvs->resp);
+ 	val = gpiod_get_value_cansleep(icvs->resp);
+-	if (val != 0)
+-		dev_err(dev, "%s:Wrong gpio_response val:%x read via bridge",
+-			__func__, val);
++	if (icvs->owner == CVS_CAMERA_IPU) {
++		if (val != 0) {
++			int saved = icvs->int_ref_count > 0 ? icvs->int_ref_count : 1;
++
++			dev_info(dev, "%s: re-acquiring sensor for IPU after resume (resp=%d)",
++				 __func__, val);
++			icvs->owner = CVS_CAMERA_NONE;
++			icvs->int_ref_count = 0;
++			if (!cvs_acquire_camera_sensor_internal())
++				icvs->int_ref_count = saved;
++		} else {
++			gpiod_direction_output(icvs->req, 0);
++		}
++	} else {
++		gpiod_direction_output(icvs->req, 1);
++	}
+ 
+ 	if (!icvs->has_i2c)
+ 		return 0; /* Skip I2C / IRQ resume parts */
