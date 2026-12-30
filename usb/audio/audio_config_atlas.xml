@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='utf-8'?>
+<audio_config>
+	<!-- gbos: Google Pixelbook Go (Atlas) with Intel AVS (card0=DA7219, card1=MAX98373, card3=DMIC) -->
+	<SoundCardName>hw:MAX98373</SoundCardName>
+	<HiFi>
+		<Speaker>
+			<PlaybackPCM>hw:MAX98373,0</PlaybackPCM>
+		</Speaker>
+		<Headphone>
+			<PlaybackPCM>hw:DA7219,0</PlaybackPCM>
+			<JackDev>AVS I2S DA7219 Headset Jack</JackDev>
+			<JackSwitch>2</JackSwitch>
+		</Headphone>
+		<InternalMic>
+			<CapturePCM>hw:DMIC,0</CapturePCM>
+			<IntrinsicSensitivity>-2600</IntrinsicSensitivity>
+			<RampUpMs>100</RampUpMs>
+		</InternalMic>
+		<Mic>
+			<CapturePCM>hw:DA7219,0</CapturePCM>
+			<CaptureMixerElem>Capture</CaptureMixerElem>
+			<JackDev>AVS I2S DA7219 Headset Jack</JackDev>
+		</Mic>
+	</HiFi>
+</audio_config>

@@ -1,0 +1,38 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mixer>
+	<!-- gbos: Google Pixelbook Go (Atlas) AVS MAX98373 dual smart amp (card hw:MAX98373) -->
+	<ctl name="DSP Volume" value="1073741823" />
+	<ctl name="Left Output Voltage" value="9.65V" />
+	<ctl name="Right Output Voltage" value="9.65V" />
+	<ctl name="Left DAI Sel Mux" value="Left" />
+	<ctl name="Right DAI Sel Mux" value="Right" />
+	<ctl name="Left Digital Volume" value="127" />
+	<ctl name="Right Digital Volume" value="127" />
+	<ctl name="Left Speaker Volume" value="8" />
+	<ctl name="Right Speaker Volume" value="8" />
+	<ctl name="Left DHT Switch" value="1" />
+	<ctl name="Right DHT Switch" value="1" />
+	<ctl name="Left BDE Switch" value="1" />
+	<ctl name="Right BDE Switch" value="1" />
+	<ctl name="Left Spk Switch" value="1" />
+	<ctl name="Right Spk Switch" value="1" />
+	<path name="Speaker">
+		<ctl name="DSP Volume" value="1073741823" />
+		<ctl name="Left Output Voltage" value="9.65V" />
+		<ctl name="Right Output Voltage" value="9.65V" />
+		<ctl name="Left DAI Sel Mux" value="Left" />
+		<ctl name="Right DAI Sel Mux" value="Right" />
+		<ctl name="Left Spk Switch" value="1" />
+		<ctl name="Right Spk Switch" value="1" />
+		<ctl name="Left Digital Volume" value="127" />
+		<ctl name="Right Digital Volume" value="127" />
+		<ctl name="Left Speaker Volume" value="8" />
+		<ctl name="Right Speaker Volume" value="8" />
+	</path>
+	<path name="Headphone">
+	</path>
+	<path name="Mic">
+	</path>
+	<path name="InternalMic">
+	</path>
+</mixer>
