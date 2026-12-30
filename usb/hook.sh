@@ -2174,7 +2174,14 @@ if [ -f "$_kbi" ]; then
   _kbn=$(sed -n 's/^device\.additionalSysfsLedsNode *= *//p' "$_kbi" 2>/dev/null | head -n 1)
   _kbl=
   if [ -z "$_kbn" ] || [ -d "$_kbn" ]; then
-    log "hook: keyboard backlight: Google's IDC kept (no LED line, or its LED exists)"
+    _kbg=/sys/devices/platform/GOOG0002:00/leds/chromeos::kbd_backlight
+    if [ -d "$_kbg" ]; then
+      gbos_kbd_backlight_owner "$_kbg" \
+        && log "hook: keyboard backlight: Google's IDC kept; GOOG0002:00/leds/chromeos::kbd_backlight/brightness is now system:system 0664" \
+        || log "hook: keyboard backlight: Google's IDC kept (could not chown GOOG0002:00 brightness)"
+    else
+      log "hook: keyboard backlight: Google's IDC kept (no LED line, or its LED exists)"
+    fi
   elif [ "$_kbm" = android ] && _kbl=$(gbos_kbd_backlight_idc "$_kbi" "$_kbo"); then
     mount --bind "$_kbo" "$_kbi" \
       && log "hook: keyboard backlight: Android now drives ${_kbl% *} (max_brightness ${_kbl##* }) instead of the Chromebook EC's LED ($_kbw)" \
