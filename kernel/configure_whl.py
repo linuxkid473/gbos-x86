@@ -145,7 +145,7 @@ _m('UCSI_ACPI', 'INTEL_MEI_HDCP')
 # keys: volume up/down, rotation lock). Latitude 7320 Detachable: ueventd logged "Unable to find a module for acpi:INT33D2" through
 # kernel #68, so its volume buttons had no driver. gpio-keys (KEYBOARD_GPIO, built in) reports press and release, so a held key repeats.
 _m('INPUT_SOC_BUTTON_ARRAY')
-_m('DELL_LAPTOP', 'DELL_WMI', 'DELL_SMBIOS', 'DELL_WMI_DESCRIPTOR', 'THINKPAD_ACPI', 'HP_WMI', 'IDEAPAD_LAPTOP',
+_m('DELL_LAPTOP', 'DELL_WMI', 'DELL_SMBIOS', 'DELL_WMI_DESCRIPTOR', 'THINKPAD_ACPI', 'HP_WMI', 'IDEAPAD_LAPTOP', 'LENOVO_YMC',
    'ASUS_WMI', 'ASUS_NB_WMI', 'ACER_WMI', 'SAMSUNG_LAPTOP', 'MSI_WMI', 'TOSHIBA_ACPI', 'SONY_LAPTOP',
    'FUJITSU_LAPTOP', 'PANASONIC_LAPTOP', 'LG_LAPTOP', 'INTEL_HID_EVENT', 'INTEL_VBTN', 'INTEL_WMI_SBL_FW_UPDATE',
    'INTEL_PMC_CORE', 'INT3400_THERMAL', 'INT340X_THERMAL', 'INTEL_RAPL', 'X86_PKG_TEMP_THERMAL', 'WMI',
