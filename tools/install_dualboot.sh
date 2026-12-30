@@ -261,6 +261,10 @@ done
 for d in firmware patched audio installer kmod modules surface ksu sensors camera thermal display apps ipu6hal ipu7hal; do
   [ -d "$U/$d" ] && { mkdir -p "$MNT_SYS/gbos/$d"; cp -R "$U/$d/." "$MNT_SYS/gbos/$d/"; }
 done
+if [ -f "$U/localai/localai.apk" ]; then
+  cp -R "$U/localai" "$MNT_SYS/gbos/localai"
+  rm -f "$MNT_SYS/gbos/localai/gpointer.apk" "$MNT_SYS/gbos/localai/api.conf" "$MNT_SYS/gbos/localai"/*.gguf
+fi
 # Latitude 7320 sensor sub-HAL built by build.sh (GBOS_SENSOR_PAYLOAD), as tools/make_gbos86_image.sh stages it.
 if [ -n "${GBOS_SENSOR_PAYLOAD:-}" ]; then sh "$ROOT/sensors/trogdor/image_payload.sh" stage "$GBOS_SENSOR_PAYLOAD" "$MNT_SYS/gbos"; fi
 # Ensure both '+' and non-'+' versions exist on the FAT32 filesystem

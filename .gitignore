@@ -96,3 +96,9 @@ ov5678_lsc.txt
 # open thermal HAL: build product of thermal/build.sh (Docker + NDK), not committed
 /usb/gbos_thermal_hal
 /thermal/out/
+/localai/.llama.cpp/
+/localai/out/
+/localai/models/
+*.keystore
+*.jks
+ovroot.tar.gz

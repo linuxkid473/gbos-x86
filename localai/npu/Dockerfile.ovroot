@@ -1,0 +1,24 @@
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl python3 python3-venv python3-pip libtbb12 libnuma1 ocl-icd-libopencl1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Khronos Level Zero Loader v1.37.0 + Intel Linux NPU Driver v1.39.1
+RUN mkdir -p /tmp/npu && cd /tmp/npu \
+    && curl -fsSL -o libze1.deb "https://github.com/oneapi-src/level-zero/releases/download/v1.37.0/libze1_1.37.0%2Bu24.04_amd64.deb" \
+    && curl -fsSL -O "https://github.com/intel/linux-npu-driver/releases/download/v1.39.1/linux-npu-driver-v1.39.1.20261119-44517102376-ubuntu2404.tar.gz" \
+    && tar -xzf linux-npu-driver-*.tar.gz \
+    && apt-get update \
+    && (dpkg -i libze1.deb *.deb || apt-get install -f -y --no-install-recommends) \
+    && ls -la /usr/lib/x86_64-linux-gnu/libze* \
+    && rm -rf /tmp/npu /var/lib/apt/lists/*
+
+# Install OpenVINO GenAI 2026.5.1.0 + Pillow
+RUN pip3 install --break-system-packages --no-cache-dir \
+    openvino-genai==2026.5.1.0 \
+    pillow \
+    huggingface_hub
+
+COPY ov_npu_server.py /usr/local/bin/ov_npu_server.py
+RUN chmod 755 /usr/local/bin/ov_npu_server.py
