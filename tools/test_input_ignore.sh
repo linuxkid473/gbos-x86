@@ -67,6 +67,19 @@ IGNORE_INPUT_DEVICES='2.4G Receiver'
 gbos_ignore_input_devices || fail "missing file made the hook fail"
 [ ! -e "$T/mounts" ] && grep -q 'NOT applied' "$T/log" || fail "missing file not reported: $(cat "$T/log" 2>/dev/null)"
 
+# ACPI_POWER_BUTTON=1: Google's "Power Button" entry is removed, with or without other names.
+for names in '' '2.4G Receiver'; do
+  rm -f "$T/mounts"
+  cp "$T/google.xml" "$X"
+  IGNORE_INPUT_DEVICES=$names ACPI_POWER_BUTTON=1
+  gbos_ignore_input_devices
+  ! grep -q 'name="Power Button"' "$X" || fail "Power Button still excluded: $(cat "$X")"
+  [ -z "$names" ] || grep -q "name=\"$names\"" "$X" || fail "name lost with ACPI_POWER_BUTTON"
+  [ "$(wc -l < "$T/mounts")" -eq 1 ] || fail "ACPI_POWER_BUTTON not mounted"
+done
+unset ACPI_POWER_BUTTON
+grep -q '^#ACPI_POWER_BUTTON=' "$ROOT/usb/gbos.cfg" || fail "ACPI_POWER_BUTTON not documented in usb/gbos.cfg"
+
 [ ! -e "$T/errors" ] || fail "$(cat "$T/errors")"
 grep -q '^#IGNORE_INPUT_DEVICES=' "$ROOT/usb/gbos.cfg" || fail "IGNORE_INPUT_DEVICES not documented in usb/gbos.cfg"
 sh -n "$ROOT/usb/hook.sh"
