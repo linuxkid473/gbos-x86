@@ -180,8 +180,9 @@ fi
 
 # Surface Pro 8 (Tiger Lake) supports real s2idle suspend cleanly once ithc is hidraw-only;
 # only hold gbos_nos2idle on other Surface models (e.g. Surface Laptop 7 Lunar Lake).
+# Only with that driver loaded (kernel/surface/sp8-ithc-hidraw.patch): a kernel without it keeps the wake lock, as before.
 ALLOW_S2IDLE=0
-if grep -qx 'Surface Pro 8' /sys/class/dmi/id/product_name 2>/dev/null; then
+if grep -qx 'Surface Pro 8' /sys/class/dmi/id/product_name 2>/dev/null && [ -d /sys/module/ithc ]; then
   ALLOW_S2IDLE=1
 fi
 [ "$ALLOW_S2IDLE" = "0" ] && echo "gbos_nos2idle" > /sys/power/wake_lock 2>/dev/null
