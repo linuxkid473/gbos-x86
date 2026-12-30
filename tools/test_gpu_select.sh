@@ -114,6 +114,8 @@ sed -n '/^CPUPERF=0$/,/^if .*CPUPERF=1; fi$/p' "$HOOK" > "$T/cpuperf.sh"
 cp() { n=$((n+1)); ( GPU_SW=$2; GPU_VK=$3; CPU_PERFORMANCE=0; . "$T/cpuperf.sh"; [ "$CPUPERF" = "$4" ] ) && echo "ok   CPU power: $1 -> $4" || { echo "FAIL CPU power: $1"; fails=$((fails+1)); }; }
 [ -s "$T/cpuperf.sh" ] || { echo "FAIL: CPUPERF lines not found in hook.sh"; fails=$((fails+1)); }
 cp "SwiftShader" 1 swiftshader 1; cp "hasvk" 1 hasvk 0; cp "RADV (unchanged)" 1 radv 1; cp "Intel Gen 9+" 0 "" 0
+# The extracted property block runs after hook.sh initializes the optional serial.
+DEVICE_SERIAL=
 # vendor build.prop rewrite: in software-GPU mode Google's enable_color_pipeline=true must become false (drm_hwcomposer rejects every amdgpu plane otherwise)
 sed -n '/^DROP=/,/^} > \/tmp\/vendor.build.prop/p' "$HOOK" | sed "s#/new/vendor/build.prop#$T/vendor.build.prop#g; s#/tmp/vendor.build.prop#$T/out.prop#g; s#^} > .*#}#" > "$T/prop.sh"
 bp() { # name GPU_SW expected(enable_color_pipeline in the result)
