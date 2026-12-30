@@ -1,11 +1,13 @@
 #!/bin/sh
-# Host test for gbos_kbd_backlight_idc in usb/hook.sh: a fake sysfs with a Dell keyboard backlight LED.
+# Host test for the keyboard backlight in usb/hook.sh: gbos_kbd_backlight_idc on a fake sysfs with a Dell keyboard backlight
+# LED, who drives the LED (gbos_kbd_backlight_mode, KBD_BACKLIGHT), and the hook block that binds the IDC.
 #   tools/test_kbd_backlight.sh
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail() { echo "test_kbd_backlight: FAIL: $*" >&2; exit 1; }
-for fn in gbos_kbd_backlight_idc gbos_kbd_backlight_owner; do
+log() { echo "$*" >> "$T/log"; }
+for fn in gbos_kbd_backlight_idc gbos_kbd_backlight_owner gbos_kbd_backlight_mode gbos_kbd_backlight_noled; do
   awk -v fn="$fn" '$0 ~ "^" fn "\\(\\)" { emit=1 } emit { print } emit && /^}/ { exit }' "$ROOT/usb/hook.sh" > "$T/$fn.sh"
   [ -s "$T/$fn.sh" ] || fail "$fn not found in hook.sh"
   cat "$T/$fn.sh" >> "$T/f.sh"
@@ -61,4 +63,44 @@ else
   echo "test_kbd_backlight: owner check skipped (needs uid 0 or 1000)"
 fi
 ! gbos_kbd_backlight_owner /sys/devices/none "$S" 2>/dev/null || fail "owner: succeeded without an LED"
+
+# Who drives the LED (issues 152, 156, 166). Without a light sensor Android writes 0 on every key press, so auto = firmware.
+mode() { _kbm=; _kbw=; : > "$T/log"; gbos_kbd_backlight_mode; }
+unset KBD_BACKLIGHT GBOS_SENSOR_HAL_SELECTED || true
+mode; [ "$_kbm" = firmware ] || fail "auto without a light sensor: $_kbm"
+case $_kbw in auto:*"no light sensor"*) ;; *) fail "auto reason: $_kbw";; esac
+GBOS_SENSOR_HAL_SELECTED=1; mode; [ "$_kbm" = android ] || fail "auto with the 7320 sensor HAL: $_kbm"
+KBD_BACKLIGHT=firmware; mode; [ "$_kbm" = firmware ] && [ "$_kbw" = KBD_BACKLIGHT=firmware ] || fail "firmware forced: $_kbm $_kbw"
+GBOS_SENSOR_HAL_SELECTED=0; KBD_BACKLIGHT=android; mode; [ "$_kbm" = android ] || fail "android forced: $_kbm"
+KBD_BACKLIGHT=yes; mode; [ "$_kbm" = firmware ] || fail "junk value: $_kbm"
+grep -q 'KBD_BACKLIGHT=yes unknown, using auto' "$T/log" || fail "junk value not logged"
+KBD_BACKLIGHT=auto; mode; [ ! -s "$T/log" ] || fail "auto logged: $(cat "$T/log")"
+unset KBD_BACKLIGHT GBOS_SENSOR_HAL_SELECTED
+
+# The IDC without the LED line keeps everything else.
+gbos_kbd_backlight_noled "$T/src.idc" "$T/noled.idc" || fail "noled failed"
+! grep -q additionalSysfsLedsNode "$T/noled.idc" || fail "noled: LED line kept"
+[ "$(grep -vc additionalSysfsLedsNode "$T/src.idc")" = "$(wc -l < "$T/noled.idc" | tr -d ' ')" ] || fail "noled: other lines lost"
+
+# The hook block itself, with the IDC in a temp dir and mount --bind as a copy (this host has no *::kbd_backlight LED
+# and no Chromebook LED, which is the case that matters: the LED line goes, whatever the mode).
+B=$T/block.sh
+awk '/^_kbi=\/new\/vendor\/usr\/idc\/AT_Translated_Set_2_keyboard\.idc$/ { e=1 } e { print } e && /^fi$/ { exit }' "$ROOT/usb/hook.sh" \
+  | sed -e "s#/new/vendor/usr/idc#$T/idc#" -e "s#^_kbo=/tmp/#_kbo=$T/#" > "$B"
+[ -s "$B" ] || fail "hook block not found"
+mount() { [ "$1" = --bind ] && cp "$2" "$3"; }
+for m in auto android firmware; do
+  rm -rf "$T/idc"; mkdir -p "$T/idc"; cp "$T/src.idc" "$T/idc/AT_Translated_Set_2_keyboard.idc"; : > "$T/log"
+  KBD_BACKLIGHT=$m; . "$B"
+  ! grep -q additionalSysfsLedsNode "$T/idc/AT_Translated_Set_2_keyboard.idc" || fail "block ($m): LED line kept"
+  grep -q 'keyboard.builtIn = 1' "$T/idc/AT_Translated_Set_2_keyboard.idc" || fail "block ($m): IDC lost lines"
+  grep -q 'hook: keyboard backlight: left to the firmware and its Fn keys' "$T/log" || fail "block ($m): log: $(cat "$T/log")"
+done
+grep -q 'KBD_BACKLIGHT=firmware' "$T/log" || fail "block: reason missing from the log"
+# An IDC without an LED line (or a Googlebook whose LED exists) is left alone.
+sed '/additionalSysfsLedsNode/d' "$T/src.idc" > "$T/idc/AT_Translated_Set_2_keyboard.idc"; cp "$T/idc/AT_Translated_Set_2_keyboard.idc" "$T/before.idc"
+: > "$T/log"; KBD_BACKLIGHT=auto; . "$B"
+grep -q "Google's IDC kept" "$T/log" && cmp -s "$T/before.idc" "$T/idc/AT_Translated_Set_2_keyboard.idc" || fail "block: IDC without an LED line touched"
+unset KBD_BACKLIGHT
+grep -q '^#KBD_BACKLIGHT=auto' "$ROOT/usb/gbos.cfg" && grep -q '^#@option KBD_BACKLIGHT' "$ROOT/usb/gbos.cfg" || fail "gbos.cfg entry"
 echo KBD_BACKLIGHT_TEST_PASS
