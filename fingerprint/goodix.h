@@ -21,6 +21,7 @@
 #define GOODIX_VID 0x27c6
 #define GOODIX_PID 0x6384
 #define GOODIX_PID_633C 0x633c
+#define GOODIX_PID_MAJESTIC 0x6f94
 #define GOODIX_EP_OUT 0x01
 #define GOODIX_EP_IN 0x83
 #define GOODIX_USB_BULK 0xc0185502
@@ -138,7 +139,7 @@ static inline int goodix_bulk(struct goodix *s, unsigned int ep, void *data,
 
 static inline bool goodix_pid_supported(uint16_t pid)
 {
-	return pid == GOODIX_PID || pid == GOODIX_PID_633C;
+	return pid == GOODIX_PID || pid == GOODIX_PID_633C || pid == GOODIX_PID_MAJESTIC;
 }
 
 static inline bool goodix_probe_node(const char *path, uint16_t *pid)

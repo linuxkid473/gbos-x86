@@ -1350,7 +1350,7 @@ gbos_goodix_fp() {
     [ "$(cat "$d/idVendor" 2>/dev/null)" = 27c6 ] || continue
     _pid=$(cat "$d/idProduct" 2>/dev/null)
     case "$_pid" in
-      6384|633c) echo "27c6:$_pid"; return ;;
+      6384|633c|6f94) echo "27c6:$_pid"; return ;;
     esac
   done
 }
@@ -1584,6 +1584,7 @@ fi
         elif [ -z "${SYS:-}" ] && [ -z "$(findfs LABEL=GBOSSYS 2>/dev/null)" ]; then
           FPARGS=" --no-gbos-install"
         fi
+        [ "${FINGERPRINT_REPLACE_FOREIGN:-0}" = 1 ] && FPARGS="$FPARGS --replace-foreign"
         FPLOG=$(gbos_system_log fingerprint.txt)
         FPRC="# Experimental Goodix MOC HAL for the exact USB sensor $FPDEV.
 service gbos_fp /postinstall/gbos/gbos_fp$FPARGS --log $FPLOG
