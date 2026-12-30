@@ -233,8 +233,9 @@ gbos_enable_latitude7320_sensors() {
   _s_prod=$(cat "$_sensor_sysfs/class/dmi/id/product_name" 2>/dev/null)
   _s_board=$(cat "$_sensor_sysfs/class/dmi/id/board_name" 2>/dev/null)
   if ! { [ "$_s_vend" = "Dell Inc." ] && [ "$_s_prod" = "Latitude 7320 Detachable" ] && [ "$_s_board" = "0TNW0H" ]; } &&
-     ! { [ "$_s_vend" = "Microsoft Corporation" ] && [ "$_s_prod" = "Surface Pro 8" ]; }; then
-    log "hook: experimental Sensors HAL not selected (DMI is not Latitude 7320 Detachable / Surface Pro 8)"
+     ! { [ "$_s_vend" = "Microsoft Corporation" ] && [ "$_s_prod" = "Surface Pro 8" ]; } &&
+     ! { [ "$_s_vend" = "LENOVO" ] && [ "$_s_prod" = "83JQ" ]; }; then
+    log "hook: experimental Sensors HAL not selected (DMI is not Latitude 7320 Detachable / Surface Pro 8 / Lenovo 83JQ)"
     return 0
   fi
   if [ ! -s "$_sensor_source" ]; then
@@ -281,14 +282,20 @@ gbos_enable_latitude7320_sensors() {
     log "hook: experimental Latitude 7320 Sensors HAL not selected (cannot stage display policy overlay)"
     return 1
   fi
+  _sensor_perm_target=$_sensor_vendor/etc/permissions/android.hardware.sensor.accelerometer.xml
+  if ! mkdir -p "$_sensor_vendor/etc/permissions" ||
+     ! printf '<?xml version="1.0" encoding="utf-8"?>\n<permissions>\n    <feature name="android.hardware.sensor.accelerometer" />\n</permissions>\n' > "$_sensor_perm_target" ||
+     ! chmod 0644 "$_sensor_perm_target"; then
+    log "hook: warning: cannot stage accelerometer feature permission XML"
+  fi
   if [ -n "$(tail -c 1 "$_sensor_hals" 2>/dev/null)" ] &&
      ! printf '\n' >> "$_sensor_hals"; then
-    rm -f "$_sensor_vendor/lib64/$_sensor_hal_name" "$_sensor_policy_target"
+    rm -f "$_sensor_vendor/lib64/$_sensor_hal_name" "$_sensor_policy_target" "$_sensor_perm_target"
     log "hook: experimental Latitude 7320 Sensors HAL library staged but not selected (cannot update hals.conf)"
     return 1
   fi
   if ! printf '%s\n' "$_sensor_hal_path" >> "$_sensor_hals"; then
-    rm -f "$_sensor_vendor/lib64/$_sensor_hal_name" "$_sensor_policy_target"
+    rm -f "$_sensor_vendor/lib64/$_sensor_hal_name" "$_sensor_policy_target" "$_sensor_perm_target"
     log "hook: experimental Latitude 7320 Sensors HAL library staged but not selected (cannot update hals.conf)"
     return 1
   fi

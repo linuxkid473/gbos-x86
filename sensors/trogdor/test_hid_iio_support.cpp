@@ -44,6 +44,8 @@ int main() {
     assert(isLatitude7320Dmi("Dell Inc.", "Latitude 7320 Detachable", "0TNW0H"));
     assert(!isLatitude7320Dmi("Dell Inc.", "Latitude 7320", "0TNW0H"));
     assert(!isLatitude7320Dmi("Dell Inc.", "Latitude 7320 Detachable", "OTHER"));
+    assert(isLatitude7320Dmi("LENOVO", "83JQ", ""));
+    assert(!isLatitude7320Dmi("LENOVO", "OTHER", ""));
     const auto provisionalMapping = latitude7320ProvisionalAxisMapping();
     assert(provisionalMapping.xMap == 0 && provisionalMapping.yMap == 1 &&
            provisionalMapping.zMap == 2);
