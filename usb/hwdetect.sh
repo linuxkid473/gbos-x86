@@ -62,6 +62,26 @@ gbos_load_ipu6_isys() {
   fi
 }
 
+# IPU7 and Intel USBIO create their child devices on the auxiliary bus after the PCI/USB cores probe.
+# Request their auxiliary drivers explicitly once the cores are loaded.
+gbos_load_ipu7_usbio() {
+  PROC_MODULES=${GBOS_PROC_MODULES:-/proc/modules}
+  if grep -q '^usbio ' "$PROC_MODULES" 2>/dev/null; then
+    for _m in gpio-usbio i2c-usbio; do
+      _u=$(echo "$_m" | tr '-' '_')
+      grep -q "^${_u} " "$PROC_MODULES" 2>/dev/null && continue
+      modprobe -q "$_m" && log "hwdetect: loaded $_m (USBIO auxiliary)" || true
+    done
+  fi
+  if grep -q '^intel_ipu7 ' "$PROC_MODULES" 2>/dev/null; then
+    for _m in intel-ipu7-isys intel-ipu7-psys; do
+      _u=$(echo "$_m" | tr '-' '_')
+      grep -q "^${_u} " "$PROC_MODULES" 2>/dev/null && continue
+      modprobe -q "$_m" && log "hwdetect: loaded $_m (IPU7 auxiliary)" || true
+    done
+  fi
+}
+
 # BusyBox modprobe ignores modules.softdep. Register the PMIC child drivers before
 # INT3472 probes so its MFD cells are handled in clock, regulator, GPIO order.
 gbos_load_tps68470_children() {
@@ -285,6 +305,7 @@ gbos_coldplug_pass() {
   GBOS_LONG_MODS=$(echo "$_cp_ma" | gbos_long_modaliases)
   if [ -n "$GBOS_LONG_MODS" ]; then modprobe -a -q -b $GBOS_LONG_MODS 2>/dev/null; fi
   gbos_load_ipu6_isys
+  gbos_load_ipu7_usbio
 }
 
 # After a pass that loaded drivers: wait until their new devices stop appearing (the modalias count is unchanged for two 0.2 s
