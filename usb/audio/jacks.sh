@@ -13,7 +13,8 @@ X=$1; CNAME=$2; INPUTS=${INPUTS:-/proc/bus/input/devices}
 
 has() { [ -f "$INPUTS" ] && grep -qxF "N: Name=\"$1\"" "$INPUTS"; }
 HPJ=; MICJ=; COMBO=
-for n in "$CNAME Headphone Mic" "$CNAME Headset Jack" "$CNAME Headset"; do has "$n" && { COMBO=$n; break; }; done
+# "<name> Jack": the SoundWire cs42l43 machine glue names its combo jack just "Jack" (sdw_utils/soc_sdw_cs42l43.c).
+for n in "$CNAME Headphone Mic" "$CNAME Headset Jack" "$CNAME Headset" "$CNAME Jack"; do has "$n" && { COMBO=$n; break; }; done
 if [ -n "$COMBO" ]; then HPJ=$COMBO; MICJ=$COMBO; else
   # "Front Headphone"/"Front Mic": the HDA parser names a jack after its pin location (Acer Aspire A515-46, ALC255: "HD-Audio Generic
   # Front Headphone"; OptiPlex 3020 desktop: "HDA Intel PCH Front Headphone").

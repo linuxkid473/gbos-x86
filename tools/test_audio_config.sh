@@ -320,6 +320,43 @@ print('PYOK' if not bad else 'PYBAD'); sys.exit(1 if bad else 0)
 EOF
 if [ $? = 0 ]; then ok "sdw: Speaker pcm 2, Headphone pcm 0, jack mic pcm 1, no Deepbuffer PCM, jack names"; else bad "sdw mapping: $(cat $W/sdw.py.out)"; fi
 
+# ---- 5b2. SoundWire card with a Cirrus CS42L43 (Lenovo Yoga Slim 7 14ILL10 / 83JX, Lunar Lake, sidecar CS35L56 amps), from the
+#           hwdetect.txt of boot-3 (2026-11-18, kernel #46, topology sof-lnl-cs42l43-l0-4ch.tplg): Jack Out 0, Jack In 1, Speaker 2,
+#           HDMI 5-7, DMIC Raw 10, Deepbuffer Jack Out 31; the combo jack input is "<card> Jack" (soc_sdw_cs42l43.c), internal mic = PCH DMIC ---
+D=$(mk cs43)
+cat > $D/cards <<'EOF'
+ 0 [sofsoundwire   ]: sof-soundwire - sof-soundwire
+                      LENOVO-83JX-YogaSlim714ILL10-LNVNB161216
+EOF
+cat > $D/pcm <<'EOF'
+00-00: Jack Out (*) :  : playback 1
+00-01: Jack In (*) :  : capture 1
+00-02: Speaker (*) :  : playback 1
+00-05: HDMI1 (*) :  : playback 1
+00-06: HDMI2 (*) :  : playback 1
+00-07: HDMI3 (*) :  : playback 1
+00-10: DMIC Raw (*) :  : capture 1
+00-31: Deepbuffer Jack Out (*) :  : playback 1
+EOF
+cat > $D/input <<'EOF'
+N: Name="sof-soundwire Jack"
+N: Name="sof-soundwire HDMI/DP,pcm=5"
+N: Name="sof-soundwire HDMI/DP,pcm=6"
+N: Name="sof-soundwire HDMI/DP,pcm=7"
+EOF
+gen cs43 gbos-gen sofsoundwire sof-soundwire >/dev/null
+C=$W/out-cs43/gbos-gen/audio_config.xml
+wellformed "$C"
+chk "cs42l43: speaker pcm 2" "$C" "<PlaybackPCM>hw:sofsoundwire,2</PlaybackPCM>"
+chk "cs42l43: headphone pcm 0" "$C" "<PlaybackPCM>hw:sofsoundwire,0</PlaybackPCM>"
+chk "cs42l43: internal mic = DMIC Raw pcm 10" "$C" "<CapturePCM>hw:sofsoundwire,10</CapturePCM>"
+chk "cs42l43: headset mic = Jack In pcm 1" "$C" "<CapturePCM>hw:sofsoundwire,1</CapturePCM>"
+chk "cs42l43: combo jack device 'sof-soundwire Jack'" "$C" "<JackDev>sof-soundwire Jack</JackDev>"
+nochk "cs42l43: no Deepbuffer PCM" "$C" ",31<"
+wellformed "$ROOT/usb/audio/mixer_paths_sdw_cs42l43.xml" "$ROOT/usb/audio/mixer_paths_sdw_cs42l43_bridge.xml"
+chk "cs42l43 bridge: speaker PCM routed from DP6 to the amps over ASP" "$ROOT/usb/audio/mixer_paths_sdw_cs42l43_bridge.xml" '"cs42l43 ASPTX1 Input" value="DP6RX1"'
+chk "cs42l43: headphone digital volume unmuted (reset value 0 is mute)" "$ROOT/usb/audio/mixer_paths_sdw_cs42l43_bridge.xml" '"cs42l43 Headphone Digital Volume" value="229 229"'
+
 # ---- 5c. Dell Latitude 7320 Detachable: dedicated Speaker PCM 2 vs jack playback PCM 0 -------------------------------
 D=$(mk latitude7320)
 cat > $D/cards <<'EOF'

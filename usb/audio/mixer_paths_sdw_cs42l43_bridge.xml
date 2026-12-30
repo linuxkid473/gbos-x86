@@ -1,0 +1,61 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mixer>
+	<!-- gbos: card sofsoundwire with a Cirrus CS42L43 (SoundWire, jack + headset mic) and two CS35L56 "sidecar" speaker amps on the
+	     CS42L43's SPI/ASP bus (sof_sdw quirk SOC_SDW_SIDECAR_AMPS: Lenovo Yoga Slim 7 14ILL10 / 83JX, 83LC, 83MC, 83NM, 83HM, 21Q6, 21Q7).
+	     Installed by hook.sh when the cs42l43 is bound and spi-cs35l56-left exists. Routing copied from alsa-ucm-conf
+	     (ucm2/sof-soundwire/cs35l56-bridge.conf, cs42l43.conf): the speaker PCM enters the codec on DP6 and leaves on ASP TX1/TX2 to the
+	     amps (AMPL/AMPR); the jack PCM enters on DP5; the headset mic is IN1 -> ADC1 -> Decimator 1 -> DP2. Internal mics are the PCH DMICs
+	     (the SOC_SDW_CODEC_MIC quirk drops the codec mic DAI), so InternalMic needs no codec route.
+	     Every mux is set at the top level (applied when the HAL starts) because the speaker and jack use separate ports and can stay
+	     routed; controls a card does not have are skipped by audio_route. Speakers confirmed on the 83JX (kernel #46/#64). -->
+	<ctl name="cs42l43 ASPTX1 Input" value="DP6RX1" />
+	<ctl name="cs42l43 ASPTX2 Input" value="DP6RX2" />
+	<ctl name="cs42l43 Speaker L Input 1" value="ASPRX1" />
+	<ctl name="cs42l43 Speaker R Input 1" value="ASPRX2" />
+	<ctl name="AMPL ASP1 TX1 Source" value="DSP1TX1" />
+	<ctl name="AMPL ASP1 TX2 Source" value="None" />
+	<ctl name="AMPL ASP1 TX3 Source" value="None" />
+	<ctl name="AMPL ASP1 TX4 Source" value="None" />
+	<ctl name="AMPR ASP1 TX1 Source" value="None" />
+	<ctl name="AMPR ASP1 TX2 Source" value="DSP1TX1" />
+	<ctl name="AMPR ASP1 TX3 Source" value="None" />
+	<ctl name="AMPR ASP1 TX4 Source" value="None" />
+	<ctl name="cs42l43 Speaker Digital Switch" value="1" />
+	<ctl name="cs42l43 Speaker Digital Volume" value="128" />
+	<ctl name="AMPL Speaker Switch" value="1" />
+	<ctl name="AMPR Speaker Switch" value="1" />
+	<ctl name="cs42l43 Headphone L Input 1" value="DP5RX1" />
+	<ctl name="cs42l43 Headphone R Input 1" value="DP5RX2" />
+	<!-- 0 is the reset value and means mute (TLV -114.5 dB, min is mute; boot-3..6 on the 83JX); 229 = 0 dB, Android scales in software -->
+	<ctl name="cs42l43 Headphone Digital Volume" value="229 229" />
+	<ctl name="cs42l43 ADC1 Input" value="IN1" />
+	<ctl name="cs42l43 Decimator 1 Mode" value="ADC" />
+	<ctl name="cs42l43 DP2TX1 Input" value="Decimator 1" />
+	<ctl name="cs42l43 DP2TX2 Input" value="Decimator 1" />
+	<ctl name="cs42l43 Decimator 1 Switch" value="1" />
+	<ctl name="PGA2.0 2 Master Capture Switch" value="1" />
+	<ctl name="PGA5.0 5 Master Capture Switch" value="1" />
+	<path name="Speaker">
+		<ctl name="cs42l43 Speaker Digital Switch" value="1" />
+		<ctl name="AMPL Speaker Switch" value="1" />
+		<ctl name="AMPR Speaker Switch" value="1" />
+	</path>
+	<path name="Headphone">
+		<ctl name="cs42l43 Headphone L Input 1" value="DP5RX1" />
+		<ctl name="cs42l43 Headphone R Input 1" value="DP5RX2" />
+		<ctl name="cs42l43 Headphone Digital Volume" value="229 229" />
+	</path>
+	<path name="Mic">
+		<ctl name="cs42l43 DP2TX1 Input" value="Decimator 1" />
+		<ctl name="cs42l43 DP2TX2 Input" value="Decimator 1" />
+		<ctl name="cs42l43 Decimator 1 Switch" value="1" />
+	</path>
+	<path name="InternalMic">
+	</path>
+	<path name="HDMI1">
+	</path>
+	<path name="HDMI2">
+	</path>
+	<path name="HDMI3">
+	</path>
+</mixer>
