@@ -67,6 +67,9 @@ def _m(*names):
 def _y(*names):
     for n in names:
         GENERIC[n] = 'y'
+def _n(*names):
+    for n in names:
+        GENERIC[n] = 'n'
 # Screen reader for the stage0 boot menu and installer (usb/a11y/, tools/fetch_a11y_tools.sh): Speakup built in with the userspace
 # "soft" synthesizer (/dev/softsynth, driven by espeakup); selected by speakup.synth=soft on the command line. Needs the console (VT).
 _y('ACCESSIBILITY', 'SPEAKUP', 'SPEAKUP_SYNTH_SOFT')
@@ -143,7 +146,9 @@ _m('INTEL_VSEC', 'INTEL_PMT_TELEMETRY', 'INTEL_PMT_CLASS')
 # USB-C ports through the firmware's UCSI interface (ACPI USBC000/PNP0CA0; TYPEC_UCSI is built in): /sys/class/typec port roles,
 # partner and power data for Android's USB HAL. HDCP 2.x over the ME firmware (MEI client b638ab7e...) for i915 on external displays.
 # Both were absent through kernel #66 (Latitude 7320 boot 49: USBC000 and the HDCP MEI client had no driver).
-_m('UCSI_ACPI', 'INTEL_MEI_HDCP')
+_m('UCSI_ACPI', 'INTEL_MEI_HDCP', 'INTEL_MEI_PXP', 'INTEL_MEI_GSC_PROXY')
+_y('ENERGY_MODEL')
+_n('THERMAL_GOV_POWER_ALLOCATOR', 'DRM_I915_PXP')
 # Side buttons of tablets and detachables that the firmware describes as a Windows button array (ACPI INT33D2/PNP0C40, GPIO
 # keys: volume up/down, rotation lock). Latitude 7320 Detachable: ueventd logged "Unable to find a module for acpi:INT33D2" through
 # kernel #68, so its volume buttons had no driver. gpio-keys (KEYBOARD_GPIO, built in) reports press and release, so a held key repeats.
