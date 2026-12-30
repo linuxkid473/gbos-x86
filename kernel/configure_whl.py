@@ -159,7 +159,7 @@ _y('X86_MSR')
 # ChromeOS platforms & EC keyboard backlight (Chromebooks with UEFI, e.g. ASUS C436 / hatch).
 # CHROME_PLATFORMS is a boolean menuconfig symbol, so it must be =y (setting =m caused olddefconfig to drop it).
 _y('CHROME_PLATFORMS')
-_m('CROS_EC', 'CROS_EC_LPC', 'MFD_CROS_EC_DEV', 'CROS_KBD_LED_BACKLIGHT', 'CROS_EC_CHARDEV',
+_m('CROS_EC', 'CROS_EC_LPC', 'CROS_EC_SPI', 'MFD_CROS_EC_DEV', 'CROS_KBD_LED_BACKLIGHT', 'CROS_EC_CHARDEV',
    'LEDS_CROS_EC', 'CHROMEOS_TBMC', 'CHROMEOS_ACPI')
 # AMD s2idle: without amd_pmc the SoC never reaches S0i3 during suspend (amdgpu logs "Power consumption will be higher as the kernel
 # has not been compiled with CONFIG_AMD_PMC", ~40% battery overnight; issue 51). Binds by ACPI id (AMDI0005..) through coldplug.

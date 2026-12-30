@@ -31,3 +31,5 @@ $HOSTCC -std=c11 -O2 -Wall -Wextra -Werror -o "$TMP/fp_log_test" fp_log_test.c
 "$TMP/fp_log_test"
 $HOSTCC -std=c11 -O2 -Wall -Wextra -Werror -o "$TMP/focaltech_test" focaltech_test.c
 "$TMP/focaltech_test"
+$HOSTCC -std=c11 -O2 -Wall -Wextra -Werror -o "$TMP/crosfp_test" crosfp_test.c
+"$TMP/crosfp_test"

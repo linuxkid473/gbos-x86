@@ -1354,6 +1354,16 @@ gbos_goodix_fp() {
   done
 }
 
+# ChromeOS SPI/EC Fingerprint MCU (/dev/cros_fp) running RW firmware.
+# CROSFP_DEV and CROSFP_VER are overrides for regression tests.
+gbos_cros_fp() {
+  [ -c "${CROSFP_DEV:-/dev/cros_fp}" ] || return 1
+  if [ -r "${CROSFP_VER:-/sys/class/chromeos/cros_fp/version}" ]; then
+    grep -q '^Firmware copy:[[:space:]]*RW' "${CROSFP_VER:-/sys/class/chromeos/cros_fp/version}" 2>/dev/null || return 1
+  fi
+  echo "cros_fp"
+}
+
 # Android must not be able to change the gbos volume. stage0_init.sh mounts it umask=000 (every file and directory 0777) and SELinux is
 # permissive, while Android runs root code from it: gbos_fp, soft_gk, the diag scripts, apex_patch.sh, and hook.sh and gbos.cfg on the next
 # boot. So any app could get root. vfat permissions belong to the superblock and a vfat remount ignores uid/gid/umask (HANDOFF.md 2026-11-18),
@@ -1571,6 +1581,7 @@ fi
   if [ "${FINGERPRINT:-1}" != 0 ]; then
     if [ -x "$G/gbos_fp" ]; then
       FPDEV=$(gbos_goodix_fp)
+      [ -z "$FPDEV" ] && FPDEV=$(gbos_cros_fp || true)
       if [ -n "$FPDEV" ]; then
         # --no-gbos-install lets a live boot delete old-style (GBOS-<id>-...) sensor templates of earlier
         # live boots. Only when neither stage0 ($SYS) nor findfs now sees a GBOSSYS install: an install
@@ -1611,7 +1622,7 @@ service gbos_ror_clear /system/bin/sh /postinstall/gbos/ror_clear.sh /postinstal
 on property:sys.boot_completed=1
     start gbos_ror_clear"
         fi
-        log "hook: fingerprint: starting Goodix HAL for $FPDEV${FPARGS:+ ($FPARGS)}"
+        log "hook: fingerprint: starting gbos_fp HAL for $FPDEV${FPARGS:+ ($FPARGS)}"
       else
         log "hook: fingerprint: supported Goodix MOC sensor not present; CrosFP left as-is"
       fi

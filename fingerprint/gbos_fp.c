@@ -1373,7 +1373,10 @@ static binder_status_t write_sensor_props(AParcel *out)
 	AParcel_writeInt32(out, 1);		/* ComponentInfo[1] */
 	comp = begin_parcelable(out);
 	char comp_id[64];
-	snprintf(comp_id, sizeof(comp_id), "Goodix fingerprint sensor (%s)", hw_version);
+	snprintf(comp_id, sizeof(comp_id), "%s (%s)",
+		 dev.is_crosfp ? "ChromeOS FPMCU" :
+		 dev.is_focaltech ? "FocalTech fingerprint sensor" : "Goodix fingerprint sensor",
+		 hw_version);
 	write_str(out, comp_id);
 	write_str(out, hw_version);
 	write_str(out, fw_version);
@@ -1538,8 +1541,12 @@ int main(int argc, char **argv, char **envp)
 		     probe_result);
 		return 1;
 	}
-	snprintf(hw_version, sizeof(hw_version), "%04x:%04x",
-		 dev.is_focaltech ? FT_VID : GOODIX_VID, dev.pid);
+	if (dev.is_crosfp)
+		snprintf(hw_version, sizeof(hw_version), "cros_fp:%04x:%04x",
+			 (unsigned int)(dev.crosfp_vendor_id & 0xffffU), (unsigned int)dev.pid);
+	else
+		snprintf(hw_version, sizeof(hw_version), "%04x:%04x",
+			 dev.is_focaltech ? FT_VID : GOODIX_VID, dev.pid);
 	snprintf(fw_version, sizeof(fw_version), "%.8s", dev.fw_version);
 	serial[0] = 0;
 	goodix_close(&dev);
