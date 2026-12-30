@@ -740,6 +740,197 @@ gbos_gpu_enable() {
     gbos_gpu_bind "Vulkan driver (SwiftShader, CPU)" vulkan.swiftshader.so $V/lib64/hw/vulkan.intel.so "$GBOS_VKINTEL_SHA" && GPU_VK=swiftshader || GPU_SW=0
   fi
 }
+# Detect whether an active DRM connector on an xe-driven GPU advertises HDR10 (ST.2084) or HLG in its EDID
+# (handles both standard CTA-861 0x02 extension blocks and DisplayID 0x70 -> CTA 0x81 blocks, e.g. OLED eDP panels).
+# HDR_DISPLAY in gbos.cfg: auto (default), 1 (force on), 0 (force off).
+gbos_edid_has_hdr() {
+  [ -r "$1" ] || return 1
+  od -An -v -tu1 "$1" 2>/dev/null | awk '
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    function check_cta(s, e,   p, tag, len, eotf) {
+      p = s
+      while (p < e) {
+        tag = int(b[p] / 32); len = b[p] % 32
+        if (len == 0 && b[p] == 0) break
+        if (tag == 7 && len >= 2 && p + 2 < e && b[p + 1] == 6) {
+          eotf = b[p + 2]
+          if (int(eotf / 4) % 4 != 0) return 1
+        }
+        p += 1 + len
+      }
+      return 0
+    }
+    END {
+      if (n < 256) exit 1
+      for (blk = 128; blk + 128 <= n; blk += 128) {
+        if (b[blk] == 2 && b[blk + 2] >= 4 && b[blk + 2] <= 127) {
+          if (check_cta(blk + 4, blk + b[blk + 2])) exit 0
+        } else if (b[blk] == 112) {
+          dend = blk + 5 + b[blk + 2]
+          if (dend > blk + 127) dend = blk + 127
+          d = blk + 5
+          while (d + 3 <= dend) {
+            dtag = b[d]; dlen = b[d + 2]
+            if (dtag == 129 && d + 3 + dlen <= dend) {
+              if (check_cta(d + 3, d + 3 + dlen)) exit 0
+            }
+            if (dtag == 0 && dlen == 0) break
+            d += 3 + dlen
+          }
+        }
+      }
+      exit 1
+    }
+  '
+}
+gbos_gpu_has_hdr_display() {
+  [ "${GPU_SW:-0}" = 1 ] && return 1
+  case "${HDR_DISPLAY:-auto}" in
+    1|true) return 0;;
+    0|false) return 1;;
+  esac
+  for _hc in $(gbos_gpu_cards | awk '$2 == "xe" { print $1 }'); do
+    for _hconn in ${SYSFS:-/sys}/class/drm/${_hc}-*; do
+      [ -e "$_hconn/edid" ] || continue
+      if [ -f "$_hconn/status" ] && [ "$(cat "$_hconn/status" 2>/dev/null)" != connected ]; then
+        continue
+      fi
+      if gbos_edid_has_hdr "$_hconn/edid"; then
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+# Extract "MAX_NITS FALL_NITS" from CTA Extended Tag 0x06 (HDR Static Metadata Data Block: nits = 50 * 2^(cv/32))
+# in either a CTA-861 (0x02) extension block or DisplayID (0x70 -> CTA 0x81) block. Defaults to "530.095 400.000"
+# when an HDR block omits optional luminance bytes.
+gbos_edid_hdr_nits() {
+  [ -r "$1" ] || return 1
+  od -An -v -tu1 "$1" 2>/dev/null | awk '
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    function cv_nits(cv) { return 50.0 * exp((cv * log(2.0)) / 32.0) }
+    function parse_cta(s, e,   p, tag, len, eotf, mx, fa) {
+      p = s
+      while (p < e) {
+        tag = int(b[p] / 32); len = b[p] % 32
+        if (len == 0 && b[p] == 0) break
+        if (tag == 7 && len >= 2 && p + 2 < e && b[p + 1] == 6) {
+          eotf = b[p + 2]
+          if (int(eotf / 4) % 4 != 0) {
+            mx = (len >= 4 && p + 4 < e && b[p + 4] > 0) ? cv_nits(b[p + 4]) : 530.095
+            fa = (len >= 5 && p + 5 < e && b[p + 5] > 0) ? cv_nits(b[p + 5]) : (mx * 0.75458)
+            if (fa >= mx * 0.95) fa = mx * 0.80
+            if (fa < mx * 0.40) fa = mx * 0.50
+            printf "%.3f %.3f\n", mx, fa
+            return 1
+          }
+        }
+        p += 1 + len
+      }
+      return 0
+    }
+    END {
+      if (n < 256) exit 1
+      for (blk = 128; blk + 128 <= n; blk += 128) {
+        if (b[blk] == 2 && b[blk + 2] >= 4 && b[blk + 2] <= 127) {
+          if (parse_cta(blk + 4, blk + b[blk + 2])) exit 0
+        } else if (b[blk] == 112) {
+          dend = blk + 5 + b[blk + 2]
+          if (dend > blk + 127) dend = blk + 127
+          d = blk + 5
+          while (d + 3 <= dend) {
+            dtag = b[d]; dlen = b[d + 2]
+            if (dtag == 129 && d + 3 + dlen <= dend) {
+              if (parse_cta(d + 3, d + 3 + dlen)) exit 0
+            }
+            if (dtag == 0 && dlen == 0) break
+            d += 3 + dlen
+          }
+        }
+      }
+      exit 1
+    }
+  '
+}
+gbos_hdr_displayconfig_xml() {
+  awk -v mx="${1:-530.095}" -v fa="${2:-400.0}" 'BEGIN {
+    if (mx <= 100.0) mx = 530.095
+    if (fa <= 50.0 || fa >= mx * 0.95) fa = mx * 0.75458
+    tp = fa / mx
+    q1 = mx / 4.0
+    h2 = fa / 2.0
+    r2 = mx / h2
+    r3 = mx / fa
+    printf "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+    printf "<displayConfiguration>\n"
+    printf "    <name>Internal HDR Display</name>\n"
+    printf "    <screenBrightnessMap interpolation=\"linear\">\n"
+    printf "        <point>\n            <value>0.0</value>\n            <nits>1.0</nits>\n        </point>\n"
+    printf "        <point>\n            <value>1.0</value>\n            <nits>%.3f</nits>\n        </point>\n", mx
+    printf "    </screenBrightnessMap>\n"
+    printf "    <screenBrightnessDefault>0.30</screenBrightnessDefault>\n"
+    printf "    <highBrightnessMode enabled=\"true\">\n"
+    printf "        <transitionPoint>%.5f</transitionPoint>\n", tp
+    printf "        <minimumLux>10000</minimumLux>\n"
+    printf "        <timing>\n            <timeWindowSecs>1200</timeWindowSecs>\n            <timeMaxSecs>300</timeMaxSecs>\n            <timeMinSecs>60</timeMinSecs>\n        </timing>\n"
+    printf "        <allowInLowPowerMode>true</allowInLowPowerMode>\n"
+    printf "        <minimumHdrPercentOfScreen>0</minimumHdrPercentOfScreen>\n"
+    printf "        <sdrHdrRatioMap>\n"
+    printf "            <point>\n                <sdrNits>1.0</sdrNits>\n                <hdrRatio>2.5</hdrRatio>\n            </point>\n"
+    printf "            <point>\n                <sdrNits>%.1f</sdrNits>\n                <hdrRatio>4.0</hdrRatio>\n            </point>\n", q1
+    printf "            <point>\n                <sdrNits>%.1f</sdrNits>\n                <hdrRatio>%.5f</hdrRatio>\n            </point>\n", h2, r2
+    printf "            <point>\n                <sdrNits>%.1f</sdrNits>\n                <hdrRatio>%.5f</hdrRatio>\n            </point>\n", fa, r3
+    printf "        </sdrHdrRatioMap>\n"
+    printf "    </highBrightnessMode>\n"
+    printf "    <screenBrightnessRampFastDecrease>0.60</screenBrightnessRampFastDecrease>\n"
+    printf "    <screenBrightnessRampFastIncrease>0.60</screenBrightnessRampFastIncrease>\n"
+    printf "    <screenBrightnessRampSlowDecrease>0.05</screenBrightnessRampSlowDecrease>\n"
+    printf "    <screenBrightnessRampSlowIncrease>0.05</screenBrightnessRampSlowIncrease>\n"
+    printf "    <screenBrightnessRampIncreaseMaxMillis>800</screenBrightnessRampIncreaseMaxMillis>\n"
+    printf "    <screenBrightnessRampDecreaseMaxMillis>800</screenBrightnessRampDecreaseMaxMillis>\n"
+    printf "</displayConfiguration>\n"
+  }'
+}
+# Google's Lapis vendor image ships display_port_1..10.xml and 3 internal display_id_*.xml files, omitting
+# display_port_0.xml for generic eDP-1 (port 0). Without a screenBrightnessMap and highBrightnessMode sdrHdrRatioMap,
+# DisplayManager leaves hdrSdrRatio=NaN and SurfaceFlinger stays in ColorMode::SRGB (7) with no HDR headroom.
+gbos_hdr_displayconfig() {
+  _hd_dir="${1:-/new}/vendor/etc/displayconfig"
+  [ -d "$_hd_dir" ] || return 0
+  if [ -e "$_hd_dir/display_port_0.xml" ]; then
+    command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: existing display_port_0.xml kept"
+    return 0
+  fi
+  _hd_nits=""
+  for _hc in $(gbos_gpu_cards | awk '$2 == "xe" { print $1 }'); do
+    for _hconn in ${SYSFS:-/sys}/class/drm/${_hc}-*; do
+      [ -e "$_hconn/edid" ] || continue
+      if [ -f "$_hconn/status" ] && [ "$(cat "$_hconn/status" 2>/dev/null)" != connected ]; then continue; fi
+      _hd_nits=$(gbos_edid_hdr_nits "$_hconn/edid") && [ -n "$_hd_nits" ] && break 2
+    done
+  done
+  [ -n "$_hd_nits" ] || _hd_nits="530.095 400.000"
+  _hd_mx=${_hd_nits% *}; _hd_fa=${_hd_nits#* }
+  _hd_tmp=${GBOS_HDR_DC_TMP:-/tmp/gbos-displayconfig}
+  if ! { rm -rf "$_hd_tmp" && mkdir -p "$_hd_tmp" && cp -a "$_hd_dir/." "$_hd_tmp/" &&
+         gbos_hdr_displayconfig_xml "$_hd_mx" "$_hd_fa" > "$_hd_tmp/display_port_0.xml" &&
+         chmod 0644 "$_hd_tmp/display_port_0.xml"; }; then
+    command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: staging display_port_0.xml failed"
+    return 1
+  fi
+  if ! mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$_hd_dir"; then
+    command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: tmpfs mount over $_hd_dir failed"
+    return 1
+  fi
+  if ! cp -a "$_hd_tmp/." "$_hd_dir/"; then
+    umount "$_hd_dir" 2>/dev/null
+    command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: populating $_hd_dir failed"
+    return 1
+  fi
+  command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: display_port_0.xml installed (peak ${_hd_mx} nits, sustained SDR ${_hd_fa} nits)"
+  return 0
+}
 # --- end software rendering ---
 
 # Let the DRM driver (amdgpu probes for several seconds and loads ~20 firmware files) finish before deciding.
@@ -2134,6 +2325,17 @@ if [ "$DEVICE_SERIAL" = "auto" ]; then
   fi
 fi
 DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_color_display=|^ro.surface_flinger.has_HDR_display='
+GPU_HDR=false
+if gbos_gpu_has_hdr_display; then
+  GPU_HDR=true
+  command -v log >/dev/null 2>&1 && log "hook: HDR display detected on xe (enabling WCG + HDR + COLOR_PIPELINE properties)"
+  gbos_hdr_displayconfig "${NEWROOT:-/new}" || true
+fi
+GPU_XE_NO_HDR=0
+if [ "${GPU_SW:-0}" != 1 ] && [ "$GPU_HDR" != true ] && gbos_gpu_cards 2>/dev/null | awk '$2 == "xe" { found=1 } END { exit !found }'; then
+  GPU_XE_NO_HDR=1
+fi
+[ "$GPU_HDR" = true ] || [ "$GPU_XE_NO_HDR" = 1 ] && DROP="$DROP|^vendor.hwc.drm.enable_color_pipeline="
 [ "$GPU_SW" = 1 ] && DROP="$DROP|^ro.surface_flinger.supports_background_blur=|^persist.sys.sf.disable_blurs=|^ro.launcher.blur.appLaunch=|^ro.vendor.hwc.use_overlay_planes=|^vendor.hwc.drm.use_overlay_planes=|^vendor.hwc.drm.scale_with_gpu=|^vendor.hwc.drm.enable_color_pipeline=|^ro.hwui.use_vulkan=|^ro.surface_flinger.default_composition_pixel_format=|^debug.renderengine.backend=|^debug.renderengine.graphite=|^debug.renderengine.graphite_desktop_optin=|^debug.renderengine.vulkan=|^ro.hwui.render_ahead=|^ro.surface_flinger.max_frame_buffer_acquired_buffers=|^debug.sf.enable_gl_backpressure="   # blur on the CPU is far too slow
 # drm_hwcomposer logs at VERBOSE on every frame on i915 ("Missing optional LOG_GAMMA_LUT property, falling back to
 # GAMMA_LUT": 5,745 lines in two minutes on the Latitude 7320, the largest logcat source). WARN keeps its real warnings,
@@ -2163,8 +2365,12 @@ esac
 { grep -v -E "$DROP" /new/vendor/build.prop
   [ -n "$HWC_PRIMARY" ] && echo "vendor.hwc.drm.internal_display_names=$HWC_PRIMARY"
   [ -n "$HWC_EXTERNAL" ] && echo "vendor.hwc.drm.enable_external_displays=$HWC_EXTERNAL"
-  echo "ro.surface_flinger.has_wide_color_display=false"
-  echo "ro.surface_flinger.has_HDR_display=false"
+  echo "ro.surface_flinger.has_wide_color_display=${GPU_HDR:-false}"
+  echo "ro.surface_flinger.has_HDR_display=${GPU_HDR:-false}"
+  if [ "${GPU_SW:-0}" != 1 ]; then
+    [ "$GPU_HDR" = true ] && echo "vendor.hwc.drm.enable_color_pipeline=true"
+    [ "$GPU_XE_NO_HDR" = 1 ] && echo "vendor.hwc.drm.enable_color_pipeline=false"
+  fi
   if [ "${DRMHWC_VERBOSE:-0}" != 1 ]; then
     echo "log.tag.drmhwc=WARN"
     echo "persist.log.tag.drmhwc=WARN"
@@ -2250,7 +2456,7 @@ esac
     [A-Z][A-Z]) echo "ro.boot.wificountrycode=$WIFI_COUNTRY" ;;
   esac
 } > /tmp/vendor.build.prop && mount --bind /tmp/vendor.build.prop /new/vendor/build.prop \
-  && log "hook: vendor build.prop: protected_vm.supported hidden, sRGB-only display, lcd_density=${DENSITY:-stock}, software GPU props=${GPU_SW:-0}"
+  && log "hook: vendor build.prop: protected_vm.supported hidden, hdr=${GPU_HDR:-false}, lcd_density=${DENSITY:-stock}, software GPU props=${GPU_SW:-0}"
 # Keyboard backlight (tested by tools/test_kbd_backlight.sh): Google's IDC for the built-in keyboard points Android's keyboard
 # backlight at the Chromebook EC's LED (/sys/devices/platform/GOOG0002:00/leds/chromeos::kbd_backlight). Elsewhere that path does
 # not exist, so Android could never set the backlight and logged "EventHub: Can not write to file" on every key press (Latitude
