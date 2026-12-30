@@ -386,16 +386,40 @@ gbos_ignore_input_devices() {
     log "hook: IGNORE_INPUT_DEVICES NOT applied (no $_ii_dst with <devices>)"; return 0
   fi
   mkdir -p "$_ii_dir" || { log "hook: IGNORE_INPUT_DEVICES NOT applied (cannot create $_ii_dir)"; return 0; }
-  _ii_new=$_ii_dir/excluded-input-devices.xml
+  # A previous bind may still reference the last output inode.
+  _ii_new=$_ii_dir/excluded-input-devices.xml.tmp
   _ii_list=
-  printf '%s\n' "$IGNORE_INPUT_DEVICES" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' > "$_ii_dir/names"
+  printf '%s\n' "${IGNORE_INPUT_DEVICES:-}" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | awk 'NF && !seen[$0]++' > "$_ii_dir/names" || return 0
   while IFS= read -r _ii_n; do
     _ii_list="$_ii_list${_ii_list:+, }\"$(printf '%s' "$_ii_n" | sed 's/"/\\"/g')\""
   done < "$_ii_dir/names"
-  sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g; s/.*/    <device name="&"\/>/' "$_ii_dir/names" > "$_ii_dir/entries"
-  awk -v f="$_ii_dir/entries" '/<\/devices>/ && !done { while ((getline l < f) > 0) print l; done = 1 } { print }' "$_ii_dst" > "$_ii_new"
-  chmod 0644 "$_ii_new"
-  if mount --bind "$_ii_new" "$_ii_dst"; then
+  sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g; s/.*/    <device name="&"\/>/' "$_ii_dir/names" > "$_ii_dir/entries" || return 0
+  # Only edit the known line-oriented vendor format. A new layout must
+  # never result in a partial file being bound over the original.
+  if ! awk -v f="$_ii_dir/entries" '
+    /^[[:space:]]*<devices>[[:space:]]*$/ { if (opened++) exit 1 }
+    /^[[:space:]]*<\/devices>[[:space:]]*$/ {
+      if (!opened || closed++) exit 1
+      while ((rc = getline line < f) > 0) if (!seen[line]) print line
+      if (rc < 0) exit 1
+    }
+    opened && !closed && /^[[:space:]]*<device[[:space:]]/ {
+      item=$0
+      sub(/^[[:space:]]*/, "    ", item)
+      sub(/[[:space:]]*$/, "", item)
+      sub(/[[:space:]]*\/>$/, "/>", item)
+      seen[item]=1
+    }
+    { print }
+    END { if (opened != 1 || closed != 1) exit 1 }
+  ' "$_ii_dst" > "$_ii_new"; then
+    log "hook: input exclusions NOT applied (unexpected vendor XML or write error)"
+    return 0
+  fi
+  if cmp -s "$_ii_dst" "$_ii_new"; then return 0; fi
+  chmod 0644 "$_ii_new" || return 0
+  mv -f "$_ii_new" "$_ii_dir/excluded-input-devices.xml" || return 0
+  if mount --bind "$_ii_dir/excluded-input-devices.xml" "$_ii_dst"; then
     log "hook: input devices ignored by Android: $_ii_list"
   else
     log "hook: IGNORE_INPUT_DEVICES NOT applied (bind mount failed)"
