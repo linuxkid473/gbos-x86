@@ -549,6 +549,9 @@ chk "hook: Surface mixer_paths only on the Surface (DMI), not on every sofsoundw
 chk "hook: Latitude 7320 mixer path requires matching card, model, and board" "$H" "grep -qi '0TNW0H' /sys/class/dmi/id/board_name"
 chk "hook: Latitude 7320 mixer path is installed only for its SoundWire card" "$H" 'cp $G/audio/mixer_paths_latitude_7320.xml /tmp/gbos-audio/$AC/mixer_paths.xml'
 chk "hook: Latitude 7320 audio config is installed with its mixer path" "$H" 'cp $G/audio/audio_config_latitude_7320.xml /tmp/gbos-audio/$AC/audio_config.xml'
+chk "hook: XPS 13 9350 mixer path requires matching card, model, and board" "$H" "grep -qi '0XPT8R' /sys/class/dmi/id/board_name"
+chk "hook: XPS 13 9350 mixer path is installed only for its SoundWire card" "$H" 'cp $G/audio/mixer_paths_xps_13_9350.xml /tmp/gbos-audio/$AC/mixer_paths.xml'
+chk "hook: XPS 13 9350 audio config is installed with its mixer path" "$H" 'cp $G/audio/audio_config_xps_13_9350.xml /tmp/gbos-audio/$AC/audio_config.xml'
 chk "hook: generated config is copied into the tmpfs" "$H" 'cp -r $ASRC/. $A/$AC/'
 nochk "hook: no bind mount of the initramfs /tmp config" "$H" 'mount --bind $ASRC $A/$AC'
 sh -n "$H" && sh -n "$GEN" && ok "sh -n hook.sh gen_config.sh" || bad "syntax"
@@ -594,6 +597,59 @@ if got != want:
 print('PYOK')
 EOF
 if [ $? = 0 ]; then ok "7320 config: InternalMic PCM 4, headset Mic PCM 1 / RT711"; else bad "7320 config: $(cat "$W/latitude7320-config.py.out")"; fi
+
+# ---- 6a2. Dell XPS 13 9350 (0XPT8R): dual RT1318 SmartAmps and RT714 SmartMic ------------------------------------
+M9350=$ROOT/usb/audio/mixer_paths_xps_13_9350.xml
+AC9350=$ROOT/usb/audio/audio_config_xps_13_9350.xml
+wellformed "$M9350" "$AC9350"
+python3 - "$M9350" > "$W/xps9350-mixer.py.out" 2>&1 <<'EOF'
+import sys, xml.etree.ElementTree as E
+r = E.parse(sys.argv[1]).getroot()
+speaker = {c.get('name'): c.get('value') for c in r.findall("./path[@name='Speaker']/ctl")}
+want_spk = {
+    'rt1318-1 RX Channel Select': 'L,L',
+    'rt1318-2 RX Channel Select': 'R,R',
+    'rt1318-1 DAC Switch': '1 1',
+    'rt1318-2 DAC Switch': '1 1',
+    'Speaker Switch': '1',
+    'Pre Mixer Speaker Playback Volume': '45 45',
+    'Post Mixer Speaker Playback Volume': '45 45',
+}
+if speaker != want_spk:
+    print(f'FAIL speaker controls {speaker}, want {want_spk}')
+    sys.exit(1)
+imic = {c.get('name'): c.get('value') for c in r.findall("./path[@name='InternalMic']/ctl")}
+want_imic = {
+    'rt714 FU0A Capture Switch': '0 0',
+    'rt714 ADC 22 Mux': 'DMIC3',
+    'rt714 ADC 23 Mux': 'DMIC4',
+    'rt714 FU02 Capture Switch': '1 1 1 1',
+    'rt714 FU02 Capture Volume': '47 47 47 47',
+}
+if imic != want_imic:
+    print(f'FAIL InternalMic controls {imic}, want {want_imic}')
+    sys.exit(1)
+print('PYOK')
+EOF
+if [ $? = 0 ]; then ok "xps 13 9350 mixer: dual RT1318 and RT714 capture controls match UCM2"; else bad "xps 13 9350 mixer: $(cat "$W/xps9350-mixer.py.out")"; fi
+python3 - "$AC9350" > "$W/xps9350-config.py.out" 2>&1 <<'EOF'
+import sys, xml.etree.ElementTree as E
+h = E.parse(sys.argv[1]).getroot().find('HiFi')
+got = {(name, field): h.findtext(f'{name}/{field}')
+       for name, field in (('Speaker', 'PlaybackPCM'), ('InternalMic', 'CapturePCM'),
+                           ('HDMI1', 'PlaybackPCM'), ('HDMI2', 'PlaybackPCM'), ('HDMI3', 'PlaybackPCM'))}
+want = {('Speaker', 'PlaybackPCM'): 'hw:sofsoundwire,2',
+        ('InternalMic', 'CapturePCM'): 'hw:sofsoundwire,4',
+        ('HDMI1', 'PlaybackPCM'): 'hw:sofsoundwire,5',
+        ('HDMI2', 'PlaybackPCM'): 'hw:sofsoundwire,6',
+        ('HDMI3', 'PlaybackPCM'): 'hw:sofsoundwire,7'}
+if got != want:
+    print(f'FAIL got {got}, want {want}')
+    sys.exit(1)
+print('PYOK')
+EOF
+if [ $? = 0 ]; then ok "xps 13 9350 config: Speaker PCM 2, InternalMic PCM 4, HDMI PCM 5-7"; else bad "xps 13 9350 config: $(cat "$W/xps9350-config.py.out")"; fi
+chk "hwdetect: preloads snd-soc-rt1318-sdw SoundWire amp codec" "$ROOT/usb/hwdetect.sh" "snd-soc-rt1318-sdw"
 
 # ---- 6b. mixer diagnostics: use bundled amixer when optional tinymix is absent --------------------------------------------
 M=$ROOT/usb/audio/mixdiag.sh

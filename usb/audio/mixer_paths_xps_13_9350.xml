@@ -1,0 +1,31 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mixer>
+	<!-- Dell XPS 13 9350 (Lunar Lake, board 0XPT8R): dual RT1318 SoundWire SmartAmps (links 1/2)
+	     plus RT714 (rt715-sdca) SmartMic (link 0), no 3.5 mm jack. Mirrors ALSA UCM2 rt1318 + rt715-sdca. -->
+	<path name="Speaker">
+		<ctl name="rt1318-1 RX Channel Select" value="L,L" />
+		<ctl name="rt1318-2 RX Channel Select" value="R,R" />
+		<ctl name="rt1318-1 DAC Switch" value="1 1" />
+		<ctl name="rt1318-2 DAC Switch" value="1 1" />
+		<ctl name="Speaker Switch" value="1" />
+		<ctl name="Pre Mixer Speaker Playback Volume" value="45 45" />
+		<ctl name="Post Mixer Speaker Playback Volume" value="45 45" />
+	</path>
+	<path name="Headphone">
+	</path>
+	<path name="Mic">
+	</path>
+	<path name="InternalMic">
+		<ctl name="rt714 FU0A Capture Switch" value="0 0" />
+		<ctl name="rt714 ADC 22 Mux" value="DMIC3" />
+		<ctl name="rt714 ADC 23 Mux" value="DMIC4" />
+		<ctl name="rt714 FU02 Capture Switch" value="1 1 1 1" />
+		<ctl name="rt714 FU02 Capture Volume" value="47 47 47 47" />
+	</path>
+	<path name="HDMI1">
+	</path>
+	<path name="HDMI2">
+	</path>
+	<path name="HDMI3">
+	</path>
+</mixer>

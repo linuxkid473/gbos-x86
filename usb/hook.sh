@@ -2748,6 +2748,16 @@ if [ -f $G/audio/gbos-hda-pch/audio_config.xml ]; then
           && log "hook: audio atlas_init.sh applied (MAX98373/DMIC/DA7219)"
       fi
     fi
+    if [ "$CID" = sofsoundwire ] && [ -f $G/audio/mixer_paths_xps_13_9350.xml ] \
+       && grep -qi 'XPS 13 9350' /sys/class/dmi/id/product_name 2>/dev/null \
+       && grep -qi '0XPT8R' /sys/class/dmi/id/board_name 2>/dev/null; then
+      cp $G/audio/mixer_paths_xps_13_9350.xml /tmp/gbos-audio/$AC/mixer_paths.xml \
+        && log "hook: audio mixer_paths for Dell XPS 13 9350 (RT1318/RT714) installed"
+      if [ -f $G/audio/audio_config_xps_13_9350.xml ]; then
+        cp $G/audio/audio_config_xps_13_9350.xml /tmp/gbos-audio/$AC/audio_config.xml \
+          && log "hook: audio audio_config for Dell XPS 13 9350 (RT1318/RT714) installed"
+      fi
+    fi
     # ASRC lives in /tmp of the initramfs, which switch_root deletes: a bind mount of it is empty in Android (dras: "Failed to read
     # /vendor/etc/audio/gbos-gen/audio_config.xml"), so the files are copied into the tmpfs over /vendor/etc/audio below.
     ASRC=/tmp/gbos-audio/$AC; ADEF=/tmp/gbos-audio/audio_default.xml
