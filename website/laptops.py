@@ -58,12 +58,12 @@ LAPTOPS = [
     dict(name='HP OmniBook 5', cpu='Ryzen 7 8840U, Radeon 780M', status='works',
          works='Boots to the desktop (AMD graphics through the project\'s RADV Vulkan build), sound',
          broken='Speaker volume reported low',
-         notes='Kernel #37. AMD CPUs and graphics are experimental. It crash-looped on Mesa 26 until the RADV protected-memory fix, then hung after the audio re-probe until the <code>/dev/snd</code> node fix; '
+         notes='Kernel #37. It crash-looped on Mesa 26 until the RADV protected-memory fix, then hung after the audio re-probe until the <code>/dev/snd</code> node fix; '
                'the reporter confirmed sound after that. Other devices were not listed.'),
     dict(name='Acer Aspire A515-46', cpu='Ryzen 3 3350U (Realtek ALC255 audio)', status='works',
          works='Boots to the desktop, sound (speakers)',
          broken='Speaker volume reported low',
-         notes='Kernel #37. AMD CPUs are experimental. The first boots had no sound (the generated audio config named jack devices that do not exist), then a black screen after the HDA re-probe; '
+         notes='Kernel #37. The first boots had no sound (the generated audio config named jack devices that do not exist), then a black screen after the HDA re-probe; '
                'both were fixed and the reporter confirmed sound. Other devices were not listed.'),
     dict(name='HP Spectre x360 14-ef0xxx', cpu='Core i7-1255U (Alder Lake)', status='works',
          works='Reported as everything working, live from USB',
@@ -91,7 +91,7 @@ LAPTOPS = [
                'ELAN touchpad (04F3:3140), keyboard and Lenovo extra buttons, backlight (amdgpu_bl1), lid switch detected',
          broken='',
          notes='Live USB, kernel #66. Needs RADV (<code>tools/radv-android/build.sh</code>, or #79 once it is released): with SwiftShader '
-               'SystemUI stopped responding (12 ANRs, boot_completed 68 s); with RADV no ANR, boot_completed 52 s. Sleep and the camera were not tested. AMD is experimental.'),
+               'SystemUI stopped responding (12 ANRs, boot_completed 68 s); with RADV no ANR, boot_completed 52 s. Sleep and the camera were not tested.'),
     dict(name='Microsoft Surface Laptop 3 (Intel)', cpu='Core i5-1035G7 (Ice Lake), Iris Plus graphics, 8 GB', status='works',
          works='Display (i915), Wi-Fi (Intel AX201) and Bluetooth, sound (ALC274), keyboard and touchpad (Surface Aggregator), battery and AC, '
                'backlight, front camera (USB, uvcvideo), touchscreen (IPTS 045E:0984 + iptsd)',
@@ -152,7 +152,7 @@ LAPTOPS = [
     dict(name='MSI Modern 15 B7M', cpu='Ryzen 5 7530U (Barcelo), Radeon, MediaTek MT7922 Wi-Fi', status='partial',
          works='Desktop (AMD graphics through the project\'s RADV Vulkan build), Wi-Fi (with the <code>mt7921</code> workaround), speakers (after the audio fixes)',
          broken='HDMI audio; on an early build the mouse pointer drew as a red square (not rechecked)',
-         notes='Experimental: AMD CPUs and graphics. The Wi-Fi driver oopsed while parsing optional CLC firmware data and the laptop panicked until <code>MODOPTS="mt7921_common.disable_clc=1"</code> was set in <code>gbos.cfg</code> '
+         notes='The Wi-Fi driver oopsed while parsing optional CLC firmware data and the laptop panicked until <code>MODOPTS="mt7921_common.disable_clc=1"</code> was set in <code>gbos.cfg</code> '
                '(the reporter confirmed it). Laptop audio was confirmed on 2026-10-25; HDMI audio is not.'),
     dict(name='HP ENVY x360 2-in-1 15-ew0xxx', cpu='Core i7-1255U (Alder Lake), 16 GB, 512 GB NVMe', status='partial',
          works='Boots from the live USB; tagged "mostly works" by the reporter',

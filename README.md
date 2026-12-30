@@ -195,13 +195,13 @@ Reports from people who booted the stick (updated 2026-11-29). A row says what w
 | Lenovo ThinkPad T480 | Core i5-8350U, 16 GB | **Works** | Wi-Fi, Bluetooth, sound, touchpad, touchscreen, keyboard, brightness, display, webcam (installed) | Slow to wake; Wi-Fi needs a toggle after sleep |
 | MSI Sword 16 HX | Core i7-13700HX | **Works** | Reported as working perfectly out of the box, used daily for a week | Games (the one exception named). Discord report |
 | Dell Inspiron 14 5440 | Core i3-1305U | **Works** | Display (i915), Wi-Fi, Bluetooth, sound, TalkBack from the first boot, installed next to another OS | Speakers were quiet until the volume 87 change; spoken boot menu fixed 2026-11-05 (kernel #46) |
-| HP OmniBook 5 | Ryzen 7 8840U, Radeon 780M | **Works** | Desktop (AMD, RADV build), sound | Speaker volume low. AMD is experimental; needed the RADV protected-memory fix and the `/dev/snd` fix (kernel #37) |
-| Acer Aspire A515-46 | Ryzen 3 3350U | **Works** | Desktop, sound | Speaker volume low. AMD is experimental; needed the audio config and `/dev/snd` fixes (kernel #37) |
+| HP OmniBook 5 | Ryzen 7 8840U, Radeon 780M | **Works** | Desktop (AMD, RADV build), sound | Speaker volume low. Needed the RADV protected-memory fix and the `/dev/snd` fix (kernel #37) |
+| Acer Aspire A515-46 | Ryzen 3 3350U | **Works** | Desktop, sound | Speaker volume low. Needed the audio config and `/dev/snd` fixes (kernel #37) |
 | HP Spectre x360 14-ef0xxx | Core i7-1255U | **Works** | Everything except the camera (live, kernel #37) | Camera (IPU6 + Hi-556, no driver). Issue 10 |
 | Dell Inspiron 14 Plus 7440 | Core Ultra 9 185H | **Works** | Graphics, Wi-Fi, Bluetooth, touchpad, sound, Widevine, Play Store, Linux Terminal VM, root adb | Five bugs, each with a fix the reporter confirmed (kernel #37). Issue 17 |
 | HP EliteBook 830 G7 | Core i5-10310U, 32 GB | **Works** | Wi-Fi, Bluetooth, sound and microphone, webcam, suspend, touchpad, touchscreen, install to the NVMe | Fingerprint reader (Synaptics `06cb:00df`), Face Unlock. Issue 70 |
 | Microsoft Surface Pro 5 (1807 LTE) | Core i5-7300U | **Works** | Display, touchscreen, Wi-Fi, Bluetooth, Type Cover, sound, battery, sleep, hardware video decoding | Cameras (IPU3, no driver yet). Needs kernel #66+ (Surface patches, #71); pen and LTE not tested |
-| Lenovo ThinkBook 15 G2 ARE | Ryzen 5 4500U | **Works** | Desktop (AMD, RADV build), Wi-Fi, Bluetooth, sound, touchpad (live) | Needs RADV: with SwiftShader SystemUI stops responding. Sleep, camera not tested. AMD is experimental |
+| Lenovo ThinkBook 15 G2 ARE | Ryzen 5 4500U | **Works** | Desktop (AMD, RADV build), Wi-Fi, Bluetooth, sound, touchpad (live) | Needs RADV: with SwiftShader SystemUI stops responding. Sleep, camera not tested. |
 | Lenovo ThinkPad X380 Yoga | Core i5-8250U | **Works** | Display, touchscreen and pen, Wi-Fi, Bluetooth, sound, keyboard, touchpad (two-finger scrolling) and TrackPoint, camera, sleep, tablet mode (on-screen keyboard, touchpad off) (live) | Two-finger scrolling needs the Elantech driver (#101, kernel #70+), touchpad off in tablet mode needs #100. Auto-rotate (sensors not passed to Android), fingerprint (Validity `138a:009d`). LTE not tested |
 | Microsoft Surface Laptop 3 (Intel) | Core i5-1035G7 | **Works** | Display, touchscreen, Wi-Fi, Bluetooth, sound, keyboard, touchpad, battery, camera (live) | Touchscreen needs the Ice Lake `mei_me` id (#89, kernel #68+). Sleep, pen not tested |
 | Dell Latitude 3380 | Core i5-7200U, 8 GB | Partly | Wi-Fi, sound, touchpad, keyboard, brightness, display, webcam (installed) | Bluetooth (Qualcomm 0cf3:e007: firmware loads, `hci0` up, cause unknown; needs `logcat.txt`). Kernel #42 |
@@ -214,7 +214,7 @@ Reports from people who booted the stick (updated 2026-11-29). A row says what w
 | Fujitsu Arrows Tab V727 (tablet) | Core m3-7Y30, 8 GB | Partly | Wi-Fi (Intel 8265), Bluetooth, sound card detected (HDA Intel PCH); live USB on kernel #33, USB 2.0 | Tagged "mostly works"; what fails is not listed in the report |
 | Dell XPS 16 (2026) | Intel Core Ultra | Partly | Boots and runs | Screen refresh rate, Wi-Fi, camera. A kernel option reportedly fixes the screen: try it with `MODOPTS` in `gbos.cfg` |
 | Lenovo Legion 5 Pro 16IAH7H | Core i7-12700H + RTX 3070 Ti | Partly | Mostly working, per the report | NVIDIA dGPU (no driver). No sound on the first build (audio config picked the NVIDIA HDMI card; fixed). Issue 14 |
-| MSI Modern 15 B7M | Ryzen 5 7530U | Partly | Desktop (AMD, RADV build), Wi-Fi with `mt7921_common.disable_clc=1`, speakers | HDMI audio. Early build: red-square pointer (not rechecked). AMD is experimental |
+| MSI Modern 15 B7M | Ryzen 5 7530U | Partly | Desktop (AMD, RADV build), Wi-Fi with `mt7921_common.disable_clc=1`, speakers | HDMI audio. Early build: red-square pointer (not rechecked). |
 | HP ENVY x360 2-in-1 15-ew0xxx | Core i7-1255U | Partly | Boots live; tagged "mostly works" | Blank or unresponsive apps (the `/dev/null` fix of 2026-11-16 is unconfirmed here). Kernel #46 |
 | Dell Latitude 7320 2-in-1 | Core i7-1180G7 | Partly | Wi-Fi, Bluetooth, touchpad | Sound (SoundWire codec modules added 2026-11-05, unconfirmed). Live USB |
 | Framework Laptop 13 Pro | Core Ultra 5 325 (Panther Lake), 16 GB | Fix pending | Boots | Black screen on sticks without the Panther Lake `xe` firmware (GuC); firmware v35 has it. Awaiting confirmation |
@@ -246,7 +246,7 @@ The kernel (#31) builds drivers for most Intel-era laptops as **modules**, and b
 | Area | Covered |
 |---|---|
 | CPU | Anything the ISA-emulation kernel handles: 4th gen (Haswell) and newer **with AVX2** (CPUs lacking AVX2, such as Celeron/Pentium/Atom or Sandy/Ivy Bridge, halt at boot with a clear message, as AOSP's dynamic linker executes AVX2 instructions); the Googlebook OS needs instructions older CPUs lack, so it is emulated (slow on pre-2021 CPUs) |
-| Graphics / display / brightness | `i915` (Gen9 to Raptor Lake) + ACPI video/backlight; `xe` for newer parts (needs its own firmware, in firmware release v35; the colour/gamma fixes are i915-only). **AMD Radeon (`amdgpu`): experimental, software rendering only** (CPU-drawn, slow; see below; **untested on hardware**) |
+| Graphics / display / brightness | `i915` (Gen9 to Raptor Lake) + ACPI video/backlight; `xe` for newer parts (needs its own firmware, in firmware release v35; the colour/gamma fixes are i915-only). **AMD Radeon (`amdgpu`)**: Mesa RADV, software rendering as the fallback (see below) |
 | Wi-Fi | Intel (`iwldvm`: 7260/7265, `iwlmvm`: 8265 to AX211/BE200), Realtek rtw88/rtw89, MediaTek mt7921/7922/7925, Qualcomm ath10k/ath11k, Broadcom brcmfmac |
 | Bluetooth | `btusb` with Intel/Realtek/MediaTek/Qualcomm/Broadcom, Intel PCIe BT |
 | Sound | Legacy HDA with every common codec, **or** SOF (Intel DSP, DMIC, SoundWire); the kernel picks per machine (`snd_intel_dspcfg`). The audio HAL config is generated for the card that appears (`hook.sh`) |
@@ -282,7 +282,7 @@ that name as Model / Device name in Settings. Tests: `tools/test_audio_config.sh
 Credit: nierdal's write-up and patches in linux-surface/linux-surface issue #1710 (SAM entry, SoundWire analysis, touchpad calibration and
 `LiftGraceMs`), and alex-lentz's iptsd fork.
 
-### AMD graphics (experimental, software rendering)
+### AMD graphics
 
 Google's image only has an Intel graphics driver (the Vulkan driver `vulkan.intel.so`, and a gralloc (minigbm) with no `amdgpu` backend), so on a Ryzen
 laptop nothing could draw. When boot finds no Intel GPU and a non-Intel DRM driver bound (the kernel and firmware for `amdgpu` are already
@@ -298,7 +298,7 @@ shipped), `hook.sh` switches to **software rendering**, logged as `hook: softwar
 - Background blur and overlay planes are turned off (`ro.surface_flinger.supports_background_blur=0`, `ro.vendor.hwc.use_overlay_planes=false`):
   blur is far too slow on the CPU, and the composer's non-Intel backend is untested.
 
-**RADV (real GPU rendering, experimental).** `tools/radv-android/build.sh` cross-builds Mesa main (b888682c)'s AMD Vulkan driver (RADV, no LLVM) for Android with the
+**RADV (real GPU rendering).** `tools/radv-android/build.sh` cross-builds Mesa main (b888682c)'s AMD Vulkan driver (RADV, no LLVM) for Android with the
 NDK r30 in Docker (about 10 minutes after the downloads) and writes `build/radv/vulkan.radv.so` (18 MB; an Android Vulkan HAL: exports `HMI`, needs only
 `libcutils/liblog/libnativewindow/libsync/libz` + bionic). Copy it to `usb/patched/` (or to `gbos/patched/` on a stick). Once it is released
 (`tools/package_radv.sh` packs it, `RADV_SHA` in `build.sh` names it), `build.sh` fetches it like SwiftShader; `GBOS_RADV=0 ./build.sh` skips that.
