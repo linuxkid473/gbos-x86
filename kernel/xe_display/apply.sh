@@ -8,6 +8,9 @@
 #   0002  xe_pm_suspend / xe_bo_restore_and_map_ggtt: flush xe->destroy_wq before suspend, lock BO and validate
 #         pinned + XE_PL_TT SG state on resume, and guard xe_res_first_sg against NULL SG to prevent NULL deref
 #         during repeated s2idle dark-wakes on integrated xe GPUs.
+#   0003  xe eDP HDR linear-light pipe CSC gamut compensation parameter (edp_hdr_ctm, composed with Night Light /
+#         Extra Dim CTM when LOG_GAMMA_LUT is active on eDP) and Intel AUX HDR TCON BT.2020 capability indicator
+#         (edp_tcon_bt2020), plus clearing TCON 2084/2020 DPCD bits when leaving HDR dynamically.
 #
 # Applied to untouched /build/src before kernel/isa_emu_patch/i915_*.sh. Idempotent via .gbos-xe_display/.
 set -e
@@ -29,3 +32,4 @@ apply_once() {
 }
 apply_once "$P/0001-drm-i915-xe-plane-color-pipeline-and-xe2-psr2.patch"
 apply_once "$P/0002-drm-xe-fix-s2idle-resume-ggtt-race.patch"
+apply_once "$P/0003-drm-xe-edp-hdr-gamut-ctm-and-tcon-state.patch"
