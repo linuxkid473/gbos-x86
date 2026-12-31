@@ -1,4 +1,4 @@
-# Tests the graphical image builder (builder-app/) and builds it for Windows, macOS and Linux. Publishes nothing:
+# Tests the graphical image builder (builder-app/), has it build an image, and builds it for Windows, macOS and Linux. Publishes nothing:
 # the programs are attached to the workflow run.
 name: builder app
 on:
@@ -23,6 +23,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test
       - run: cargo build --release
+      # a real image build on each system, with stand-ins for Google's partitions
+      - run: python ci-smoke.py
       - if: runner.os == 'macOS'
         run: sh bundle-mac.sh && cd target && zip -qry gbos86-builder-mac.zip "gbOS86 Image Builder.app"
       - uses: actions/upload-artifact@v4
