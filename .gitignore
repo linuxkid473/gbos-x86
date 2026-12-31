@@ -81,6 +81,7 @@ __pycache__/
 /usb/ksu/ksud
 # Camera calibration extracted from proprietary Windows tuning files (tools/extract_aiqb_ccm.py): stick only
 /usb/camera/
+/usb/ipu7hal/root.tgz
 *.aiqb
 ov5678_ccm.txt
 ov8856_ccm.txt
@@ -96,4 +97,10 @@ ov5678_lsc.txt
 # open thermal HAL: build product of thermal/build.sh (Docker + NDK), not committed
 /usb/gbos_thermal_hal
 /thermal/out/
+/localai/.llama.cpp/
+/localai/out/
+/localai/models/
+*.keystore
+*.jks
+ovroot.tar.gz
 builder-app/target/

@@ -217,4 +217,13 @@ setprop sys.use_fifo_ui 1
 
 pm grant --user 10 com.google.ambient.streaming android.permission.ACCESS_LOCAL_NETWORK 2>/dev/null
 
+# Ensure both Android (/dev/accel0) and Linux Level Zero (/dev/accel/accel0) NPU nodes allow direct access
+for _npu in /dev/accel0 /dev/accel/accel0; do
+    if [ -c "$_npu" ]; then
+        chown system:system "$_npu" 2>/dev/null
+        chmod 0666 "$_npu" 2>/dev/null
+        chcon u:object_r:npu_device:s0 "$_npu" 2>/dev/null
+    fi
+done
+
 sync
