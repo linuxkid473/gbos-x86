@@ -27,6 +27,7 @@
 #define GOODIX_USB_BULK 0xc0185502
 #define GOODIX_USB_CLAIMINTERFACE 0x8004550f
 #define GOODIX_USB_RELEASEINTERFACE 0x80045510
+#define GOODIX_USB_RESET 0x00005514
 #define GOODIX_INTERFACE 0
 #define GOODIX_CFG_SIZE 128
 #define GOODIX_CFG_CRC_OFFSET 124
@@ -438,7 +439,8 @@ static inline int goodix_open_once(struct goodix *s)
 		goto fail;
 	}
 	s->need_reset = false;
-	if ((r = goodix_command(s, GOODIX_CMD_VERSION, 0, &zero, 1, false, &response)) < 0)
+	if ((r = goodix_command_timeout(s, GOODIX_CMD_VERSION, 0, &zero, 1, false,
+					s->pid == GOODIX_PID_633C ? 400 : 2000, 5000, &response)) < 0)
 		goto fail;
 	if (response.result != GOODIX_SUCCESS || response.len < 18 ||
 	    memcmp(response.data + 2, "APP", 3) != 0) {
@@ -490,12 +492,47 @@ fail:
 #ifndef GOODIX_WAKE_PAUSE_MS
 #define GOODIX_WAKE_PAUSE_MS 600
 #endif
+#ifndef GOODIX_RESET_PAUSE_MS
+#define GOODIX_RESET_PAUSE_MS 80
+#endif
+static inline int goodix_usb_reset_node(const char *path)
+{
+	int fd = open(path, O_RDWR | O_CLOEXEC);
+	int r;
+
+	if (fd < 0)
+		return -GOODIX_ERRNO;
+	r = ioctl(fd, (int)GOODIX_USB_RESET, 0) < 0 ? -GOODIX_ERRNO : 0;
+	close(fd);
+	return r;
+}
+
 static inline int goodix_open(struct goodix *s)
 {
 	int r = goodix_open_once(s);
 
 	if (r != -ETIMEDOUT)
 		return r;
+	/*
+	 * 27c6:633c (Dell XPS 13 9350 MOC B0): when USB runtime PM (power/control=auto) puts the port into
+	 * selective suspend (allowing Lunar Lake xhci_hcd to enter D3hot and save ~0.40 W), the bulk endpoint
+	 * stalls across autoresume until USBDEVFS_RESET runs, after which d0:00 answers in ~2 ms.
+	 */
+	if (s->pid == GOODIX_PID_633C) {
+		GOODIX_LOGW("Goodix 27c6:633c did not answer after USB suspend; resetting USB port and reopening");
+		if (goodix_cancel_requested(s))
+			return -ECANCELED;
+		(void)goodix_usb_reset_node(s->path);
+		for (int waited = 0; waited < GOODIX_RESET_PAUSE_MS; waited += 20) {
+			if (goodix_cancel_requested(s))
+				return -ECANCELED;
+			usleep(20 * 1000);
+		}
+		r = goodix_open_once(s);
+		if (r == 0)
+			GOODIX_LOGI("Goodix 27c6:633c answered after USB reset");
+		return r;
+	}
 	GOODIX_LOGW("Goodix sensor did not answer (asleep after suspend or idle?); reopening it in %d ms",
 		    GOODIX_WAKE_PAUSE_MS);
 	for (int waited = 0; waited < GOODIX_WAKE_PAUSE_MS; waited += 100) {

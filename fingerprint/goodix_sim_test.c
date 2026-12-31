@@ -93,6 +93,8 @@ static struct {
 	bool cancel_on_swallow;		/* the framework cancels while a swallowed command waits */
 	int sleep_in_wait;		/* this many finger waits see the system sleep: the armed capture is lost and the
 					 * woken sensor drops its first command (boot-49) */
+	bool stalled_until_reset;	/* 27c6:633c after USB selective suspend: drops commands until GOODIX_USB_RESET */
+	int resets;
 	char log[64][256];
 	int nlog;
 } sim;
@@ -325,6 +327,11 @@ static int sim_ioctl(int fd, unsigned long request, ...)
 	if (request == (unsigned long)(int)GOODIX_USB_CLAIMINTERFACE ||
 	    request == (unsigned long)(int)GOODIX_USB_RELEASEINTERFACE)
 		return 0;
+	if (request == (unsigned long)(int)GOODIX_USB_RESET) {
+		sim.resets++;
+		sim.stalled_until_reset = false;
+		return 0;
+	}
 	assert(request == (unsigned long)(int)GOODIX_USB_BULK);
 	va_start(ap, request);
 	bulk = va_arg(ap, struct goodix_usb_bulk *);
@@ -351,6 +358,12 @@ static int sim_ioctl(int fd, unsigned long request, ...)
 				sim.swallowed = true;
 				return (int)bulk->len;
 			}
+		}
+		if (sim.stalled_until_reset) {
+			sim.swallowed = true;
+			if (sim.cancel_on_swallow)
+				goodix_request_cancel(sim.dev);
+			return (int)bulk->len;
 		}
 		if (sim.asleep > 0) {
 			sim.asleep--;
@@ -1049,6 +1062,31 @@ static void test_open_after_wake(void)
 	goodix_clear_cancel(&s);
 }
 
+static void test_open_633c_usb_suspend_reset(void)
+{
+	char node633c[] = "/tmp/gbsim633c.XXXXXX";
+	uint8_t d[18] = { 18, 1 };
+	struct goodix s;
+	int fd = mkstemp(node633c);
+
+	assert(fd >= 0);
+	d[8] = 0xc6; d[9] = 0x27; d[10] = 0x3c; d[11] = 0x63;
+	assert(write(fd, d, sizeof(d)) == (ssize_t)sizeof(d));
+	close(fd);
+
+	sim_reset();
+	goodix_init(&s);
+	snprintf(s.path, sizeof(s.path), "%s", node633c);
+	sim.dev = &s;
+	sim.stalled_until_reset = true;
+	assert(goodix_open(&s) == 0 && s.fd >= 0);
+	assert(s.pid == GOODIX_PID_633C && sim.resets == 1);
+	assert(logged("resetting USB port and reopening") && logged("answered after USB reset"));
+	goodix_close(&s);
+
+	unlink(node633c);
+}
+
 /*
  * Boot-49: the lock screen armed a capture, the laptop slept 40 min, and after the wake the sensor reported nothing
  * until the password cancelled it. The finger wait now sees the sleep (BOOTTIME ran ahead of MONOTONIC), ends with
@@ -1188,6 +1226,7 @@ int main(void)
 	test_identify_touches();
 	test_cancel_during_open();
 	test_open_after_wake();
+	test_open_633c_usb_suspend_reset();
 	test_sleep_during_capture();
 	unlink(node);
 	puts("GOODIX_SIM_TEST_PASS");
