@@ -12,7 +12,8 @@ fs4 = "0.13"
 getrandom = "0.2"
 sha2 = "0.10"
 tar = "0.4"
-ureq = "2"
+# no gzip: with it Google sends no length, and a resumed download would splice compressed bytes into the file
+ureq = { version = "2", default-features = false, features = ["tls"] }
 xz2 = { version = "0.1", features = ["static"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 eframe = { version = "0.32", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }

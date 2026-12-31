@@ -27,16 +27,16 @@ One program that checks your computer, builds the image and writes it to a USB s
 | **Mac** (Apple Silicon) | [gbos86-builder-mac.zip](https://github.com/linuxkid473/gbos-x86/releases/download/usb-maker/gbos86-builder-mac.zip) |
 | **Linux** (x86-64) | [gbos86-builder-linux.tar.gz](https://github.com/linuxkid473/gbos-x86/releases/download/usb-maker/gbos86-builder-linux.tar.gz) |
 
-> **It's brand new.** It builds and passes its tests on all three systems, but writing a stick hasn't been tried yet, and nobody has
-> used it on Windows or Linux. If something goes wrong, [tell us](https://github.com/linuxkid473/gbos-x86/issues), or use the
-> [command line](#prefer-the-command-line).
+Nothing else to install: no Docker, WSL, Python or git.
+
+> **It's brand new.** Writing a stick hasn't been tried yet, and nobody has used it on a real Windows or Linux computer. If something
+> goes wrong, [tell us](https://github.com/linuxkid473/gbos-x86/issues), or use the [command line](#prefer-the-command-line).
 
 **Before you start** you need:
 
-- [Docker](https://www.docker.com/products/docker-desktop/), running. On Windows, also [WSL2 with Ubuntu](https://learn.microsoft.com/windows/wsl/install).
-- git, and about 35 GB of free disk space.
+- About 25 GB of free disk space.
 - A USB stick of 16 GB or more. Everything on it will be erased.
-- 30 to 60 minutes, mostly waiting for a 7.7 GB download from Google.
+- Time to download 7.7 GB from Google, plus a few hundred MB.
 
 <details>
 <summary><b>Your computer says it can't open the program</b></summary>
