@@ -1,0 +1,13 @@
+[package]
+name = "gbos86-builder"
+version = "0.1.0"
+edition = "2021"
+description = "Graphical image builder for gbOS86"
+publish = false
+
+[dependencies]
+eframe = { version = "0.32", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+
+[profile.release]
+lto = true
+strip = true
