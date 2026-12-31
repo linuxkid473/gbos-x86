@@ -86,6 +86,61 @@ def truncate_text_to_budget(text: str, max_chars: int) -> str:
     return text[:keep_head] + "\n...[truncated]...\n" + (text[-keep_tail:] if keep_tail > 0 else "")
 
 
+def count_text_tokens(text: str) -> int:
+    if not text:
+        return 0
+    if vlm_tokenizer is not None:
+        try:
+            tok = vlm_tokenizer.encode(text)
+            return int(tok.input_ids.shape[-1])
+        except Exception:
+            pass
+    return (len(text) + 1) // 2
+
+
+def fit_messages_to_token_budget(msgs: list, avail_tokens: int) -> list:
+    """Ensure rendered multi-turn prompt strictly fits within NPU static MAX_PROMPT_LEN."""
+    def total_tokens(mlist: list) -> int:
+        # ~10 chat-template framing tokens per turn + 24 BOS/generation-prompt tokens
+        return 24 + sum(count_text_tokens(m["content"]) + 10 for m in mlist)
+
+    # 1. Drop oldest middle turns first if multi-turn conversation exceeds budget
+    while len(msgs) > 2 and total_tokens(msgs) > avail_tokens:
+        drop_idx = 1 if msgs[0]["role"] == "system" else 0
+        msgs.pop(drop_idx)
+        # Re-merge adjacent identical roles after dropping a turn so ChatHistory stays strictly alternating
+        merged = []
+        for m in msgs:
+            if merged and merged[-1]["role"] == m["role"]:
+                merged[-1]["content"] += "\n" + m["content"]
+            else:
+                merged.append(m)
+        msgs = merged
+
+    # 2. Shrink longest message until exact tokenizer count fits avail_tokens
+    for _ in range(8):
+        cur = total_tokens(msgs)
+        if cur <= avail_tokens:
+            break
+        longest_idx = max(range(len(msgs)), key=lambda i: len(msgs[i]["content"]))
+        cur_len = len(msgs[longest_idx]["content"])
+        if cur_len <= 160:
+            break
+        ratio = max(0.25, min(0.82, (avail_tokens / float(max(cur, 1))) * 0.90))
+        new_budget = max(160, int(cur_len * ratio))
+        msgs[longest_idx]["content"] = truncate_text_to_budget(msgs[longest_idx]["content"], new_budget)
+    return msgs
+
+
+def generate_vlm_cpu_fallback(hist, ov_images: list, gen_cfg):
+    """On-demand CPU fallback if an edge-case multimodal request ever overflows NPU static graph."""
+    log("WARNING: NPU generate raised exception; running single-request CPU VLMPipeline fallback...")
+    cpu_pipe = ov_genai.VLMPipeline(VLM_DIR, "CPU", CACHE_DIR=CACHE_DIR)
+    if ov_images:
+        return cpu_pipe.generate(hist, images=ov_images, generation_config=gen_cfg)
+    return cpu_pipe.generate(hist, generation_config=gen_cfg)
+
+
 def init_pipelines() -> None:
     global vlm_pipe, vlm_tokenizer, vlm_device_active, emb_pipe, emb_device_active
 
@@ -282,17 +337,10 @@ class Handler(BaseHTTPRequestHandler):
         if not norm_msgs:
             norm_msgs = [{"role": "user", "content": "Hello"}]
 
-        # Guard prompt length for static NPU MAX_PROMPT_LEN budget
-        img_token_reserve = len(ov_images) * 320 + 128
+        # Guard prompt length for static NPU MAX_PROMPT_LEN budget using real tokenizer counts
+        img_token_reserve = len(ov_images) * 340 + 96
         avail_tokens = max(256, MAX_PROMPT_LEN - img_token_reserve)
-        max_total_chars = avail_tokens * 3
-        total_chars = sum(len(m["content"]) for m in norm_msgs)
-        if total_chars > max_total_chars:
-            # Truncate longest user message first
-            longest_idx = max(range(len(norm_msgs)), key=lambda i: len(norm_msgs[i]["content"]))
-            other_chars = total_chars - len(norm_msgs[longest_idx]["content"])
-            budget = max(300, max_total_chars - other_chars)
-            norm_msgs[longest_idx]["content"] = truncate_text_to_budget(norm_msgs[longest_idx]["content"], budget)
+        norm_msgs = fit_messages_to_token_budget(norm_msgs, avail_tokens)
 
         max_tokens = int(req.get("max_tokens") or 512)
         max_tokens = max(1, min(max_tokens, 1024))
@@ -318,13 +366,21 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
         t0 = time.time()
+        used_dev = vlm_device_active
         try:
             hist = ov_genai.ChatHistory(norm_msgs)
             with npu_lock:
-                if ov_images:
-                    res = vlm_pipe.generate(hist, images=ov_images, generation_config=gen_cfg)
-                else:
-                    res = vlm_pipe.generate(hist, generation_config=gen_cfg)
+                try:
+                    if ov_images:
+                        res = vlm_pipe.generate(hist, images=ov_images, generation_config=gen_cfg)
+                    else:
+                        res = vlm_pipe.generate(hist, generation_config=gen_cfg)
+                except Exception as npu_err:
+                    if vlm_device_active == "CPU":
+                        raise
+                    log(f"NPU generate error ({npu_err}); falling back to CPU for this request")
+                    res = generate_vlm_cpu_fallback(hist, ov_images, gen_cfg)
+                    used_dev = "CPU-fallback"
             raw_out = res.texts[0] if hasattr(res, "texts") and res.texts else str(res)
             out = strip_thinking(raw_out)
             for s in stops:
@@ -333,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
             if not out:
                 out = raw_out.strip() or "OK"
             dt_ms = (time.time() - t0) * 1000.0
-            log(f"chat[{vlm_device_active}]: msgs={len(norm_msgs)} imgs={len(ov_images)} max_tok={max_tokens} -> {len(out)} chars in {dt_ms:.0f} ms")
+            log(f"chat[{used_dev}]: msgs={len(norm_msgs)} imgs={len(ov_images)} max_tok={max_tokens} -> {len(out)} chars in {dt_ms:.0f} ms")
 
             if req.get("stream"):
                 self.send_response(200)
