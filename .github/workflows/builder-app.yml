@@ -1,0 +1,36 @@
+# Tests the graphical image builder (builder-app/), has it build an image, and builds it for Windows, macOS and Linux. Publishes nothing:
+# the programs are attached to the workflow run.
+name: builder app
+on:
+  push:
+    paths: ["builder-app/**", ".github/workflows/builder-app.yml"]
+  pull_request:
+    paths: ["builder-app/**", ".github/workflows/builder-app.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: builder-app
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test
+      - run: cargo build --release
+      # a real image build on each system, with stand-ins for Google's partitions
+      - run: python ci-smoke.py
+      - if: runner.os == 'macOS'
+        run: sh bundle-mac.sh && cd target && zip -qry gbos86-builder-mac.zip "gbOS86 Image Builder.app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gbos86-builder-${{ runner.os }}
+          path: |
+            builder-app/target/release/gbos86-builder
+            builder-app/target/release/gbos86-builder.exe
+            builder-app/target/gbos86-builder-mac.zip

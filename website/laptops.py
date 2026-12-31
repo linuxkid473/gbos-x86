@@ -1,5 +1,5 @@
 """Laptops people have tried gbOS86 on (reports from the community and the maintainer). One list, used by the Hardware
-page, the docs and (by hand) README.md. Add a row per report; keep it to what the reporter actually said.
+page, the docs and (by hand) docs/reference.md. Add a row per report; keep it to what the reporter actually said.
 
 status: works | partial | pending | no
 """
