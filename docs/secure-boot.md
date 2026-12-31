@@ -16,6 +16,13 @@ The first time, the laptop says `bad shim signature` and opens a blue screen. Pr
 **Enroll key from disk** → `GBOS_EFI` or `EFI` → `gbos86.cer` → **Continue** → **Yes** → **Reboot**.
 A missed blue screen can be opened again from the entry *Set up Secure Boot*.
 
+## Installed systems
+
+A clean install from a Secure Boot stick puts the same chain on the internal disk (without `menu.cpio`: the installed
+system uses the startup script in its kernel). A stick update adds or refreshes it on an install with its own EFI
+partition. System updates replace only `EFI/gbos/vmlinuz.efi`, and refuse an unsigned kernel, so **every released kernel
+must be signed** once a key exists. The same key enrolment covers the stick and the installed system.
+
 ## What it does not do
 
 It lets gbOS86 start with Secure Boot on. It does not make the system verified: the startup overlay (`menu.cpio`), the scripts
@@ -24,7 +31,7 @@ runs whatever is on that volume, so anyone who can write to a gbOS86 stick or di
 
 ## Limits
 
-- **Installing to the internal disk still needs Secure Boot off.** The installer copies only the kernel, not this chain.
+- **Dual-boot installs still need Secure Boot off.** The EFI partition is shared with the other system; the installer says so.
 - On a Secure Boot stick the kernel is `EFI/gbos/vmlinuz.efi`, not `EFI/BOOT/BOOTX64.EFI` (that is shim).
 
 ## The touch menu

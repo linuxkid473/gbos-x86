@@ -134,13 +134,36 @@ EFIPART=$(tool sfdisk -d /dev/$STICKDISK 2>/dev/null | awk 'toupper($0) ~ /TYPE=
 mkdir -p /mnt/stickefi && mount -t vfat -o ro $EFIPART /mnt/stickefi 2>/dev/null \
   || die "cannot mount the stick's EFI partition ($EFIPART)"
 KERNEL=""
-for k in /mnt/stickefi/EFI/gbos/BOOTX64.EFI /mnt/stickefi/EFI/gbos86/BOOTX64.EFI /mnt/stickefi/EFI/BOOT/BOOTX64.EFI /gbos/EFI/BOOT/BOOTX64.EFI $G/../EFI/BOOT/BOOTX64.EFI; do
+for k in /mnt/stickefi/EFI/gbos/vmlinuz.efi /mnt/stickefi/EFI/gbos/BOOTX64.EFI /mnt/stickefi/EFI/gbos86/BOOTX64.EFI /mnt/stickefi/EFI/BOOT/BOOTX64.EFI /gbos/EFI/BOOT/BOOTX64.EFI $G/../EFI/BOOT/BOOTX64.EFI; do
   [ -f "$k" ] && KERNEL="$k" && break
 done
 [ -f "$KERNEL" ] || die "missing EFI/BOOT/BOOTX64.EFI on the stick's EFI partition"
 # Cache the kernel in RAM and unmount the EFI partition so it does not keep the target disk busy
 mkdir -p /tmp && cp "$KERNEL" /tmp/BOOTX64.EFI && KERNEL=/tmp/BOOTX64.EFI
+# A Secure Boot stick (docs/secure-boot.md): there EFI/BOOT/BOOTX64.EFI is shim, not the kernel. Its chain is kept in RAM too, and a
+# clean install or an update of our own EFI partition puts it there. SB_FILES: shim last, so the old kernel stays until the rest is in.
+SB=0
+SB_FILES="EFI/debian/grub.cfg EFI/BOOT/grubx64.efi EFI/BOOT/mmx64.efi gbos86.cer EFI/BOOT/BOOTX64.EFI"
+if [ -f /mnt/stickefi/EFI/gbos/vmlinuz.efi ]; then
+  for f in $SB_FILES; do
+    mkdir -p /tmp/sb/$(dirname $f) && cp /mnt/stickefi/$f /tmp/sb/$f || die "the stick's Secure Boot file $f is missing"
+  done
+  SB=1
+fi
 umount /mnt/stickefi 2>/dev/null || true
+# Whether a PE file carries a signature (its certificate table is not empty).
+is_signed() {
+  _pe=$(od -An -tu4 -j60 -N4 "$1" | tr -d ' '); [ -n "$_pe" ] || return 1
+  _cs=$(od -An -tu4 -j$((_pe + 24 + 112 + 36)) -N4 "$1" | tr -d ' '); [ "${_cs:-0}" -gt 0 ] 2>/dev/null
+}
+# sb_put EFIMOUNT: the Secure Boot chain and the signed kernel (EFI/gbos/vmlinuz.efi), each file compared after writing.
+sb_put() {
+  mkdir -p $1/EFI/gbos $1/EFI/BOOT $1/EFI/debian
+  cp $KERNEL $1/EFI/gbos/vmlinuz.efi || die "copy of the kernel failed"
+  for f in $SB_FILES; do cp /tmp/sb/$f $1/$f || die "copy $f failed"; done
+  sync
+}
+sb_check() { check $KERNEL $1/EFI/gbos/vmlinuz.efi; for f in $SB_FILES; do check /tmp/sb/$f $1/$f; done; }
 FILES="super.img super.layout hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh sleepdiag.sh mask_vendor_modules.sh apex_patch.sh crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk sysupdate.sh sysupdate.pub report.pub apps_install.sh phonehub_fix.sh phonehub-tool.jar ror_clear.sh"
 [ -f "$G/gbos_fp" ] && FILES="$FILES gbos_fp"
 # The open thermal HAL (thermal/build.sh, THERMAL_HAL=1 in gbos.cfg): optional, a build product that is not in git.
@@ -328,6 +351,16 @@ if [ "${ACTION:-install}" = update ]; then
   # An update that replaced the kernel in place (no room for two on a small ESP) and lost power can leave EFI/gbos86 without it.
   SHARED_EFI=0; [ -f /mnt/nefi/EFI/gbos86/BOOTX64.EFI ] || [ -d /mnt/nefi/EFI/gbos86 ] && SHARED_EFI=1
   [ "$NEFI" = "$(findfs LABEL=GBOS_EFI 2>/dev/null)" ] || [ $SHARED_EFI = 1 ] || die "$NEFI is not a gbOS86 EFI partition (no EFI/gbos86/BOOTX64.EFI); nothing was changed"
+  # EFIK: how the kernel goes onto the EFI partition. sb = with the Secure Boot chain; sbkernel = the install has the chain and the
+  # stick does not, so only its (signed) kernel is replaced; plain = EFI/BOOT or, dual boot, EFI/gbos86.
+  EFIK=plain
+  if [ $SHARED_EFI = 0 ]; then
+    if [ $SB = 1 ]; then EFIK=sb
+    elif [ -f /mnt/nefi/EFI/gbos/vmlinuz.efi ]; then
+      is_signed $KERNEL || die "the laptop starts with Secure Boot and this stick's kernel is not signed; nothing was changed"
+      EFIK=sbkernel
+    fi
+  fi
   say "Saving the installed system's logs to the stick (gbos/logs/boot-$N/nvme-logs) ..."
   save_logs /mnt/nsys/gbos 3
   # Which system sets: the stick's and the installed one (seq, Google build, commit). Refuse an older Google build over a newer one:
@@ -372,6 +405,10 @@ if [ "${ACTION:-install}" = update ]; then
     done
     rm -f /mnt/nefi/EFI/gbos86/Add-gbOS-to-Windows-BootMenu.bat /mnt/nefi/EFI/gbos86/gbos86ldr.efi
     [ -d "$G/refind" ] && cp -r "$G/refind" /mnt/nefi/EFI/gbos86/ 2>/dev/null || true
+  elif [ $EFIK = sb ]; then
+    say "  kernel and Secure Boot files"; sb_put /mnt/nefi
+  elif [ $EFIK = sbkernel ]; then
+    cmp -s $KERNEL /mnt/nefi/EFI/gbos/vmlinuz.efi || { say "  kernel (EFI/gbos)"; cp $KERNEL /mnt/nefi/EFI/gbos/vmlinuz.efi || die "copy kernel failed"; }
   else
     cmp -s $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI || { say "  kernel"; cp $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI || die "copy kernel failed"; }
   fi
@@ -379,7 +416,10 @@ if [ "${ACTION:-install}" = update ]; then
   write_installed_cfg
   sync; echo 3 > /proc/sys/vm/drop_caches
   say "Verifying ..."
-  if [ $SHARED_EFI = 1 ]; then check $KERNEL /mnt/nefi/EFI/gbos86/BOOTX64.EFI; else check $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI; fi
+  if [ $SHARED_EFI = 1 ]; then check $KERNEL /mnt/nefi/EFI/gbos86/BOOTX64.EFI
+  elif [ $EFIK = sb ]; then sb_check /mnt/nefi
+  elif [ $EFIK = sbkernel ]; then check $KERNEL /mnt/nefi/EFI/gbos/vmlinuz.efi
+  else check $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI; fi
   for f in $FILES; do is_skipped $f || check $G/$f /mnt/nsys/gbos/$f; done
   for d in $DIRS; do is_skipped $d && continue; (cd $G && find $d -type f) | while read f; do check $G/$f /mnt/nsys/gbos/$f; done || exit 1; done || die "verify failed"
   m1_finish
@@ -750,7 +790,9 @@ if [ "$INSTALL_MODE" = dualboot ]; then
 fi
 # The fallback path EFI/BOOT/BOOTX64.EFI belongs to the machine's other OS on a shared EFI partition: only a clean install owns it.
 if [ "$INSTALL_MODE" = clean ]; then
-  cp $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI || die "copy BOOTX64.EFI failed"
+  if [ $SB = 1 ]; then sb_put /mnt/nefi; else cp $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI || die "copy BOOTX64.EFI failed"; fi
+elif [ $SB = 1 ]; then
+  say "Note: a dual-boot install does not support Secure Boot yet. Leave Secure Boot off."
 fi
 
 say "Copying system image (super.img) ..."
@@ -809,7 +851,9 @@ write_installed_cfg
 sync; echo 3 > /proc/sys/vm/drop_caches
 
 say "Verifying installation integrity ..."
-if [ "$INSTALL_MODE" = dualboot ]; then check $KERNEL /mnt/nefi/EFI/gbos86/BOOTX64.EFI; else check $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI; fi
+if [ "$INSTALL_MODE" = dualboot ]; then check $KERNEL /mnt/nefi/EFI/gbos86/BOOTX64.EFI
+elif [ $SB = 1 ]; then sb_check /mnt/nefi
+else check $KERNEL /mnt/nefi/EFI/BOOT/BOOTX64.EFI; fi
 for f in $FILES; do
   if [ "$f" = "super.img" ]; then
     _sz_src=$(stat -c %s "$G/super.img" 2>/dev/null || echo 0)

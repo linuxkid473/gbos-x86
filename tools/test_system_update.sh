@@ -246,6 +246,19 @@ EB boot "$G" "$G/logs/boot-$BOOTN" "$BOOTN" --efi-dir "$EFI" --efi-label SYSTEM 
 check "a shared ESP without EFI/gbos86: EFI/BOOT (the other OS's loader) is never written" "[ \"\$(snap)\" = \"\$_s\" ] && grep -q 'no gbOS86 kernel' '$G/update/status.txt'"
 install_set "$B1"; X=$(rm -rf "$T/x" && mkdir -p "$T/x" && cp -r "$Bk" "$T/x/" && echo "$T/x/$(basename "$Bk")"); rm -rf "$X/files/EFI"; _s=$(snap); inbox "$X"
 check "refused: another kernel in the set but not in the bundle" "[ \$(boot) = 0 ] && [ \"\$(snap)\" = \"\$_s\" ]"
+# --- a Secure Boot ESP (docs/secure-boot.md): the kernel is EFI/gbos/vmlinuz.efi and EFI/BOOT/BOOTX64.EFI is shim
+sb_esp() { install_set "$B1"; mkdir -p "$EFI/EFI/gbos"; mv "$EFI/EFI/BOOT/BOOTX64.EFI" "$EFI/EFI/gbos/vmlinuz.efi"; echo shim > "$EFI/EFI/BOOT/BOOTX64.EFI"; }
+sb_esp; _s=$(snap); inbox "$Bk"
+check "Secure Boot ESP: an unsigned kernel is refused, nothing changed" "[ \$(boot) = 0 ] && [ \"\$(snap)\" = \"\$_s\" ] && grep -q 'not signed' '$G/update/status.txt'"
+# the smallest file with a PE certificate table: the PE header's offset at 60, a size above 0 at offset + 172
+mk_src "$T/ss" 16000001 v1; { printf 'MZ'; head -c 58 /dev/zero; printf '\100\000\000\000'; head -c 172 /dev/zero; printf '\001\000\000\000'; } > "$T/ss/usb/out/BOOTX64.EFI"
+Bs=$(build vs "$T/ss" "$T/t1" 450 --base "$B1/manifest") || bad "build vs"
+sb_esp; inbox "$Bs"
+check "Secure Boot ESP: a signed kernel goes to EFI/gbos/vmlinuz.efi, shim untouched" "[ \$(boot) = 10 ] && cmp -s '$T/ss/usb/out/BOOTX64.EFI' '$EFI/EFI/gbos/vmlinuz.efi' && [ \"\$(cat '$EFI/EFI/BOOT/BOOTX64.EFI')\" = shim ]"
+boot >/dev/null; boot >/dev/null; boot >/dev/null
+check "Secure Boot ESP: rollback restores the old kernel, shim untouched" "[ \$(boot) = 10 ] && cmp -s '$B1/files/EFI/BOOTX64.EFI' '$EFI/EFI/gbos/vmlinuz.efi' && [ \"\$(cat '$EFI/EFI/BOOT/BOOTX64.EFI')\" = shim ]"
+rm -rf "$EFI/EFI/gbos"
+
 # --- an ESP with no room for two kernels (Windows' 100 MB one): the kernel is replaced in place, kernel.prev on GBOSSYS is the copy
 esp_room() { echo $(( $(du -sk "$EFI" | cut -f1) + $1 )); }   # pretend partition size: what is there now + N KB free
 install_set "$B1"; inbox "$Bk"
