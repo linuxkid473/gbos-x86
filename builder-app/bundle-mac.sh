@@ -1,5 +1,6 @@
 #!/bin/sh
-# Wraps the release program in "gbOS86 Image Builder.app" (unsigned) under target/.
+# Wraps the release program in "gbOS86 Image Builder.app" under target/, signed ad hoc only (no Apple developer
+# certificate): without the bundle signature a downloaded copy is reported as damaged.
 set -e
 cd "$(dirname "$0")"
 A="target/gbOS86 Image Builder.app"
@@ -17,4 +18,5 @@ cat > "$A/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+codesign --force --sign - "$A"
 echo "$A"
