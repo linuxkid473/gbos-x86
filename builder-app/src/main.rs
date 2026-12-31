@@ -3,6 +3,7 @@
 
 mod engine;
 mod extras;
+mod native;
 mod skin;
 mod usb;
 
@@ -125,18 +126,13 @@ impl App {
     }
 
     fn recheck(&mut self) {
-        let root = self.root.clone();
-        self.checking = Task::run(move || {
-            let checks = engine::check(root).recv().unwrap_or_default();
-            (checks, extras::windows_preflight())
-        });
+        self.checking = Task::run(|| (engine::check(), extras::windows_preflight()));
     }
 
     fn rescan(&mut self) {
-        let root = self.root.clone();
         self.chosen = None;
         self.confirmed = false;
-        self.listing = Task::run(move || (usb::list(), engine::newest_image(&root)));
+        self.listing = Task::run(move || (usb::list(), engine::newest_image()));
     }
 
     fn start(&mut self) {
@@ -174,7 +170,7 @@ impl App {
         let mut ended = None;
         for event in build.events.try_iter().take(500) {
             match event {
-                Event::Line(line, false) => self.meter = engine::readable_meter(&line),
+                Event::Line(line, false) => self.meter = line.trim().to_string(),
                 Event::Line(line, true) => {
                     self.meter.clear();
                     if let Some(p) = line.strip_prefix("GBOS_IMAGE=") {
@@ -496,7 +492,7 @@ impl App {
             let pages = [Page::Check, Page::Choose, Page::Build, Page::Write, Page::Report];
             let n = page.parse::<usize>().unwrap_or(0);
             self.go(pages[n.min(4)]);
-            // 5 and 6: the build page with a build started (use a fake build.sh through GBOS_ROOT)
+            // 5 and 6: the build page with a build started (set GBOS_WORK to a scratch folder)
             if n >= 5 {
                 self.go(Page::Build);
                 self.start();
@@ -584,6 +580,17 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    // `--build ...`: build the image in this process, printing what happens. The window runs itself this way.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--build") {
+        // the window only reads stdout: a crash must say so there
+        std::panic::set_hook(Box::new(|info| println!("ERROR: {info}")));
+        let built = native::Request::parse(&args[1..]).and_then(|r| native::run(&r));
+        if let Err(e) = &built {
+            println!("ERROR: {e}");
+        }
+        std::process::exit(i32::from(built.is_err()));
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([764.0, 546.0]).with_resizable(false).with_maximize_button(false),
         ..Default::default()

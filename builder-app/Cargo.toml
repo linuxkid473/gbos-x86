@@ -6,6 +6,15 @@ description = "Graphical image builder for gbOS86"
 publish = false
 
 [dependencies]
+crc32fast = "1"
+flate2 = "1"
+fs4 = "0.13"
+getrandom = "0.2"
+sha2 = "0.10"
+tar = "0.4"
+ureq = "2"
+xz2 = { version = "0.1", features = ["static"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 eframe = { version = "0.32", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 
 [profile.release]

@@ -4,7 +4,6 @@
 
 use std::process::{Command, Stdio};
 
-use crate::engine::shell;
 
 /// Bigger than this is a backup drive, not a stick: not offered.
 const LARGEST: u64 = 1_100_000_000_000;
@@ -190,8 +189,7 @@ pub fn write(disk: &Disk, image: &str) -> Result<(), String> {
         c.args(["-e", "end run", "--", MAC, &disk.id, &size, image]);
     } else if cfg!(windows) {
         let number: u32 = disk.id.parse().map_err(|_| "bad disk number")?;
-        let win = shell(r#"wslpath -w "$1""#, &[image.to_string()]);
-        let inner = base64_utf16(&windows_script(number, disk.bytes, output(win).trim()));
+        let inner = base64_utf16(&windows_script(number, disk.bytes, image));
         let outer = format!(
             "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-EncodedCommand','{inner}'; exit $p.ExitCode"
         );
