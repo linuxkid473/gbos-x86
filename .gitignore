@@ -97,3 +97,4 @@ ov5678_lsc.txt
 /usb/gbos_thermal_hal
 /thermal/out/
 builder-app/target/
+boot-menu/target/

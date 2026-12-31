@@ -7,6 +7,7 @@ mod disk;
 mod ext4;
 mod fat32;
 mod fetch;
+mod secureboot;
 
 use disk::{Disk, Partition, Source, MIB};
 use fat32::Node;
@@ -222,17 +223,32 @@ fn busybox(repo: &Path, work: &Path) -> Result<Vec<u8>> {
         return Ok(b);
     }
     say("2/4 busybox (Debian's busybox-static)");
+    let program = debian_file(&debian_index()?, work, "busybox-static", "bin/busybox")?;
+    if !program.starts_with(b"\x7fELF") {
+        return Err("busybox-static: not a program".into());
+    }
+    fs::write(&cache, &program).map_err(|e| e.to_string())?;
+    Ok(program)
+}
+
+/// The list of Debian's packages, with where each is and what it must hash to.
+pub(crate) fn debian_index() -> Result<String> {
     let packed = fetch::get_bytes(&format!("{DEBIAN}/dists/trixie/main/binary-amd64/Packages.xz"))?;
     let mut index = String::new();
     std::io::Read::read_to_string(&mut xz2::read::XzDecoder::new(&packed[..]), &mut index).map_err(|e| e.to_string())?;
-    let stanza = index.split("\n\n").find(|s| s.lines().any(|l| l == "Package: busybox-static")).ok_or("busybox-static is not in Debian's index")?;
+    Ok(index)
+}
+
+/// One file out of a Debian package, checked against the index.
+pub(crate) fn debian_file(index: &str, work: &Path, package: &str, suffix: &str) -> Result<Vec<u8>> {
+    let head = format!("Package: {package}\n");
+    let stanza = index.split("\n\n").find(|s| s.starts_with(&head)).ok_or(format!("{package} is not in Debian's index"))?;
     let field = |name: &str| stanza.lines().find_map(|l| l.strip_prefix(name)).map(str::trim).ok_or(format!("Debian's index has no {name}"));
-    let deb = work.join("downloads/busybox.deb");
+    let deb = work.join(format!("downloads/{package}.deb"));
     fetch::download(&format!("{DEBIAN}/{}", field("Filename:")?), &deb, Some(field("SHA256:")?))?;
-    let program = fetch::busybox_from_deb(&fs::read(&deb).map_err(|e| e.to_string())?)?;
-    fs::write(&cache, &program).map_err(|e| e.to_string())?;
+    let file = fetch::from_deb(&fs::read(&deb).map_err(|e| e.to_string())?, suffix)?;
     let _ = fs::remove_file(&deb);
-    Ok(program)
+    Ok(file)
 }
 
 /// The downloads that go over usb/: modules, firmware, GPU drivers, KernelSU, the Updater app, the thermal HAL.
@@ -443,7 +459,11 @@ pub fn run(r: &Request) -> Result<PathBuf> {
     let busybox = busybox(&repo, &r.work)?;
     let extra = extras(r, &repo, &build)?;
     say("4/4 building the image");
-    let (efi, root) = stage(r, &repo, &extra, &parts, busybox)?;
+    let (mut efi, root) = stage(r, &repo, &extra, &parts, busybox)?;
+    // Secure Boot and the touch menu, once the project has a signing certificate (tools/secureboot_sign.sh)
+    if repo.join("usb/secureboot/gbos86.cer").is_file() {
+        secureboot::add(&mut efi, &repo, &r.work)?;
+    }
     let dist = r.work.join("dist");
     fs::create_dir_all(&dist).map_err(|e| e.to_string())?;
     let name = format!("gbOS86-{}{}.img", if r.portable { "looper-" } else { "" }, date());

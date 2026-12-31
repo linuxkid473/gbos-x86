@@ -97,7 +97,15 @@ boot_menu() {
     [ -n "$SYS" ] && echo "   3) Boot the installed gbOS86"
     echo; printf "   Choose 1-%s [default %s in %s s]: " "$([ -n "$SYS" ] && echo 3 || echo 2)" $def $mt
   } > /dev/tty1
-  c=; read -t $mt -r c < /dev/tty1; echo > /dev/tty1
+  # The touch menu (boot-menu/), when the initramfs has it, drawn over the text menu: the screen reader has been given that
+  # text, and the number keys mean the same. Without a screen to draw on it prints nothing and the text menu is used.
+  c=
+  [ -x /bin/gbos-menu ] && c=$(/bin/gbos-menu $def $mt $([ -n "$SYS" ] && echo 1 || echo 0) 2>/dev/null)
+  case "$c" in
+    1|2|3) log "boot menu (touch): choice $c" ;;
+    *) read -t $mt -r c < /dev/tty1 ;;
+  esac
+  echo > /dev/tty1
   case "$c" in 1|2) ;; 3) [ -n "$SYS" ] || c=$def;; *) c=$def;; esac
   log "boot menu: choice $c (default $def)"
   CHOICE=$c

@@ -1,0 +1,17 @@
+[package]
+name = "gbos-menu"
+version = "0.1.0"
+edition = "2021"
+description = "Touch friendly startup menu for gbOS86's stage0"
+publish = false
+
+[dependencies]
+fontdue = "0.9"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+
+[workspace]

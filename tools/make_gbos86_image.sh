@@ -132,6 +132,8 @@ echo "   Google system: $(grep -m1 '^VERSION=' "$ROOT/lapis/BUILD" 2>/dev/null) 
 echo "== assembling files ($BUILD_TYPE mode)"
 cp "$U/out/BOOTX64.EFI" "$STAGE/efi/EFI/BOOT/BOOTX64.EFI"
 cp "$U/out/BOOTX64.EFI" "$STAGE/gbos/EFI/BOOT/BOOTX64.EFI"
+# Secure Boot and the touch menu, once the project has a signing certificate (tools/secureboot_sign.sh).
+if [ -f "$U/secureboot/gbos86.cer" ]; then python3 -I "$ROOT/tools/secureboot_esp.py" "$STAGE/efi" "$U"; fi
 G="$STAGE/gbos/gbos"
 for f in hook.sh stick_fat.sh optimize.sh aidiag.sh native_zygote.sh early_patch.sh sensor_vendor_overlay.sh sensor_trial_diag.sh tablet_mode.sh hwdetect.sh sensordiag.sh sleepdiag.sh mask_vendor_modules.sh install.sh apex_patch.sh gbos.cfg crossystem bootdisk.img libkm_compat.so system_ext_manifest.xml soft_gk gbos_fp gbos_thermal_hal sysupdate.sh sysupdate.pub report.pub gbos86-updater.apk apps_install.sh phonehub_fix.sh phonehub-tool.jar ror_clear.sh Setup-Boot-Menu.bat Restart-to-gbOS86.bat Install-rEFInd-Theme.bat; do
   [ -f "$U/$f" ] && cp "$U/$f" "$G/$f"

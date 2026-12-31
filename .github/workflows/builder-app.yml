@@ -3,9 +3,9 @@
 name: builder app
 on:
   push:
-    paths: ["builder-app/**", ".github/workflows/builder-app.yml"]
+    paths: ["builder-app/**", "boot-menu/**", ".github/workflows/builder-app.yml"]
   pull_request:
-    paths: ["builder-app/**", ".github/workflows/builder-app.yml"]
+    paths: ["builder-app/**", "boot-menu/**", ".github/workflows/builder-app.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo test
+      - if: runner.os == 'Linux'
+        run: cargo test --manifest-path ../boot-menu/Cargo.toml --target x86_64-unknown-linux-gnu
       - run: cargo build --release
       # a real image build on each system, with stand-ins for Google's partitions
       - run: python ci-smoke.py

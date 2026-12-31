@@ -210,30 +210,30 @@ fn copy_any(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// bin/busybox out of a .deb: an `ar` archive holding data.tar.xz.
-pub fn busybox_from_deb(deb: &[u8]) -> Result<Vec<u8>, String> {
+/// The file ending in `suffix` out of a .deb: an `ar` archive holding data.tar.xz.
+pub fn from_deb(deb: &[u8], suffix: &str) -> Result<Vec<u8>, String> {
     if !deb.starts_with(b"!<arch>\n") {
-        return Err("busybox-static: not a .deb".into());
+        return Err("not a .deb".into());
     }
     let mut at = 8;
     while at + 60 <= deb.len() {
         let header = &deb[at..at + 60];
         let name = String::from_utf8_lossy(&header[..16]).trim_end().trim_end_matches('/').to_string();
-        let size: usize = std::str::from_utf8(&header[48..58]).ok().and_then(|s| s.trim().parse().ok()).ok_or("busybox-static: bad .deb")?;
-        let body = deb.get(at + 60..at + 60 + size).ok_or("busybox-static: short .deb")?;
+        let size: usize = std::str::from_utf8(&header[48..58]).ok().and_then(|s| s.trim().parse().ok()).ok_or("bad .deb")?;
+        let body = deb.get(at + 60..at + 60 + size).ok_or("short .deb")?;
         if name == "data.tar.xz" {
             let mut archive = tar::Archive::new(xz2::read::XzDecoder::new(body));
             for entry in archive.entries().map_err(|e| e.to_string())? {
                 let mut entry = entry.map_err(|e| e.to_string())?;
                 let path = entry.path().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
-                if entry.header().entry_type().is_file() && path.ends_with("bin/busybox") {
+                if entry.header().entry_type().is_file() && path.ends_with(suffix) {
                     let mut out = Vec::new();
                     entry.read_to_end(&mut out).map_err(|e| e.to_string())?;
-                    return if out.starts_with(b"\x7fELF") { Ok(out) } else { Err("busybox-static: not a program".into()) };
+                    return Ok(out);
                 }
             }
         }
         at += 60 + size + size % 2;
     }
-    Err("busybox-static: no bin/busybox in the package".into())
+    Err(format!("no {suffix} in the package"))
 }
