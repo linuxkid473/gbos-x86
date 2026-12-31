@@ -84,7 +84,7 @@ struct App {
     found: Option<(String, u64)>,
     chosen: Option<usb::Disk>,
     confirmed: bool,
-    writing: Task<Result<(), String>>,
+    writing: Task<Result<bool, String>>,
     write_note: String,
 
     boot: Option<PathBuf>,
@@ -161,7 +161,10 @@ impl App {
         }
         if let Some(result) = self.writing.take() {
             self.write_note = match result {
-                Ok(()) => "Done. Unplug the stick, turn Secure Boot off and pick it from the boot menu (often F12).".into(),
+                Ok(ejected) => {
+                    let first = if ejected { "Done. Unplug the stick" } else { "The stick is written, but it could not be ejected. Eject it yourself, unplug it" };
+                    format!("{first}, turn Secure Boot off and pick it from the boot menu (often F12).")
+                }
                 Err(e) => format!("Not written: {e}"),
             };
             self.rescan();

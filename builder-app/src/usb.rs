@@ -117,7 +117,14 @@ echo "$i" | grep -Fq "($2 Bytes)"
 diskutil unmountDisk "/dev/$1"
 dd if="$3" of="/dev/r$1" bs=4m
 sync
-diskutil eject "/dev/$1"
+# The stick is written from here on. macOS mounts the new volumes at once and can then refuse to eject while something
+# reads them, so try again, and never report a failed eject as a failed write.
+for t in 1 2 3 4 5; do
+  if diskutil eject "/dev/$1" >/dev/null 2>&1; then exit 0; fi
+  sleep 3
+  diskutil unmountDisk force "/dev/$1" >/dev/null 2>&1 || true
+done
+echo NOT-EJECTED
 "#;
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -173,8 +180,8 @@ pub fn base64_utf16(s: &str) -> String {
     out
 }
 
-/// Blocks until written. The system asks for the administrator password itself; the app never sees it.
-pub fn write(disk: &Disk, image: &str) -> Result<(), String> {
+/// Blocks until written; Ok(false) when the stick is written but could not be ejected. The system asks for the administrator password itself; the app never sees it.
+pub fn write(disk: &Disk, image: &str) -> Result<bool, String> {
     if !usable(disk) {
         return Err("That disk cannot be written.".into());
     }
@@ -201,7 +208,7 @@ pub fn write(disk: &Disk, image: &str) -> Result<(), String> {
     }
     let out = c.stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     if out.status.success() {
-        return Ok(());
+        return Ok(!String::from_utf8_lossy(&out.stdout).contains("NOT-EJECTED"));
     }
     let why = String::from_utf8_lossy(&out.stderr);
     let why = why.trim().lines().last().unwrap_or("").chars().take(160).collect::<String>();
@@ -240,6 +247,25 @@ mod tests {
     fn encoded_command() {
         assert_eq!(base64_utf16("hi"), "aABpAA==");
         assert!(windows_script(2, 5, "a'b").contains("'a''b'"));
+    }
+
+    /// Runs the Mac script with stand-ins for diskutil, dd and friends.
+    #[cfg(unix)]
+    fn mac_script(eject: &str) -> std::process::Output {
+        let stubs = format!(
+            "diskutil() {{ case $1 in info) printf 'Protocol: USB\\nDevice Location: External\\nRemovable Media: Removable\\n(5 Bytes)\\n';; eject) {eject};; esac; }}; dd() {{ :; }}; sync() {{ :; }}; sleep() {{ :; }}"
+        );
+        Command::new("sh").args(["-c", &format!("{stubs}\n{MAC}"), "w", "disk9", "5", "i.img"]).output().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_eject_is_not_a_failed_write() {
+        let ejected = mac_script("true");
+        assert!(ejected.status.success() && ejected.stdout.is_empty());
+        let stuck = mac_script("false");
+        assert!(stuck.status.success());
+        assert_eq!(stuck.stdout, b"NOT-EJECTED\n");
     }
 
     #[test]
