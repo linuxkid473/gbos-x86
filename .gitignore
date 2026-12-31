@@ -57,6 +57,8 @@ __pycache__/
 /usb/firmware/*/
 !/usb/firmware/intel/
 /usb/firmware/intel/*
+!/usb/firmware/intel/avs/
+!/usb/firmware/intel/avs/**
 /usb/modules/
 /usb/firmware/iwlwifi-*
 !/usb/firmware/iwlwifi-9000-pu-b0-jf-b0-46.ucode

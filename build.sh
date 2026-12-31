@@ -193,7 +193,7 @@ OPEN_ALPHA_CFG="THERMAL_HAL=0"
 # (mei_hdcp), intel_pmc_core/PMT, rtw89_8852bt(e), soc_button_array, amd-pmc and mwifiex_sdio. r5 (kernel #42) has no clk-tps68470,
 # and on a Latitude 7320 hwdetect.sh then loaded no driver at all (no i915: black screen, SurfaceFlinger "no suitable EGLConfig").
 REL=https://github.com/linuxkid473/gbos-x86/releases/download/v43   # release v43: upload build/dl/$MODS
-MODS=gbos86-modules-6.18.21-gbos-whl-r7.tar.xz;            MODS_SHA=4da2ab0299d308fcef6e4ec899c6b4c27fd15612ac32b3253ac118b9a673f054
+MODS=gbos86-modules-6.18.21-gbos-whl-r8.tar.xz;            MODS_SHA=63a36d2e9f53242f7ea6fd9abe24c5fc93a6598682eb8cb51cdf977b478d157f
 REL_FW=https://github.com/linuxkid473/gbos-x86/releases/download/v35
 FW=gbos86-firmware-12dfe670-sof2026.09.2-r4.tar.xz;        FW_SHA=8ad4ce620194e6555fe747bff95eb75b74c3c8f198ff7e3d5280c02f37bb1463
 # KernelSU's userspace (the kernel part is built into the kernel, see kernel/kernelsu/): the manager app and the daemon.
@@ -350,7 +350,7 @@ if [ ! -x kernel/out/busybox ]; then say "2/4 busybox"; sh tools/fetch_busybox.s
 
 if ! have_mods; then
   say "3/4 kernel modules and firmware"
-  fetch "$REL/$MODS" "build/dl/$MODS" "$MODS_SHA"; rm -rf usb/modules; tar -xJf "build/dl/$MODS" -C usb
+  [ -f "$MODS" ] && mkdir -p build/dl && cp "$MODS" "build/dl/$MODS" || fetch "$REL/$MODS" "build/dl/$MODS" "$MODS_SHA"; rm -rf usb/modules; tar -xJf "build/dl/$MODS" -C usb
   if [ -n "$KREL" ]; then
     if [ -d "usb/modules/lib/modules/${KREL}+" ] && [ ! -d "usb/modules/lib/modules/$KREL" ]; then
       cp -a "usb/modules/lib/modules/${KREL}+" "usb/modules/lib/modules/$KREL" 2>/dev/null || ln -sf "${KREL}+" "usb/modules/lib/modules/$KREL" 2>/dev/null || true
