@@ -435,7 +435,9 @@ mod tests {
 
     fn push_entry(out: &mut Vec<u8>, path: &str, kind: tar::EntryType, body: &[u8]) {
         let mut h = if kind == tar::EntryType::GNUSparse {
-            tar::Header::new_gnu()
+            let mut h = tar::Header::new_gnu();
+            h.as_gnu_mut().unwrap().set_real_size(body.len() as u64);
+            h
         } else {
             tar::Header::new_ustar()
         };
