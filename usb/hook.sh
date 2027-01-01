@@ -796,6 +796,546 @@ gbos_gpu_enable() {
     gbos_gpu_bind "Vulkan driver (SwiftShader, CPU)" vulkan.swiftshader.so $V/lib64/hw/vulkan.intel.so "$GBOS_VKINTEL_SHA" && GPU_VK=swiftshader || GPU_SW=0
   fi
 }
+# Detect whether an active DRM connector on an xe-driven GPU advertises HDR10 (ST.2084) or HLG in its EDID
+# (handles both standard CTA-861 0x02 extension blocks and DisplayID 0x70 -> CTA 0x81 blocks, e.g. OLED eDP panels).
+# HDR_DISPLAY in gbos.cfg: auto (default), 1 (force persistent HDR), dynamic (on-demand SDR<->HDR), 0 (force SDR).
+gbos_edid_has_hdr() {
+  [ -r "$1" ] || return 1
+  od -An -v -tu1 "$1" 2>/dev/null | awk '
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    function check_cta(s, e,   p, tag, len, eotf) {
+      p = s
+      while (p < e) {
+        tag = int(b[p] / 32); len = b[p] % 32
+        if (len == 0 && b[p] == 0) break
+        if (tag == 7 && len >= 2 && p + 2 < e && b[p + 1] == 6) {
+          eotf = b[p + 2]
+          if (int(eotf / 4) % 4 != 0) return 1
+        }
+        p += 1 + len
+      }
+      return 0
+    }
+    END {
+      if (n < 256) exit 1
+      for (blk = 128; blk + 128 <= n; blk += 128) {
+        if (b[blk] == 2 && b[blk + 2] >= 4 && b[blk + 2] <= 127) {
+          if (check_cta(blk + 4, blk + b[blk + 2])) exit 0
+        } else if (b[blk] == 112) {
+          dend = blk + 5 + b[blk + 2]
+          if (dend > blk + 127) dend = blk + 127
+          d = blk + 5
+          while (d + 3 <= dend) {
+            dtag = b[d]; dlen = b[d + 2]
+            if (dtag == 129 && d + 3 + dlen <= dend) {
+              if (check_cta(d + 3, d + 3 + dlen)) exit 0
+            }
+            if (dtag == 0 && dlen == 0) break
+            d += 3 + dlen
+          }
+        }
+      }
+      exit 1
+    }
+  '
+}
+gbos_xe_connected_edids() { # [--edp-only]
+  _xe_edp_only=0
+  [ "${1:-}" = "--edp-only" ] && _xe_edp_only=1
+  for _hc in $(gbos_gpu_cards | awk '$2 == "xe" { print $1 }'); do
+    for _hconn in ${SYSFS:-/sys}/class/drm/${_hc}-eDP-* ${SYSFS:-/sys}/class/drm/${_hc}-*; do
+      [ -e "$_hconn/edid" ] || continue
+      case "${_hconn##*/}" in
+        *-eDP-*) ;;
+        *) [ "$_xe_edp_only" = 1 ] && continue ;;
+      esac
+      if [ -f "$_hconn/status" ] && [ "$(cat "$_hconn/status" 2>/dev/null)" != connected ]; then
+        continue
+      fi
+      echo "$_hconn/edid"
+    done
+  done | awk '!seen[$0]++'
+}
+gbos_gpu_has_hdr_display() {
+  [ "${GPU_SW:-0}" = 1 ] && return 1
+  case "${HDR_DISPLAY:-auto}" in
+    0|false) return 1;;
+    1|true|dynamic)
+      gbos_gpu_cards 2>/dev/null | awk '$2 == "xe" { found=1 } END { exit !found }'
+      return $?;;
+  esac
+  for _hed in $(gbos_xe_connected_edids); do
+    if gbos_edid_has_hdr "$_hed"; then
+      return 0
+    fi
+  done
+  return 1
+}
+# Shared AWK library: Bradford chromatic adaptation to D65 and 3x3 linear BT.2020 -> Panel Primaries CTM
+# formatted as 9 comma-separated 1e-6 micro-unit integers (each row summing to 1000000 for neutral white).
+gbos_bt2020_to_panel_awk_lib() {
+  cat <<'EOF_HDR_AWK'
+    function mat3_mul(A, B, C,   r, c, k) {
+      for (r = 0; r < 3; r++)
+        for (c = 0; c < 3; c++)
+          C[r*3+c] = A[r*3]*B[c] + A[r*3+1]*B[3+c] + A[r*3+2]*B[6+c]
+    }
+    function mat3_vec(A, v, o,   r) {
+      for (r = 0; r < 3; r++)
+        o[r] = A[r*3]*v[0] + A[r*3+1]*v[1] + A[r*3+2]*v[2]
+    }
+    function mat3_inv(A, Inv,   det) {
+      Inv[0] =  (A[4]*A[8] - A[5]*A[7])
+      Inv[1] = -(A[1]*A[8] - A[2]*A[7])
+      Inv[2] =  (A[1]*A[5] - A[2]*A[4])
+      Inv[3] = -(A[3]*A[8] - A[5]*A[6])
+      Inv[4] =  (A[0]*A[8] - A[2]*A[6])
+      Inv[5] = -(A[0]*A[5] - A[2]*A[3])
+      Inv[6] =  (A[3]*A[7] - A[4]*A[6])
+      Inv[7] = -(A[0]*A[7] - A[1]*A[6])
+      Inv[8] =  (A[0]*A[4] - A[1]*A[3])
+      det = A[0]*Inv[0] + A[1]*Inv[3] + A[2]*Inv[6]
+      if (det > -1e-9 && det < 1e-9) return 0
+      for (r = 0; r < 9; r++) Inv[r] /= det
+      return 1
+    }
+    function bradford_to_d65(Msrc, Ws, Md65,   B, Bi, Wd, cs, cd, D, T1, BA, i) {
+      B[0]= 0.8951; B[1]= 0.2664; B[2]=-0.1614
+      B[3]=-0.7502; B[4]= 1.7135; B[5]= 0.0367
+      B[6]= 0.0389; B[7]=-0.0685; B[8]= 1.0296
+      if (!mat3_inv(B, Bi)) return 0
+      Wd[0] = 0.3127 / 0.3290; Wd[1] = 1.0; Wd[2] = (1.0 - 0.3127 - 0.3290) / 0.3290
+      mat3_vec(B, Ws, cs)
+      mat3_vec(B, Wd, cd)
+      if (cs[0] <= 1e-6 || cs[1] <= 1e-6 || cs[2] <= 1e-6) return 0
+      for (i = 0; i < 9; i++) D[i] = 0
+      D[0] = cd[0] / cs[0]; D[4] = cd[1] / cs[1]; D[8] = cd[2] / cs[2]
+      mat3_mul(Bi, D, T1)
+      mat3_mul(T1, B, BA)
+      mat3_mul(BA, Msrc, Md65)
+      return 1
+    }
+    function primaries_to_xyz(rx, ry, gx, gy, bx, by, wx, wy, M, Ws,   V, Vi, S) {
+      if (ry <= 0.02 || gy <= 0.02 || by <= 0.02 || wy <= 0.02) return 0
+      V[0] = rx / ry; V[1] = gx / gy; V[2] = bx / by
+      V[3] = 1.0;     V[4] = 1.0;     V[5] = 1.0
+      V[6] = (1.0 - rx - ry) / ry; V[7] = (1.0 - gx - gy) / gy; V[8] = (1.0 - bx - by) / by
+      Ws[0] = wx / wy; Ws[1] = 1.0; Ws[2] = (1.0 - wx - wy) / wy
+      if (!mat3_inv(V, Vi)) return 0
+      mat3_vec(Vi, Ws, S)
+      if (S[0] <= 0.01 || S[1] <= 0.01 || S[2] <= 0.01) return 0
+      M[0] = V[0]*S[0]; M[1] = V[1]*S[1]; M[2] = V[2]*S[2]
+      M[3] = V[3]*S[0]; M[4] = V[4]*S[1]; M[5] = V[5]*S[2]
+      M[6] = V[6]*S[0]; M[7] = V[7]*S[1]; M[8] = V[8]*S[2]
+      return 1
+    }
+    function bt2020_to_panel_micro(Mp_d65,   M2020, W2, Mpi, C, q, i, r, s) {
+      if (!primaries_to_xyz(0.708, 0.292, 0.170, 0.797, 0.131, 0.046, 0.3127, 0.3290, M2020, W2)) return ""
+      if (!mat3_inv(Mp_d65, Mpi)) return ""
+      mat3_mul(Mpi, M2020, C)
+      for (i = 0; i < 9; i++) {
+        if (C[i] < -4.0 || C[i] > 4.0) return ""
+        q[i] = int(C[i] * 1000000.0 + (C[i] >= 0 ? 0.5 : -0.5))
+      }
+      for (r = 0; r < 3; r++) {
+        s = q[r*3] + q[r*3+1] + q[r*3+2]
+        q[r*3+r] += (1000000 - s)
+      }
+      return sprintf("%d,%d,%d,%d,%d,%d,%d,%d,%d", q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8])
+    }
+EOF_HDR_AWK
+}
+# Compute 3x3 BT.2020 -> EDID Block 0 native primaries matrix (9 micro-unit ints) from a binary EDID file.
+gbos_edid_bt2020_ctm() {
+  [ -r "$1" ] || return 1
+  od -An -v -tu1 "$1" 2>/dev/null | awk "$(gbos_bt2020_to_panel_awk_lib)"'
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    END {
+      if (n < 128) exit 1
+      if (b[0] != 0 || b[1] != 255 || b[2] != 255 || b[3] != 255 ||
+          b[4] != 255 || b[5] != 255 || b[6] != 255 || b[7] != 0) exit 1
+      rx = (b[27] * 4 + int(b[25] / 64) % 4) / 1024.0
+      ry = (b[28] * 4 + int(b[25] / 16) % 4) / 1024.0
+      gx = (b[29] * 4 + int(b[25] /  4) % 4) / 1024.0
+      gy = (b[30] * 4 + (b[25] % 4))         / 1024.0
+      bx = (b[31] * 4 + int(b[26] / 64) % 4) / 1024.0
+      by = (b[32] * 4 + int(b[26] / 16) % 4) / 1024.0
+      wx = (b[33] * 4 + int(b[26] /  4) % 4) / 1024.0
+      wy = (b[34] * 4 + (b[26] % 4))         / 1024.0
+      area = (rx - bx) * (gy - by) - (gx - bx) * (ry - by)
+      if (area < 0) area = -area
+      if (area < 0.04) exit 1
+      if (!primaries_to_xyz(rx, ry, gx, gy, bx, by, wx, wy, Msrc, Ws)) exit 1
+      if (!bradford_to_d65(Msrc, Ws, Md65)) exit 1
+      out = bt2020_to_panel_micro(Md65)
+      if (out == "") exit 1
+      print out
+    }
+  '
+}
+# Parse an ICC v2/v4 or Windows Advanced Color (MHC2) .icc/.icm profile into shell-safe lines:
+#   CTM=<9 comma-separated micro-ints>
+#   MAX_NITS=<float>
+#   SDR_NITS=<float>
+gbos_icc_parse() {
+  [ -r "$1" ] || return 1
+  od -An -v -tu1 "$1" 2>/dev/null | awk "$(gbos_bt2020_to_panel_awk_lib)"'
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    function u32(p) {
+      return ((b[p] * 256 + b[p+1]) * 256 + b[p+2]) * 256 + b[p+3]
+    }
+    function s15f16(p,   v) {
+      v = u32(p)
+      if (v >= 2147483648.0) v -= 4294967296.0
+      return v / 65536.0
+    }
+    function sig4(p) {
+      return sprintf("%c%c%c%c", b[p], b[p+1], b[p+2], b[p+3])
+    }
+    END {
+      if (n < 132 || sig4(36) != "acsp") exit 1
+      tcnt = u32(128)
+      if (tcnt < 1 || tcnt > 256 || 132 + tcnt * 12 > n) exit 1
+      has_r = 0; has_g = 0; has_b = 0; lumi_y = 0; mhc_peak = 0
+      for (t = 0; t < tcnt; t++) {
+        tp = 132 + t * 12
+        tsig = sig4(tp); toff = u32(tp + 4); tsz = u32(tp + 8)
+        if (toff + tsz > n || tsz < 12) continue
+        ttype = sig4(toff)
+        if (tsig == "rXYZ" && ttype == "XYZ " && tsz >= 20) {
+          rx = s15f16(toff + 8); ry = s15f16(toff + 12); rz = s15f16(toff + 16); has_r = 1
+        } else if (tsig == "gXYZ" && ttype == "XYZ " && tsz >= 20) {
+          gx = s15f16(toff + 8); gy = s15f16(toff + 12); gz = s15f16(toff + 16); has_g = 1
+        } else if (tsig == "bXYZ" && ttype == "XYZ " && tsz >= 20) {
+          bx = s15f16(toff + 8); by = s15f16(toff + 12); bz = s15f16(toff + 16); has_b = 1
+        } else if (tsig == "lumi" && ttype == "XYZ " && tsz >= 20) {
+          lumi_y = s15f16(toff + 12)
+        } else if (tsig == "MHC2" && ttype == "MHC2" && tsz >= 20) {
+          mhc_peak = s15f16(toff + 16)
+        }
+      }
+      got = 0
+      if (has_r && has_g && has_b) {
+        Msrc[0] = rx; Msrc[1] = gx; Msrc[2] = bx
+        Msrc[3] = ry; Msrc[4] = gy; Msrc[5] = by
+        Msrc[6] = rz; Msrc[7] = gz; Msrc[8] = bz
+        Ws[0] = rx + gx + bx; Ws[1] = ry + gy + by; Ws[2] = rz + gz + bz
+        if (Ws[1] > 0.5 && Ws[1] < 1.5 && bradford_to_d65(Msrc, Ws, Md65)) {
+          ctm = bt2020_to_panel_micro(Md65)
+          if (ctm != "") { printf "CTM=%s\n", ctm; got = 1 }
+        }
+      }
+      if (mhc_peak > 80.0 && mhc_peak <= 10000.0) {
+        printf "MAX_NITS=%.3f\n", mhc_peak; got = 1
+        if (lumi_y > 50.0 && lumi_y < mhc_peak * 0.95)
+          printf "SDR_NITS=%.3f\n", lumi_y
+      } else if (lumi_y > 100.0 && lumi_y <= 10000.0) {
+        printf "MAX_NITS=%.3f\n", lumi_y; got = 1
+      }
+      exit (got ? 0 : 1)
+    }
+  '
+}
+gbos_hdr_find_icc() {
+  _hfi_dir=${GBOS_HDR_ICC_DIR:-${G:-/gbos/gbos}}
+  if [ -n "${HDR_ICC:-}" ]; then
+    case "$HDR_ICC" in
+      /*) [ -r "$HDR_ICC" ] && { echo "$HDR_ICC"; return 0; } ;;
+      *)  [ -r "$_hfi_dir/$HDR_ICC" ] && { echo "$_hfi_dir/$HDR_ICC"; return 0; } ;;
+    esac
+    command -v log >/dev/null 2>&1 && log "hook: HDR ICC profile '$HDR_ICC' not found in $_hfi_dir"
+    return 1
+  fi
+  for _hfi_cand in "$_hfi_dir/display.icm" "$_hfi_dir/display.icc"; do
+    [ -r "$_hfi_cand" ] && { echo "$_hfi_cand"; return 0; }
+  done
+  return 1
+}
+gbos_hdr_custom_ctm() {
+  awk -v raw="$1" 'BEGIN {
+    gsub(/,/, " ", raw)
+    n = split(raw, a, /[ \t]+/)
+    j = 0
+    for (i = 1; i <= n; i++) if (a[i] != "") v[++j] = a[i]
+    if (j != 9) exit 1
+    use_micro = 0
+    for (i = 1; i <= 9; i++) {
+      if (v[i] !~ /^-?[0-9]+(\.[0-9]+)?$/) exit 1
+      fv = v[i] + 0.0
+      if (fv > 10.0 || fv < -10.0) use_micro = 1
+    }
+    for (i = 1; i <= 9; i++) {
+      fv = v[i] + 0.0
+      if (!use_micro) fv = fv * 1000000.0
+      if (fv < -4000000.0 || fv > 4000000.0) exit 1
+      q[i] = int(fv + (fv >= 0 ? 0.5 : -0.5))
+    }
+    printf "%d,%d,%d,%d,%d,%d,%d,%d,%d\n", q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[9]
+  }'
+}
+# Extract "MAX_NITS FALL_NITS" from CTA Extended Tag 0x06 (HDR Static Metadata Data Block: nits = 50 * 2^(cv/32))
+# in either a CTA-861 (0x02) extension block or DisplayID (0x70 -> CTA 0x81) block. Defaults to "530.095 400.000"
+# when an HDR block omits optional luminance bytes.
+gbos_edid_hdr_nits() {
+  [ -r "$1" ] || return 1
+  od -An -v -tu1 "$1" 2>/dev/null | awk '
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    function cv_nits(cv,   q, r, x, p2, term, s, k) {
+      q = int(cv / 32); r = cv - q * 32
+      p2 = 1.0; for (k = 0; k < q; k++) p2 *= 2.0
+      x = (r / 32.0) * 0.6931471805599453
+      s = 1.0; term = 1.0
+      for (k = 1; k <= 12; k++) { term = term * x / k; s += term }
+      return 50.0 * p2 * s
+    }
+    function parse_cta(s, e,   p, tag, len, eotf, mx, fa) {
+      p = s
+      while (p < e) {
+        tag = int(b[p] / 32); len = b[p] % 32
+        if (len == 0 && b[p] == 0) break
+        if (tag == 7 && len >= 2 && p + 2 < e && b[p + 1] == 6) {
+          eotf = b[p + 2]
+          if (int(eotf / 4) % 4 != 0) {
+            mx = (len >= 4 && p + 4 < e && b[p + 4] > 0) ? cv_nits(b[p + 4]) : 530.095
+            fa = (len >= 5 && p + 5 < e && b[p + 5] > 0) ? cv_nits(b[p + 5]) : (mx * 0.754582)
+            if (fa >= mx * 0.95) fa = mx * 0.80
+            if (fa < mx * 0.40) fa = mx * 0.50
+            printf "%.3f %.3f\n", mx, fa
+            return 1
+          }
+        }
+        p += 1 + len
+      }
+      return 0
+    }
+    END {
+      if (n < 256) exit 1
+      for (blk = 128; blk + 128 <= n; blk += 128) {
+        if (b[blk] == 2 && b[blk + 2] >= 4 && b[blk + 2] <= 127) {
+          if (parse_cta(blk + 4, blk + b[blk + 2])) exit 0
+        } else if (b[blk] == 112) {
+          dend = blk + 5 + b[blk + 2]
+          if (dend > blk + 127) dend = blk + 127
+          d = blk + 5
+          while (d + 3 <= dend) {
+            dtag = b[d]; dlen = b[d + 2]
+            if (dtag == 129 && d + 3 + dlen <= dend) {
+              if (parse_cta(d + 3, d + 3 + dlen)) exit 0
+            }
+            if (dtag == 0 && dlen == 0) break
+            d += 3 + dlen
+          }
+        }
+      }
+      exit 1
+    }
+  '
+}
+# Resolve "MAX_NITS SDR_NITS SOURCE" using the 3-tier cascade:
+#   1) HDR_MAX_NITS / HDR_SDR_NITS manual overrides in gbos.cfg
+#   2) Imported .icc/.icm profile (MHC2 / lumi tags)
+#   3) Connected xe EDID CTA Tag 0x06 luminance bytes (fallback 530.095 / 400.000)
+gbos_hdr_resolve_nits() {
+  _hrn_edid=""
+  for _hed in $(gbos_xe_connected_edids); do
+    _hrn_edid=$(gbos_edid_hdr_nits "$_hed") && [ -n "$_hrn_edid" ] && break
+  done
+  _hrn_mx=${_hrn_edid% *}; _hrn_fa=${_hrn_edid#* }
+  _hrn_src="edid"
+  if [ -z "$_hrn_edid" ]; then
+    _hrn_mx="530.095"; _hrn_fa="400.000"; _hrn_src="default"
+  fi
+  _hrn_icc_path=$(gbos_hdr_find_icc 2>/dev/null || true)
+  if [ -n "$_hrn_icc_path" ]; then
+    _hrn_icc_out=$(gbos_icc_parse "$_hrn_icc_path" 2>/dev/null || true)
+    _hrn_imx=$(printf '%s\n' "$_hrn_icc_out" | sed -n 's/^MAX_NITS=//p' | head -n 1)
+    _hrn_ifa=$(printf '%s\n' "$_hrn_icc_out" | sed -n 's/^SDR_NITS=//p' | head -n 1)
+    if [ -n "$_hrn_imx" ]; then
+      _hrn_mx=$_hrn_imx; _hrn_src="icc:${_hrn_icc_path##*/}"
+      if [ -n "$_hrn_ifa" ]; then
+        _hrn_fa=$_hrn_ifa
+      else
+        _hrn_fa=$(awk -v mx="$_hrn_mx" -v cur="$_hrn_fa" 'BEGIN {
+          if (cur + 0 > 50 && cur + 0 < mx * 0.95) printf "%.3f", cur + 0
+          else printf "%.3f", mx * 0.75458
+        }')
+      fi
+    fi
+  fi
+  case "${HDR_MAX_NITS:-}" in
+    '') ;;
+    *[!0-9.]*) command -v log >/dev/null 2>&1 && log "hook: HDR_MAX_NITS='$HDR_MAX_NITS' ignored (must be numeric)" ;;
+    *) _hrn_mx=$HDR_MAX_NITS; _hrn_src="gbos.cfg"
+       if [ -z "${HDR_SDR_NITS:-}" ]; then
+         _hrn_fa=$(awk -v mx="$_hrn_mx" -v cur="$_hrn_fa" 'BEGIN {
+           if (cur + 0 > 50 && cur + 0 < mx * 0.95) printf "%.3f", cur + 0
+           else printf "%.3f", mx * 0.75458
+         }')
+       fi ;;
+  esac
+  case "${HDR_SDR_NITS:-}" in
+    '') ;;
+    *[!0-9.]*) command -v log >/dev/null 2>&1 && log "hook: HDR_SDR_NITS='$HDR_SDR_NITS' ignored (must be numeric)" ;;
+    *) _hrn_fa=$HDR_SDR_NITS; _hrn_src="gbos.cfg" ;;
+  esac
+  echo "$_hrn_mx $_hrn_fa $_hrn_src"
+}
+gbos_hdr_displayconfig_xml() {
+  awk -v mx="${1:-530.095}" -v fa="${2:-400.0}" 'BEGIN {
+    if (mx <= 100.0) mx = 530.095
+    if (fa <= 50.0 || fa >= mx * 0.95) fa = mx * 0.75458
+    tp = fa / mx
+    q1 = mx / 4.0
+    h2 = fa / 2.0
+    r2 = mx / h2
+    r3 = mx / fa
+    printf "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+    printf "<displayConfiguration>\n"
+    printf "    <name>Internal HDR Display</name>\n"
+    printf "    <screenBrightnessMap interpolation=\"linear\">\n"
+    printf "        <point>\n            <value>0.0</value>\n            <nits>1.0</nits>\n        </point>\n"
+    printf "        <point>\n            <value>1.0</value>\n            <nits>%.3f</nits>\n        </point>\n", mx
+    printf "    </screenBrightnessMap>\n"
+    printf "    <screenBrightnessDefault>0.30</screenBrightnessDefault>\n"
+    printf "    <highBrightnessMode enabled=\"true\">\n"
+    printf "        <transitionPoint>%.5f</transitionPoint>\n", tp
+    printf "        <minimumLux>10000</minimumLux>\n"
+    printf "        <timing>\n            <timeWindowSecs>1200</timeWindowSecs>\n            <timeMaxSecs>300</timeMaxSecs>\n            <timeMinSecs>60</timeMinSecs>\n        </timing>\n"
+    printf "        <allowInLowPowerMode>true</allowInLowPowerMode>\n"
+    printf "        <minimumHdrPercentOfScreen>0</minimumHdrPercentOfScreen>\n"
+    printf "        <sdrHdrRatioMap>\n"
+    printf "            <point>\n                <sdrNits>1.0</sdrNits>\n                <hdrRatio>2.5</hdrRatio>\n            </point>\n"
+    printf "            <point>\n                <sdrNits>%.1f</sdrNits>\n                <hdrRatio>4.0</hdrRatio>\n            </point>\n", q1
+    printf "            <point>\n                <sdrNits>%.1f</sdrNits>\n                <hdrRatio>%.5f</hdrRatio>\n            </point>\n", h2, r2
+    printf "            <point>\n                <sdrNits>%.1f</sdrNits>\n                <hdrRatio>%.5f</hdrRatio>\n            </point>\n", fa, r3
+    printf "        </sdrHdrRatioMap>\n"
+    printf "    </highBrightnessMode>\n"
+    printf "    <screenBrightnessRampFastDecrease>0.60</screenBrightnessRampFastDecrease>\n"
+    printf "    <screenBrightnessRampFastIncrease>0.60</screenBrightnessRampFastIncrease>\n"
+    printf "    <screenBrightnessRampSlowDecrease>0.05</screenBrightnessRampSlowDecrease>\n"
+    printf "    <screenBrightnessRampSlowIncrease>0.05</screenBrightnessRampSlowIncrease>\n"
+    printf "    <screenBrightnessRampIncreaseMaxMillis>800</screenBrightnessRampIncreaseMaxMillis>\n"
+    printf "    <screenBrightnessRampDecreaseMaxMillis>800</screenBrightnessRampDecreaseMaxMillis>\n"
+    printf "</displayConfiguration>\n"
+  }'
+}
+# Google's Lapis vendor image ships display_port_1..10.xml and 3 internal display_id_*.xml files, omitting
+# display_port_0.xml for generic eDP-1 (port 0). Without a screenBrightnessMap and highBrightnessMode sdrHdrRatioMap,
+# DisplayManager leaves hdrSdrRatio=NaN and SurfaceFlinger stays in ColorMode::SRGB (7) with no HDR headroom.
+gbos_hdr_displayconfig() {
+  _hd_dir="${1:-/new}/vendor/etc/displayconfig"
+  [ -d "$_hd_dir" ] || return 0
+  if [ -e "$_hd_dir/display_port_0.xml" ]; then
+    command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: existing display_port_0.xml kept"
+    return 0
+  fi
+  _hd_custom_xml="${GBOS_HDR_ICC_DIR:-${G:-/gbos/gbos}}/display_port_0.xml"
+  _hd_tmp=${GBOS_HDR_DC_TMP:-/tmp/gbos-displayconfig}
+  if [ -r "$_hd_custom_xml" ]; then
+    if ! { rm -rf "$_hd_tmp" && mkdir -p "$_hd_tmp" && cp -a "$_hd_dir/." "$_hd_tmp/" &&
+           cp -f "$_hd_custom_xml" "$_hd_tmp/display_port_0.xml" &&
+           chmod 0644 "$_hd_tmp/display_port_0.xml"; }; then
+      command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: staging custom display_port_0.xml failed"
+      return 1
+    fi
+    _hd_desc="custom $_hd_custom_xml"
+  else
+    _hd_res=$(gbos_hdr_resolve_nits)
+    _hd_mx=${_hd_res%% *}; _hd_rest=${_hd_res#* }
+    _hd_fa=${_hd_rest%% *}; _hd_src=${_hd_rest#* }
+    if ! { rm -rf "$_hd_tmp" && mkdir -p "$_hd_tmp" && cp -a "$_hd_dir/." "$_hd_tmp/" &&
+           gbos_hdr_displayconfig_xml "$_hd_mx" "$_hd_fa" > "$_hd_tmp/display_port_0.xml" &&
+           chmod 0644 "$_hd_tmp/display_port_0.xml"; }; then
+      command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: staging display_port_0.xml failed"
+      return 1
+    fi
+    _hd_desc="peak ${_hd_mx} nits, sustained SDR ${_hd_fa} nits (${_hd_src})"
+  fi
+  if ! mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$_hd_dir"; then
+    command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: tmpfs mount over $_hd_dir failed"
+    return 1
+  fi
+  if ! cp -a "$_hd_tmp/." "$_hd_dir/"; then
+    umount "$_hd_dir" 2>/dev/null
+    command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: populating $_hd_dir failed"
+    return 1
+  fi
+  command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: display_port_0.xml installed (${_hd_desc})"
+  return 0
+}
+# Apply eDP linear-light BT.2020 -> Panel Primaries gamut CTM (/sys/module/xe/parameters/edp_hdr_ctm)
+# using the 3-tier cascade: HDR_GAMUT manual override -> imported .icc/.icm -> automatic TCON/EDID check.
+gbos_hdr_apply_gamut() {
+  _hag_ctm_sys=${XE_EDP_HDR_CTM_PATH:-${SYSFS:-/sys}/module/xe/parameters/edp_hdr_ctm}
+  _hag_tcon_sys=${XE_EDP_TCON_BT2020_PATH:-${SYSFS:-/sys}/module/xe/parameters/edp_tcon_bt2020}
+  _hag_ident="1000000,0,0,0,1000000,0,0,0,1000000"
+  _hag_mode=${HDR_GAMUT:-auto}
+  _hag_ctm=""
+  _hag_why=""
+  case "$_hag_mode" in
+    tcon|bt2020|identity|off|0)
+      _hag_ctm=$_hag_ident
+      _hag_why="HDR_GAMUT=$_hag_mode (identity; panel TCON handles BT.2020)" ;;
+    icc)
+      _hag_icc=$(gbos_hdr_find_icc 2>/dev/null || true)
+      if [ -n "$_hag_icc" ]; then
+        _hag_ctm=$(gbos_icc_parse "$_hag_icc" 2>/dev/null | sed -n 's/^CTM=//p' | head -n 1)
+        [ -n "$_hag_ctm" ] && _hag_why="HDR_GAMUT=icc (${_hag_icc##*/})"
+      fi
+      if [ -z "$_hag_ctm" ]; then
+        for _hed in $(gbos_xe_connected_edids --edp-only); do
+          _hag_ctm=$(gbos_edid_bt2020_ctm "$_hed" 2>/dev/null || true) && [ -n "$_hag_ctm" ] && break
+        done
+        [ -n "$_hag_ctm" ] && _hag_why="HDR_GAMUT=icc fallback to eDP EDID Block 0 primaries"
+      fi ;;
+    edid|panel)
+      for _hed in $(gbos_xe_connected_edids --edp-only); do
+        _hag_ctm=$(gbos_edid_bt2020_ctm "$_hed" 2>/dev/null || true) && [ -n "$_hag_ctm" ] && break
+      done
+      [ -n "$_hag_ctm" ] && _hag_why="HDR_GAMUT=$_hag_mode (eDP EDID Block 0 primaries)" ;;
+    auto|'')
+      _hag_icc=$(gbos_hdr_find_icc 2>/dev/null || true)
+      if [ -n "$_hag_icc" ]; then
+        _hag_ctm=$(gbos_icc_parse "$_hag_icc" 2>/dev/null | sed -n 's/^CTM=//p' | head -n 1)
+        [ -n "$_hag_ctm" ] && _hag_why="imported ICC profile (${_hag_icc##*/})"
+      fi
+      if [ -z "$_hag_ctm" ]; then
+        _hag_tcon=0
+        [ -r "$_hag_tcon_sys" ] && _hag_tcon=$(cat "$_hag_tcon_sys" 2>/dev/null || echo 0)
+        if [ "${_hag_tcon:-0}" = 1 ]; then
+          _hag_ctm=$_hag_ident
+          _hag_why="auto: Intel AUX HDR TCON BT.2020 active (identity pipe CTM)"
+        else
+          for _hed in $(gbos_xe_connected_edids --edp-only); do
+            _hag_ctm=$(gbos_edid_bt2020_ctm "$_hed" 2>/dev/null || true) && [ -n "$_hag_ctm" ] && break
+          done
+          if [ -n "$_hag_ctm" ]; then
+            _hag_why="auto: native-gamut eDP panel (edp_tcon_bt2020=${_hag_tcon:-0}), applied EDID Block 0 primaries"
+          else
+            _hag_ctm=$_hag_ident
+            _hag_why="auto: no eDP EDID primaries found (identity pipe CTM)"
+          fi
+        fi
+      fi ;;
+    *)
+      if _hag_ctm=$(gbos_hdr_custom_ctm "$_hag_mode" 2>/dev/null) && [ -n "$_hag_ctm" ]; then
+        _hag_why="custom 3x3 matrix from HDR_GAMUT"
+      else
+        command -v log >/dev/null 2>&1 && log "hook: HDR_GAMUT='$_hag_mode' invalid; leaving identity pipe CTM"
+        _hag_ctm=$_hag_ident
+        _hag_why="invalid HDR_GAMUT fallback (identity)"
+      fi ;;
+  esac
+  [ -n "$_hag_ctm" ] || { _hag_ctm=$_hag_ident; _hag_why="fallback identity"; }
+  if [ -w "$_hag_ctm_sys" ]; then
+    if printf '%s\n' "$_hag_ctm" > "$_hag_ctm_sys" 2>/dev/null; then
+      command -v log >/dev/null 2>&1 && log "hook: HDR gamut: edp_hdr_ctm=$_hag_ctm ($_hag_why)"
+      return 0
+    fi
+  fi
+  command -v log >/dev/null 2>&1 && log "hook: HDR gamut: resolved $_hag_ctm ($_hag_why; $_hag_ctm_sys not writable)"
+  return 0
+}
 # --- end software rendering ---
 
 # Let the DRM driver (amdgpu probes for several seconds and loads ~20 firmware files) finish before deciding.
@@ -2217,6 +2757,21 @@ if [ "$DEVICE_SERIAL" = "auto" ]; then
   fi
 fi
 DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_color_display=|^ro.surface_flinger.has_HDR_display='
+GPU_HDR=false
+GPU_HDR_DYNAMIC=0
+if gbos_gpu_has_hdr_display; then
+  GPU_HDR=true
+  [ "${HDR_DISPLAY:-auto}" = dynamic ] && GPU_HDR_DYNAMIC=1
+  command -v log >/dev/null 2>&1 && log "hook: HDR display detected on xe (mode=${HDR_DISPLAY:-auto}, enabling WCG + HDR + COLOR_PIPELINE properties)"
+  gbos_hdr_displayconfig "${NEWROOT:-/new}" || true
+  gbos_hdr_apply_gamut || true
+fi
+GPU_XE_NO_HDR=0
+if [ "${GPU_SW:-0}" != 1 ] && [ "$GPU_HDR" != true ] && gbos_gpu_cards 2>/dev/null | awk '$2 == "xe" { found=1 } END { exit !found }'; then
+  GPU_XE_NO_HDR=1
+fi
+[ "$GPU_HDR" = true ] || [ "$GPU_XE_NO_HDR" = 1 ] && DROP="$DROP|^vendor.hwc.drm.enable_color_pipeline="
+[ "$GPU_HDR_DYNAMIC" = 1 ] && DROP="$DROP|^vendor.hwc.drm.persistent_hdr=|^vendor.hwc.drm.force_color_mode="
 [ "$GPU_SW" = 1 ] && DROP="$DROP|^ro.surface_flinger.supports_background_blur=|^persist.sys.sf.disable_blurs=|^ro.launcher.blur.appLaunch=|^ro.vendor.hwc.use_overlay_planes=|^vendor.hwc.drm.use_overlay_planes=|^vendor.hwc.drm.scale_with_gpu=|^vendor.hwc.drm.enable_color_pipeline=|^ro.hwui.use_vulkan=|^ro.surface_flinger.default_composition_pixel_format=|^debug.renderengine.backend=|^debug.renderengine.graphite=|^debug.renderengine.graphite_desktop_optin=|^debug.renderengine.vulkan=|^ro.hwui.render_ahead=|^ro.surface_flinger.max_frame_buffer_acquired_buffers=|^debug.sf.enable_gl_backpressure="   # blur on the CPU is far too slow
 # drm_hwcomposer logs at VERBOSE on every frame on i915 ("Missing optional LOG_GAMMA_LUT property, falling back to
 # GAMMA_LUT": 5,745 lines in two minutes on the Latitude 7320, the largest logcat source). WARN keeps its real warnings,
@@ -2246,8 +2801,13 @@ esac
 { grep -v -E "$DROP" /new/vendor/build.prop
   [ -n "$HWC_PRIMARY" ] && echo "vendor.hwc.drm.internal_display_names=$HWC_PRIMARY"
   [ -n "$HWC_EXTERNAL" ] && echo "vendor.hwc.drm.enable_external_displays=$HWC_EXTERNAL"
-  echo "ro.surface_flinger.has_wide_color_display=false"
-  echo "ro.surface_flinger.has_HDR_display=false"
+  echo "ro.surface_flinger.has_wide_color_display=${GPU_HDR:-false}"
+  echo "ro.surface_flinger.has_HDR_display=${GPU_HDR:-false}"
+  if [ "${GPU_SW:-0}" != 1 ]; then
+    [ "$GPU_HDR" = true ] && echo "vendor.hwc.drm.enable_color_pipeline=true"
+    [ "$GPU_HDR_DYNAMIC" = 1 ] && echo "vendor.hwc.drm.persistent_hdr=false"
+    [ "$GPU_XE_NO_HDR" = 1 ] && echo "vendor.hwc.drm.enable_color_pipeline=false"
+  fi
   if [ "${DRMHWC_VERBOSE:-0}" != 1 ]; then
     echo "log.tag.drmhwc=WARN"
     echo "persist.log.tag.drmhwc=WARN"
@@ -2333,7 +2893,7 @@ esac
     [A-Z][A-Z]) echo "ro.boot.wificountrycode=$WIFI_COUNTRY" ;;
   esac
 } > /tmp/vendor.build.prop && mount --bind /tmp/vendor.build.prop /new/vendor/build.prop \
-  && log "hook: vendor build.prop: protected_vm.supported hidden, sRGB-only display, lcd_density=${DENSITY:-stock}, software GPU props=${GPU_SW:-0}"
+  && log "hook: vendor build.prop: protected_vm.supported hidden, hdr=${GPU_HDR:-false}, lcd_density=${DENSITY:-stock}, software GPU props=${GPU_SW:-0}"
 # Keyboard backlight (tested by tools/test_kbd_backlight.sh): Google's IDC for the built-in keyboard points Android's keyboard
 # backlight at the Chromebook EC's LED (/sys/devices/platform/GOOG0002:00/leds/chromeos::kbd_backlight). Elsewhere that path does
 # not exist, so Android could never set the backlight and logged "EventHub: Can not write to file" on every key press (Latitude

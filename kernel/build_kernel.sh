@@ -65,6 +65,7 @@ sed -i 's|^\\tif ! head=\\\$(git rev-parse --verify HEAD 2>/dev/null); then|\\ti
 grep -q 'srctree/.scmversion' scripts/setlocalversion || { echo "setlocalversion patch did not apply" >&2; exit 1; }
 
 # 1. the patches
+P=/host/kernel/xe_display sh /host/kernel/xe_display/apply.sh
 export P=/host/kernel/isa_emu_patch
 sh \$P/apply.sh
 P=/host/kernel/ashmem_shim sh /host/kernel/ashmem_shim/apply.sh

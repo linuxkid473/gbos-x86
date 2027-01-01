@@ -1,0 +1,241 @@
+diff --git a/drivers/gpu/drm/i915/display/intel_color.c b/drivers/gpu/drm/i915/display/intel_color.c
+index cdef65f..4245587 100644
+--- a/drivers/gpu/drm/i915/display/intel_color.c
++++ b/drivers/gpu/drm/i915/display/intel_color.c
+@@ -22,6 +22,11 @@
+  *
+  */
+ 
++#ifndef I915
++#include <linux/math64.h>
++#include <linux/moduleparam.h>
++#endif
++
+ #include <drm/drm_print.h>
+ 
+ #include "i915_utils.h"
+@@ -462,6 +467,83 @@ static void ilk_csc_copy(struct intel_display *display,
+ 
+ static u16 ctm_to_twos_complement(u64 coeff, int int_bits, int frac_bits);
+ 
++#ifndef I915
++/*
++ * Linear-light 3x3 gamut compensation matrix (row-major, 1e-6 micro-units;
++ * 1000000 = 1.0) applied on eDP pipes when CRTC LOG_GAMMA_LUT (HDR PQ) is
++ * active. Used by userspace on eDP HDR panels whose TCON stays in native
++ * (~DCI-P3) primaries instead of remapping BT.2020 in TCON silicon.
++ * Composes as M_edp_hdr * M_ctm so Android Night Light / Extra Dim still work.
++ */
++static int gbos_edp_hdr_ctm[9] = {
++	1000000, 0, 0,
++	0, 1000000, 0,
++	0, 0, 1000000,
++};
++module_param_array_named(edp_hdr_ctm, gbos_edp_hdr_ctm, int, NULL, 0644);
++
++static bool gbos_edp_hdr_ctm_is_identity(void)
++{
++	int i;
++
++	for (i = 0; i < 9; i++) {
++		int expected = (i % 4 == 0) ? 1000000 : 0;
++
++		if (READ_ONCE(gbos_edp_hdr_ctm[i]) != expected)
++			return false;
++	}
++	return true;
++}
++
++static bool gbos_crtc_needs_edp_hdr_ctm(const struct intel_crtc_state *crtc_state)
++{
++	struct intel_display *display = to_intel_display(crtc_state);
++
++	return DISPLAY_VER(display) >= 13 &&
++	       crtc_state->hw.log_gamma_lut &&
++	       intel_crtc_has_type(crtc_state, INTEL_OUTPUT_EDP) &&
++	       !gbos_edp_hdr_ctm_is_identity();
++}
++
++static s64 gbos_s31_32_to_s64(u64 v)
++{
++	s64 mag = (s64)(v & ((1ULL << 62) - 1));
++
++	return CTM_COEFF_NEGATIVE(v) ? -mag : mag;
++}
++
++static u64 gbos_s64_to_s31_32(s64 v)
++{
++	if (v < 0)
++		return CTM_COEFF_SIGN | (u64)(-v);
++	return (u64)v;
++}
++
++static void gbos_apply_edp_hdr_ctm(u64 out[9], const u64 *ctm_in)
++{
++	s64 m[9], b[9];
++	int r, c, k;
++
++	for (k = 0; k < 9; k++) {
++		m[k] = clamp_t(s64, READ_ONCE(gbos_edp_hdr_ctm[k]), -4000000, 4000000);
++		if (ctm_in)
++			b[k] = gbos_s31_32_to_s64(ctm_in[k]);
++		else
++			b[k] = (k % 4 == 0) ? (1LL << 32) : 0;
++	}
++
++	for (r = 0; r < 3; r++) {
++		for (c = 0; c < 3; c++) {
++			s64 acc = 0;
++
++			for (k = 0; k < 3; k++)
++				acc += m[r * 3 + k] * b[k * 3 + c];
++			out[r * 3 + c] = gbos_s64_to_s31_32(div_s64(acc, 1000000));
++		}
++	}
++}
++#endif
++
+ static void ilk_csc_convert_ctm(const struct intel_crtc_state *crtc_state,
+ 				struct intel_csc_matrix *csc,
+ 				bool limited_color_range)
+@@ -470,6 +552,10 @@ static void ilk_csc_convert_ctm(const struct intel_crtc_state *crtc_state,
+ 	const struct drm_color_ctm *ctm = crtc_state->hw.ctm ? crtc_state->hw.ctm->data : NULL;
+ 	const u64 *input;
+ 	u64 temp[9] = {};
++#ifndef I915
++	bool use_edp_hdr_ctm = gbos_crtc_needs_edp_hdr_ctm(crtc_state);
++	u64 hdr_temp[9];
++#endif
+ 	int i;
+ 
+ 	/* for preoff/postoff */
+@@ -485,9 +571,21 @@ static void ilk_csc_convert_ctm(const struct intel_crtc_state *crtc_state,
+ 			csc->postoff[i] = ctm_to_twos_complement(offset[i], 0, 12);
+ 	}
+ 
+-	if (!ctm)
++#ifndef I915
++	if (!ctm && !use_edp_hdr_ctm)
+ 		return;
+ 
++	if (use_edp_hdr_ctm) {
++		gbos_apply_edp_hdr_ctm(hdr_temp, ctm ? ctm->matrix : NULL);
++		if (limited_color_range)
++			input = ctm_mult_by_limited(temp, hdr_temp);
++		else
++			input = hdr_temp;
++	} else
++#else
++	if (!ctm)
++		return;
++#endif
+ 	if (limited_color_range)
+ 		input = ctm_mult_by_limited(temp, ctm->matrix);
+ 	else
+@@ -576,8 +674,13 @@ static void ilk_load_csc_matrix(struct intel_dsb *dsb,
+ static void icl_assign_csc(struct intel_crtc_state *crtc_state)
+ {
+ 	struct intel_display *display = to_intel_display(crtc_state);
++	bool has_edp_ctm = false;
++
++#ifndef I915
++	has_edp_ctm = gbos_crtc_needs_edp_hdr_ctm(crtc_state);
++#endif
+ 
+-	if (crtc_state->hw.ctm || crtc_state->hw.ctm_offset) {
++	if (crtc_state->hw.ctm || crtc_state->hw.ctm_offset || has_edp_ctm) {
+ 		drm_WARN_ON(display->drm, (crtc_state->csc_mode & ICL_CSC_ENABLE) == 0);
+ 
+ 		ilk_csc_convert_ctm(crtc_state, &crtc_state->csc, false);
+@@ -2968,6 +3071,10 @@ static u32 icl_csc_mode(const struct intel_crtc_state *crtc_state)
+ 
+ 	if (crtc_state->hw.ctm || crtc_state->hw.ctm_offset)
+ 		csc_mode |= ICL_CSC_ENABLE;
++#ifndef I915
++	if (gbos_crtc_needs_edp_hdr_ctm(crtc_state))
++		csc_mode |= ICL_CSC_ENABLE;
++#endif
+ 
+ 	if (crtc_state->output_format != INTEL_OUTPUT_FORMAT_RGB ||
+ 	    crtc_state->limited_color_range)
+@@ -2995,6 +3102,18 @@ static int icl_color_check(struct intel_atomic_state *state,
+ 
+ 	icl_assign_csc(crtc_state);
+ 
++#ifndef I915
++	{
++		const struct intel_crtc_state *old_crtc_state =
++			intel_atomic_get_old_crtc_state(state, crtc);
++
++		if (old_crtc_state->csc_mode != crtc_state->csc_mode ||
++		    memcmp(&old_crtc_state->csc, &crtc_state->csc,
++			   sizeof(crtc_state->csc)))
++			crtc_state->uapi.color_mgmt_changed = true;
++	}
++#endif
++
+ 	crtc_state->preload_luts = intel_can_preload_luts(state, crtc);
+ 
+ 	return 0;
+diff --git a/drivers/gpu/drm/i915/display/intel_dp_aux_backlight.c b/drivers/gpu/drm/i915/display/intel_dp_aux_backlight.c
+index eb05ef4..93f8951 100644
+--- a/drivers/gpu/drm/i915/display/intel_dp_aux_backlight.c
++++ b/drivers/gpu/drm/i915/display/intel_dp_aux_backlight.c
+@@ -34,6 +34,10 @@
+  * for some reason.
+  */
+ 
++#ifndef I915
++#include <linux/moduleparam.h>
++#endif
++
+ #include <drm/drm_print.h>
+ 
+ #include "intel_backlight.h"
+@@ -42,6 +46,11 @@
+ #include "intel_dp.h"
+ #include "intel_dp_aux_backlight.h"
+ 
++#ifndef I915
++static int gbos_edp_tcon_bt2020;
++module_param_named(edp_tcon_bt2020, gbos_edp_tcon_bt2020, int, 0444);
++#endif
++
+ /*
+  * DP AUX registers for Intel's proprietary HDR backlight interface. We define
+  * them here since we'll likely be the only driver to ever use these.
+@@ -281,6 +290,11 @@ intel_dp_aux_fill_hdr_tcon_params(const struct drm_connector_state *conn_state,
+ 	if (intel_dp_in_hdr_mode(conn_state)) {
+ 		*ctrl |= INTEL_EDP_HDR_TCON_SEGMENTED_BACKLIGHT_ENABLE;
+ 		*ctrl |= INTEL_EDP_HDR_TCON_2084_DECODE_ENABLE;
++#ifndef I915
++	} else {
++		*ctrl &= ~(INTEL_EDP_HDR_TCON_SEGMENTED_BACKLIGHT_ENABLE |
++			   INTEL_EDP_HDR_TCON_2084_DECODE_ENABLE);
++#endif
+ 	}
+ 
+ 	if (DISPLAY_VER(display) < 11)
+@@ -291,6 +305,10 @@ intel_dp_aux_fill_hdr_tcon_params(const struct drm_connector_state *conn_state,
+ 	     conn_state->colorspace == DRM_MODE_COLORIMETRY_BT2020_YCC ||
+ 	     conn_state->colorspace == DRM_MODE_COLORIMETRY_BT2020_CYCC))
+ 		*ctrl |= INTEL_EDP_HDR_TCON_2020_GAMUT_ENABLE;
++#ifndef I915
++	else
++		*ctrl &= ~INTEL_EDP_HDR_TCON_2020_GAMUT_ENABLE;
++#endif
+ 
+ 	if (panel->backlight.edp.intel_cap.supports_sdp_colorimetry &&
+ 	    intel_dp_has_gamut_metadata_dip(connector->encoder))
+@@ -425,6 +443,11 @@ intel_dp_aux_hdr_setup_backlight(struct intel_connector *connector, enum pipe pi
+ 
+ 	intel_dp_aux_write_panel_luminance_override(connector);
+ 
++#ifndef I915
++	if (panel->backlight.edp.intel_cap.supports_2020_gamut)
++		WRITE_ONCE(gbos_edp_tcon_bt2020, 1);
++#endif
++
+ 	drm_dbg_kms(display->drm,
+ 		    "[CONNECTOR:%d:%s] Using AUX HDR interface for backlight control (range %d..%d)\n",
+ 		    connector->base.base.id, connector->base.name,
