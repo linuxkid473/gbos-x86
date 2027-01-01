@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # What keeps the system awake after the screen goes off (log logs/boot-N/sleep.txt). hook.sh starts it (service
 # gbos_sleepdiag) at boot_completed; SLEEP_DIAG=0 in gbos.cfg turns it off.
-#   sleepdiag.sh LOG
+#   sleepdiag.sh LOG [SLEEPS]
 # Every GBOS_SLEEP_POLL s (10) it reads PowerManager's wakefulness. While the screen is off and the kernel has not
 # suspended since it went off (/sys/power/suspend_stats/success unchanged), it records, GBOS_SLEEP_FIRST s (60) after
 # the screen-off and then every GBOS_SLEEP_EVERY s (300), at most GBOS_SLEEP_MAX_DUMPS (8) times per screen-off:
@@ -13,6 +13,11 @@
 #   time = something kept the SoC out of its deepest state: then pmc_core's per-IP substate requirements are recorded.
 # On an Apple T2 Mac hook.sh also turns on the kernel's per-device suspend timings (pm_print_times, in kmsg.log). They are thousands of
 # lines per sleep, so they are turned off here after GBOS_SLEEP_TIMES (5) suspends.
+#
+# With SLEEPS (SLEEP_TEST in gbos.cfg, service gbos_sleeptest, log sleep-test.txt) it runs a test instead, for a laptop that does not always
+# survive its sleep (docs/apple-t2.md). Once the screen is off, the system sleeps that many times, three times a minute, and the clock chip
+# wakes it each time. Every third sleep begins 1.5 s before a full minute, so that Android's clock tick comes while the devices are being
+# switched off. Opening the lid ends the test.
 # Android's shell is mksh: no "|" inside ${...} patterns here.
 
 SD_OUT=${1:-/postinstall/gbos/logs/sleep.txt}
@@ -24,6 +29,7 @@ SD_MAX=${GBOS_SLEEP_MAX_DUMPS:-8}
 SD_TIMES=${GBOS_SLEEP_TIMES:-5}
 SD_DBG=${GBOS_DEBUGFS:-/sys/kernel/debug}
 SD_LOOPS=${GBOS_SLEEP_LOOPS:-0}		# tests: stop after this many polls (0 = never)
+SD_TEST=${2:-0}
 
 sd_log() { echo "$(date '+%H:%M:%S') $*" >> "$SD_OUT"; }
 
@@ -98,7 +104,50 @@ sd_dump() {
   rm -f "$_t/power" "$_t/jobs"
 }
 
+# This lock keeps the system awake between the sleeps of the test. It expires after 90 s (in ns), in case the script dies.
+sd_hold() { echo "gbos_sleeptest 90000000000" > "$SD_SYS/power/wake_lock"; }
+sd_release() { echo gbos_sleeptest > "$SD_SYS/power/wake_unlock"; }
+
+# Wait for second 18.5, 38.5 or 58.5 (at most 0.3 s late). 585 = tenths of a second in this minute; "1085 - 1000" because 085 would be octal.
+sd_slot() {
+  while :; do
+    _t=$(date +%S%N); _t=$((1${_t%????????} - 1000)); _t=$(((385 - _t % 200) % 200))
+    case "$_t" in 0|199|198) return ;; esac
+    sleep "$((_t / 10)).$((_t % 10))"
+  done
+}
+
+sd_test() {
+  _rtc=$SD_SYS/class/rtc/rtc0/wakealarm; _n=0; _try=0
+  sd_log "sleep test: begins when the screen goes off"
+  while :; do
+    sd_hold
+    case "$(sd_wakefulness)" in Asleep|Dozing) break ;; esac
+    sleep "$SD_POLL"
+  done
+  sd_log "sleep test: $SD_TEST sleeps, kernel $(uname -v)"	# hook.sh looks for this line
+  while [ "$_n" -lt "$SD_TEST" ] && [ "$_try" -lt $((SD_TEST * 2)) ] && [ "$(sd_wakefulness)" != Awake ]; do
+    _try=$((_try + 1)); _b=$(sd_suspends); _i=0
+    sd_hold; sync; sd_slot
+    echo 0 > "$_rtc"; echo +10 > "$_rtc"
+    sd_release
+    # At most 5 s awake (this loop stands still during the sleep). Then hold the lock at once: another sleep would have no alarm.
+    while [ "$(sd_suspends)" = "$_b" ] && [ "$_i" -lt 100 ]; do sleep 0.05; _i=$((_i + 1)); done
+    sd_hold
+    if [ "$(sd_suspends)" != "$_b" ]; then
+      _n=$((_n + 1))
+    else
+      sd_log "sleep test: try $_try did not sleep. Active kernel wakeup sources:"
+      sd_kernel_active | grep -v gbos_sleeptest >> "$SD_OUT"
+    fi
+  done
+  echo 0 > "$_rtc"; sd_release
+  sd_log "sleep test: ended after $_n sleeps in $_try tries. Timers that came too late to cancel one: $(grep -c 'Too late to cancel S3' "${SD_OUT%/*}/kmsg.log")"
+  sync
+}
+
 [ "${GBOS_SLEEPDIAG_LIB:-0}" = 1 ] && return 0 2>/dev/null
+[ "$SD_TEST" = 0 ] || { sd_test; exit 0; }
 
 sd_log "sleep diagnostics: first record ${SD_FIRST} s after a screen-off without a kernel suspend, then every ${SD_EVERY} s (max ${SD_MAX})"
 sd_state=Awake; sd_off=0; sd_s0=0; sd_next=0; sd_dumps=0; sd_loop=0

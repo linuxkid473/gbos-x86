@@ -1644,6 +1644,18 @@ fi
     GBOS_SLEEPDIAG_START="    start gbos_sleepdiag"
     log "hook: sleep diagnostics queued (sleep.txt)"
   fi
+  # SLEEP_TEST=N: once the screen is off, N sleeps in a row (usb/sleepdiag.sh, log logs/boot-N/sleep-test.txt). Only one test per kernel build:
+  # a laptop that crashes in it must not begin again after the restart.
+  GBOS_SLEEPTEST_START= GBOS_SLEEP_TEST=0
+  case "${SLEEP_TEST:-0}" in
+    0*|*[!0-9]*) ;;
+    *) if grep -qsF "sleeps, kernel $(uname -v)" "$G"/logs/boot-*/sleep-test.txt; then
+         log "hook: no sleep test: this kernel has had one (logs/boot-*/sleep-test.txt)"
+       else
+         GBOS_SLEEP_TEST=$SLEEP_TEST; GBOS_SLEEPTEST_START="    start gbos_sleeptest"
+         log "hook: sleep test queued: $SLEEP_TEST sleeps"
+       fi ;;
+  esac
   # Button key log (gbos_keylog in hwdetect.sh, logs/boot-N/keys.txt): button devices and power/volume/mute keys only. KEY_LOG=0 = off.
   GBOS_KEYLOG_START=
   if [ "${KEY_LOG:-1}" != 0 ] && [ -f "$G/hwdetect.sh" ]; then
@@ -1805,6 +1817,13 @@ service gbos_sleepdiag /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstal
     oneshot
     disabled
 
+service gbos_sleeptest /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstall/gbos/logs/boot-$N/sleep-test.txt $GBOS_SLEEP_TEST
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
 # Phone Hub flags and settings in Android's /data (usb/phonehub_fix.sh), polls up to 30 min for a signed-in user.
 service gbos_phonehub_fix /system/bin/sh /postinstall/gbos/phonehub_fix.sh /postinstall/gbos /postinstall/gbos/logs/boot-$N/phonehub-fix.txt
     user root
@@ -1886,6 +1905,7 @@ $SKIPSETUP_START
     start gbos_powerdiag
     start gbos_sensordiag
 $GBOS_SLEEPDIAG_START
+$GBOS_SLEEPTEST_START
 $GBOS_KEYLOG_START
 $GBOS_POWERBTN_START
 $GBOS_TABLET_MODE_START

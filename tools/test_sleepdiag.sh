@@ -136,7 +136,78 @@ done
 grep -q "per-device suspend timings off after 5 suspends" "$T/out" || fail "not logged"
 rm -f "$T/sys/power/pm_print_times"
 
+# 2e) SLEEP_TEST: N sleeps in a row. The fake sleep moves the fake clock (ms) and plays the kernel: once the lock is released, the system sleeps
+# until the alarm, unless $S/busy is 1 (something else keeps it awake). The screen goes off at $S/off and on again after $S/opened sleeps.
+mkdir -p "$T/tb"
+cat > "$T/tb/date" <<'EOF'
+#!/bin/sh
+ms=$(cat "$S/clock")
+case "$1" in +%S%N) printf '%02d%09d\n' $((ms / 1000 % 60)) $((ms % 1000 * 1000000)) ;; *) echo "t=$ms" ;; esac
+EOF
+cat > "$T/tb/sleep" <<'EOF'
+#!/bin/sh
+ms=$(cat "$S/clock"); P=$S/sys/power
+if [ "$(cat "$P/wake_unlock")" = gbos_sleeptest ]; then
+  echo "$ms released $((ms % 20000)) minute $((ms % 60000 / 20000)) alarm $(cat "$S/sys/class/rtc/rtc0/wakealarm") lock $(cat "$P/wake_lock")" >> "$S/trace"
+  echo none > "$P/wake_unlock"; echo none > "$P/wake_lock"
+  if [ "$(cat "$S/busy")" = 0 ]; then ms=$((ms + 12400)); n=$(cat "$P/suspend_stats/success"); echo $((n + 1)) > "$P/suspend_stats/success"; fi
+fi
+echo "$ms $1" | awk '{ printf "%d\n", $1 + $2 * 1000 + 0.5 }' > "$S/clock.new"; mv "$S/clock.new" "$S/clock"
+EOF
+cat > "$T/tb/dumpsys" <<'EOF'
+#!/bin/sh
+w=Awake
+if [ "$(cat "$S/clock")" -ge "$(cat "$S/off")" ] && [ "$(cat "$S/sys/power/suspend_stats/success")" -lt "$(cat "$S/opened")" ]; then w=Dozing; fi
+echo "  mWakefulness=$w"
+EOF
+printf '#!/bin/sh\ncat "$S/kernel"\n' > "$T/tb/uname"
+chmod +x "$T"/tb/*
+sleeps() { # sleeps NAME N KERNEL BUSY OPENED: a test of N sleeps in a new folder. It starts at second 3.21, the lid is closed 100 s later.
+  S=$T/$1; export S
+  mkdir -p "$S/sys/power/suspend_stats" "$S/sys/class/rtc/rtc0" "$S/sys/class/wakeup" "$S/log"
+  cp -R "$T/sys/class/wakeup/wakeup1" "$S/sys/class/wakeup/"
+  echo 3210 > "$S/clock"; echo 103210 > "$S/off"; echo "$3" > "$S/kernel"; echo "$4" > "$S/busy"; echo "$5" > "$S/opened"; echo start > "$S/trace"
+  echo 0 > "$S/sys/power/suspend_stats/success"
+  for f in power/wake_lock power/wake_unlock class/rtc/rtc0/wakealarm; do echo none > "$S/sys/$f"; done
+  printf '6,1,1;ACPI: PM: Too late to cancel S3. Pending Wakeup Sources: [timerfd]\n6,2,2;x\n6,3,3;ACPI: PM: Too late to cancel S3. P\n' > "$S/log/kmsg.log"
+  PATH="$T/tb:$PATH" GBOS_SYSFS_ROOT="$S/sys" GBOS_SLEEP_LOOPS=20 sh "$ROOT/usb/sleepdiag.sh" "$S/log/sleep-test.txt" "$2"
+  cat "$S/log/sleep-test.txt" "$S/trace" > "$T/out"
+}
+sleeps test80 7 '#80 SMP' 0 999
+[ "$(grep -c released "$S/trace")" = 7 ] || fail "expected 7 sleeps"
+[ "$(grep -c ' released 18[5-7][0-9][0-9] minute [012] alarm +10 lock gbos_sleeptest 90000000000$' "$S/trace")" = 7 ] ||
+  fail "a sleep at the wrong time, without its alarm, or without the lock before it"
+[ "$(grep -c ' minute 2 ' "$S/trace")" -ge 2 ] || fail "no sleep across a full minute"
+[ "$(awk '/released/ { print $1; exit }' "$S/trace")" -gt 103210 ] || fail "began before the screen was off"
+[ "$(cat "$S/sys/class/rtc/rtc0/wakealarm")" = 0 ] && [ "$(cat "$S/sys/power/wake_unlock")" = gbos_sleeptest ] || fail "alarm or lock left behind"
+grep -q "sleep test: ended after 7 sleeps in 7 tries. Timers that came too late to cancel one: 2" "$T/out" || fail "summary"
+# the lid is opened after 2 sleeps
+sleeps test81 7 '#81 SMP' 0 2
+grep -q "sleep test: ended after 2 sleeps in 2 tries" "$T/out" || fail "did not stop when the screen came on"
+# something else keeps the system awake: no endless test, and the log names it
+sleeps test82 2 '#82 SMP' 1 999
+grep -q "sleep test: ended after 0 sleeps in 4 tries" "$T/out" || fail "busy system"
+grep -q "sleep test: try 1 did not sleep" "$T/out" && grep -q "eventpoll active_for_ms=4200" "$T/out" || fail "the reason is not logged"
+
 # 3) wiring
+grep -q 'service gbos_sleeptest /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstall/gbos/logs/boot-$N/sleep-test.txt $GBOS_SLEEP_TEST$' \
+  "$ROOT/usb/hook.sh" || fail "test service"
+grep -q '^\$GBOS_SLEEPTEST_START$' "$ROOT/usb/hook.sh" || fail "test start line"
+sed -n '/^service gbos_sleeptest/,/^$/p' "$ROOT/usb/hook.sh" > "$T/service"
+grep -q 'seclabel u:r:shell:s0' "$T/service" && grep -q '^    disabled$' "$T/service" || fail "test service: seclabel or disabled"
+# the hook's own lines: only a whole number above 0 starts the test, and only if no earlier boot has begun one with this kernel
+sed -n '/^  # SLEEP_TEST=N/,/^  esac$/p' "$ROOT/usb/hook.sh" > "$T/part.sh"; [ -s "$T/part.sh" ] || fail "no SLEEP_TEST in hook.sh"
+mkdir -p "$T/g/logs/boot-1" "$T/g/logs/boot-2"
+queued() { (log() { :; }; PATH="$T/tb:$PATH"; S=$T/$1; export S; SLEEP_TEST=$2; G=$T/g; . "$T/part.sh"; echo "$GBOS_SLEEP_TEST:$GBOS_SLEEPTEST_START"); }
+for v in '' 0 00 45x '4 5' -3; do [ "$(queued test80 "$v")" = 0: ] || fail "SLEEP_TEST='$v' starts a test"; done
+yes45='45:    start gbos_sleeptest'
+[ "$(queued test80 45)" = "$yes45" ] || fail "the test does not start"
+head -n 1 "$T/test80/log/sleep-test.txt" > "$T/g/logs/boot-1/sleep-test.txt"
+[ "$(queued test80 45)" = "$yes45" ] || fail "no test although the lid was never closed in the earlier boot"
+head -n 2 "$T/test80/log/sleep-test.txt" > "$T/g/logs/boot-2/sleep-test.txt"	# crashed in the first sleep
+[ "$(queued test80 45)" = 0: ] || fail "a second test of the same kernel"
+[ "$(queued test81 45)" = "$yes45" ] || fail "no test of a new kernel"
+grep -q '^#SLEEP_TEST=45$' "$ROOT/usb/gbos.cfg" || fail "gbos.cfg does not explain SLEEP_TEST, or it is on by default"
 grep -q 'service gbos_sleepdiag /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstall/gbos/logs/boot-$N/sleep.txt' "$ROOT/usb/hook.sh" || fail "hook service"
 grep -q '^\$GBOS_SLEEPDIAG_START$' "$ROOT/usb/hook.sh" || fail "hook start line"
 grep -q 'SLEEP_DIAG:-${DEBUG_LOGS:-0}}" = 1 ]' "$ROOT/usb/hook.sh" || fail "SLEEP_DIAG switch (default = DEBUG_LOGS)"
