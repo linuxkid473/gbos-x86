@@ -126,6 +126,16 @@ PATH="$T/bin:$PATH" GBOS_SYSFS_ROOT="$T/sys" GBOS_DEBUGFS="$T/dbg" GBOS_SLEEP_NO
 grep -q "S0ix meanwhile: LPIT system residency +0 ms, pmc_core SLP_S0 n/a" "$T/out" || fail "n/a counter"
 grep -q "PMC0:SPI" "$T/out" || fail "substate requirements not recorded"
 
+# 2d) the kernel's per-device suspend timings (pm_print_times, turned on by hook.sh) stop after 5 suspends: thousands of lines each
+for n in 4 5; do
+  echo 1 > "$T/sys/power/pm_print_times"
+  printf 'Awake 90 0\nDozing 100 2\nDozing 170 %s\nAwake 900\n' $n > "$T/timeline"
+  run
+  [ "$(cat "$T/sys/power/pm_print_times")" = "$([ $n = 4 ] && echo 1 || echo 0)" ] || fail "pm_print_times after $n suspends: $(cat "$T/sys/power/pm_print_times")"
+done
+grep -q "per-device suspend timings off after 5 suspends" "$T/out" || fail "not logged"
+rm -f "$T/sys/power/pm_print_times"
+
 # 3) wiring
 grep -q 'service gbos_sleepdiag /system/bin/sh /postinstall/gbos/sleepdiag.sh /postinstall/gbos/logs/boot-$N/sleep.txt' "$ROOT/usb/hook.sh" || fail "hook service"
 grep -q '^\$GBOS_SLEEPDIAG_START$' "$ROOT/usb/hook.sh" || fail "hook start line"

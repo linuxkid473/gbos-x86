@@ -374,14 +374,43 @@ gbos_settings_updater_entry() {
 }
 gbos_settings_updater_entry
 
+# True on an Apple T2 Mac (PCI 106b:1801, e.g. MacBookAir8,1).
+gbos_t2_mac() {
+  for _t2_d in "${SYSFS:-/sys}"/bus/pci/devices/*; do
+    [ -r "$_t2_d/vendor" ] && [ -r "$_t2_d/device" ] || continue
+    case "$(cat "$_t2_d/vendor" 2>/dev/null):$(cat "$_t2_d/device" 2>/dev/null)" in
+      0x106b:0x1801|0x106B:0x1801) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# Real sleep on such a Mac (T2_SLEEP=auto or s3): what turns the screen on after S3. The kernel's "Power Button" input devices send
+# KEY_WAKEUP after every sleep, and Google's list makes Android ignore them (its own laptops report the button twice). Here they are the
+# only thing that tells Android about a wake, so gbos_ignore_input_devices takes them off the list; but first the kernel has to keep quiet
+# when only an alarm of Android's woke it (many times an hour): button.user_wake_only, kernel/t2linux/patches/9102. Sets
+# GBOS_T2_S3_WAKE=1 when it does.
+gbos_t2_s3_wake() {
+  GBOS_T2_S3_WAKE=
+  case "${T2_SLEEP:-auto}" in auto|s3|deep) ;; *) return 0 ;; esac
+  gbos_t2_mac || return 0
+  _t2w=${SYSFS:-/sys}/module/button/parameters/user_wake_only
+  [ -w "$_t2w" ] || return 0
+  echo 1 > "$_t2w" 2>/dev/null || true
+  case "$(cat "$_t2w" 2>/dev/null)" in Y|1) GBOS_T2_S3_WAKE=1 ;; esac
+}
+gbos_t2_s3_wake
+
 # Input devices Android should never open (gbos.cfg IGNORE_INPUT_DEVICES="name, name", exact names from
 # /proc/bus/input/devices). A wireless mouse's receiver often has a full keyboard interface ("2.4G Receiver" 3554:fc06
 # on the Latitude 7320 owner's mouse): Gboard then stays in its physical-keyboard mode and shows no on-screen keyboard,
 # whatever show_ime_with_hard_keyboard says (boots 28 and 32, 2026-11-27). Google's /vendor/etc/excluded-input-devices.xml
 # (InputManagerService reads it at start; Google lists "Power Button") gets a copy with the names added, bind-mounted
-# from /dev (initramfs /tmp is gone after switch_root).
+# from /dev (initramfs /tmp is gone after switch_root). GBOS_T2_S3_WAKE=1 (above) takes Google's "Power Button" off the list.
 gbos_ignore_input_devices() {
-  [ -n "${IGNORE_INPUT_DEVICES:-}" ] || return 0
+  _ii_allow=
+  [ "${GBOS_T2_S3_WAKE:-}" != 1 ] || _ii_allow="Power Button"
+  [ -n "${IGNORE_INPUT_DEVICES:-}$_ii_allow" ] || return 0
   _ii_dst=${NEWROOT:-/new}/vendor/etc/excluded-input-devices.xml
   _ii_dir=${GBOS_INPUT_IGNORE_DIR:-/dev/.gbos-input}
   if [ ! -f "$_ii_dst" ] || ! grep -q '</devices>' "$_ii_dst"; then
@@ -398,7 +427,7 @@ gbos_ignore_input_devices() {
   sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g; s/.*/    <device name="&"\/>/' "$_ii_dir/names" > "$_ii_dir/entries" || return 0
   # Only edit the known line-oriented vendor format. A new layout must
   # never result in a partial file being bound over the original.
-  if ! awk -v f="$_ii_dir/entries" '
+  if ! awk -v f="$_ii_dir/entries" -v allow="$_ii_allow" '
     /^[[:space:]]*<devices>[[:space:]]*$/ { if (opened++) exit 1 }
     /^[[:space:]]*<\/devices>[[:space:]]*$/ {
       if (!opened || closed++) exit 1
@@ -410,6 +439,7 @@ gbos_ignore_input_devices() {
       sub(/^[[:space:]]*/, "    ", item)
       sub(/[[:space:]]*$/, "", item)
       sub(/[[:space:]]*\/>$/, "/>", item)
+      if (allow != "" && item == "    <device name=\"" allow "\"/>") next
       seen[item]=1
     }
     { print }
@@ -422,7 +452,8 @@ gbos_ignore_input_devices() {
   chmod 0644 "$_ii_new" || return 0
   mv -f "$_ii_new" "$_ii_dir/excluded-input-devices.xml" || return 0
   if mount --bind "$_ii_dir/excluded-input-devices.xml" "$_ii_dst"; then
-    log "hook: input devices ignored by Android: $_ii_list"
+    [ -z "$_ii_list" ] || log "hook: input devices ignored by Android: $_ii_list"
+    [ -z "$_ii_allow" ] || log "hook: \"$_ii_allow\" taken off Android's ignore list"
   else
     log "hook: IGNORE_INPUT_DEVICES NOT applied (bind mount failed)"
   fi
@@ -1210,6 +1241,74 @@ gbos_virtual_lid_config() {
   log "hook: virtual lid switch (open) queued: $_vl_why"
 }
 
+# Apple T2 Macs: sleep mode (T2_SLEEP in gbos.cfg, docs/apple-t2.md). Their firmware has ACPI S3 and no S0ix. Before kernel patches 9101
+# and 9102, every wake from S3 waited 7.7 s for the Thunderbolt controller, and nothing told Android to turn the screen on.
+#   auto (default), s3, deep    real S3. Needs both patches in the running kernel and Android listening to "Power Button"
+#                               (gbos_t2_s3_wake); otherwise screen_off, because the screen would stay dark after the first sleep
+#   screen_off                  hold a kernel wake lock (gbos_t2_nosleep): the screen goes off, the CPUs idle, no S3
+#   s2idle                      suspend with s2idle (experimental; writes /sys/power/mem_sleep)
+#   off                         the kernel's S3 as it is, nothing else changed (to compare)
+gbos_t2_no_s3() {
+  if [ -w "$_t2s_sys/power/wake_lock" ]; then
+    echo gbos_t2_nosleep > "$_t2s_sys/power/wake_lock" 2>/dev/null || true
+  fi
+  GBOS_T2_SLEEP_BOOT="    write /sys/power/wake_lock gbos_t2_nosleep"
+}
+
+# SLEEP_DIAG=1 on a T2 Mac: what every sleep and wake spends its time on (kmsg.log; sleepdiag.sh stops the per-device part after a few
+# sleeps), and the firmware's ACPI tables to look it up in (logs/boot-N/acpi, Apple's code: never commit them).
+gbos_t2_sleep_diag() {
+  [ "${SLEEP_DIAG:-0}" = 1 ] || return 0
+  for _t2s_f in pm_debug_messages pm_print_times; do
+    [ ! -w "$_t2s_sys/power/$_t2s_f" ] || echo 1 > "$_t2s_sys/power/$_t2s_f" 2>/dev/null || true
+  done
+  mkdir -p "$L/acpi" 2>/dev/null || return 0
+  for _t2s_f in "$_t2s_sys"/firmware/acpi/tables/DSDT "$_t2s_sys"/firmware/acpi/tables/SSDT*; do
+    [ ! -r "$_t2s_f" ] || cat "$_t2s_f" > "$L/acpi/${_t2s_f##*/}" 2>/dev/null || true
+  done
+}
+
+gbos_t2_sleep_config() {
+  GBOS_T2_SLEEP_BOOT=
+  _t2s_sys=${SYSFS:-/sys}
+  gbos_t2_mac || return 0
+  # Devices sleep and wake one after another: what t2linux recommends for these Macs (pm_async=off), and how S3 was tested.
+  [ ! -w "$_t2s_sys/power/pm_async" ] || echo 0 > "$_t2s_sys/power/pm_async" 2>/dev/null || true
+  gbos_t2_sleep_diag
+  _t2s_mode=${T2_SLEEP:-auto}
+  case "$_t2s_mode" in
+    screen_off)
+      gbos_t2_no_s3
+      log "hook: apple t2 sleep: holding kernel wake lock gbos_t2_nosleep (T2_SLEEP=$_t2s_mode; screen-off idle, no ACPI S3)"
+      ;;
+    s2idle)
+      if [ -w "$_t2s_sys/power/mem_sleep" ]; then
+        echo s2idle > "$_t2s_sys/power/mem_sleep" 2>/dev/null || true
+      fi
+      GBOS_T2_SLEEP_BOOT="    write /sys/power/mem_sleep s2idle"
+      log "hook: apple t2 sleep: mem_sleep=s2idle (T2_SLEEP=s2idle; experimental)"
+      ;;
+    auto|s3|deep)
+      if [ "${GBOS_T2_S3_WAKE:-}" != 1 ]; then
+        gbos_t2_no_s3
+        log "hook: apple t2 sleep: T2_SLEEP=$_t2s_mode NOT applied, screen-off idle instead: this kernel has no button.user_wake_only (patch 9102)"
+      elif grep -q 'name="Power Button"' "${NEWROOT:-/new}/vendor/etc/excluded-input-devices.xml" 2>/dev/null; then
+        gbos_t2_no_s3
+        log "hook: apple t2 sleep: T2_SLEEP=$_t2s_mode NOT applied, screen-off idle instead: Android still ignores \"Power Button\""
+      else
+        log "hook: apple t2 sleep: ACPI S3 on (T2_SLEEP=$_t2s_mode); a person's wake turns the screen on, a clock alarm does not"
+      fi
+      ;;
+    off)
+      log "hook: apple t2 sleep: wake lock disabled (T2_SLEEP=off; the kernel's ACPI S3 as it is)"
+      ;;
+    *)
+      gbos_t2_no_s3
+      log "hook: apple t2 sleep: T2_SLEEP='$_t2s_mode' unknown, using screen_off (gbos_t2_nosleep)"
+      ;;
+  esac
+}
+
 # System updater (usb/sysupdate.sh, docs/system-update.md). Two optional parts of gbos.rc:
 #  - while an update is being tried (gbos/update/state says phase=trying): mark that Android was reached (stage0 then never rolls a new
 #    Google build back on its own, /data may be upgraded) and, a minute after boot_completed, record the boot as good (update/boot-ok).
@@ -1528,6 +1627,7 @@ fi
   GBOS_ROTATION_OVERRIDE_PROP=
   GBOS_VIRTUAL_LID_START=
   GBOS_VIRTUAL_LID_SERVICE=
+  GBOS_T2_SLEEP_BOOT=
   GBOS_CAMERA_CAPTURE_START=
   GBOS_CAMERA_CAPTURE_SENSOR=${CAMERA_CAPTURE_SENSOR:-ov5675}
   if [ "${CAMERA_CAPTURE_PROBE:-0}" = 1 ] && [ "${FROM:-}" = stick ] &&
@@ -1563,6 +1663,7 @@ fi
   fi
   gbos_tablet_mode_config
   gbos_virtual_lid_config
+  gbos_t2_sleep_config
   gbos_sysupdate_rc
   gbos_thermal_hal_select
   gbos_ath11k_wifi_tuning
@@ -1771,6 +1872,7 @@ on boot
     setprop persist.zygote.zygote_next.start_on_boot false
     start gbos_nativezygote
 $GBOS_VIRTUAL_LID_START
+$GBOS_T2_SLEEP_BOOT
 on property:sys.boot_completed=1
 $GBOS_DRM_DEBUG_STOP
 $GBOS_KVM_TRACE_STOP

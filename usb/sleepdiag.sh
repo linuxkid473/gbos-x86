@@ -11,6 +11,8 @@
 #   kernel's suspend statistics. Screen on again: how long it was off and how many kernel suspends happened, and how
 #   long the SoC was in S0ix meanwhile (ACPI LPIT system residency; pmc_core's SLP_S0 residency). Suspended without S0ix
 #   time = something kept the SoC out of its deepest state: then pmc_core's per-IP substate requirements are recorded.
+# On an Apple T2 Mac hook.sh also turns on the kernel's per-device suspend timings (pm_print_times, in kmsg.log). They are thousands of
+# lines per sleep, so they are turned off here after GBOS_SLEEP_TIMES (5) suspends.
 # Android's shell is mksh: no "|" inside ${...} patterns here.
 
 SD_OUT=${1:-/postinstall/gbos/logs/sleep.txt}
@@ -19,6 +21,7 @@ SD_POLL=${GBOS_SLEEP_POLL:-10}
 SD_FIRST=${GBOS_SLEEP_FIRST:-60}
 SD_EVERY=${GBOS_SLEEP_EVERY:-300}
 SD_MAX=${GBOS_SLEEP_MAX_DUMPS:-8}
+SD_TIMES=${GBOS_SLEEP_TIMES:-5}
 SD_DBG=${GBOS_DEBUGFS:-/sys/kernel/debug}
 SD_LOOPS=${GBOS_SLEEP_LOOPS:-0}		# tests: stop after this many polls (0 = never)
 
@@ -26,6 +29,11 @@ sd_log() { echo "$(date '+%H:%M:%S') $*" >> "$SD_OUT"; }
 
 # Seconds since boot, suspended time included (/proc/uptime is CLOCK_BOOTTIME).
 sd_now() { awk '{ printf "%d\n", $1 }' "${GBOS_PROC_UPTIME:-/proc/uptime}" 2>/dev/null; }
+
+sd_stop_times() {
+  [ "$(cat "$SD_SYS/power/pm_print_times" 2>/dev/null)" = 1 ] && [ "$(sd_suspends)" -ge "$SD_TIMES" ] || return 0
+  echo 0 > "$SD_SYS/power/pm_print_times" && sd_log "per-device suspend timings off after $(sd_suspends) suspends"
+}
 
 sd_wakefulness() {
   dumpsys power 2>/dev/null | sed -n 's/^ *mWakefulness=\([A-Za-z]*\).*/\1/p' | head -n 1
@@ -95,6 +103,7 @@ sd_dump() {
 sd_log "sleep diagnostics: first record ${SD_FIRST} s after a screen-off without a kernel suspend, then every ${SD_EVERY} s (max ${SD_MAX})"
 sd_state=Awake; sd_off=0; sd_s0=0; sd_next=0; sd_dumps=0; sd_loop=0
 while :; do
+  sd_stop_times
   sd_w=$(sd_wakefulness)
   [ -n "$sd_w" ] || sd_w=$sd_state
   sd_t=$(sd_now)
