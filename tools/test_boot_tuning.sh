@@ -223,7 +223,7 @@ GBOS_MODALIAS="$TMP/modules.alias"; : > "$GBOS_MODALIAS"
 GBOS_PROC_MODULES="$TMP/proc_modules"
 gbos_load_opmodes() { :; }
 gbos_preload_phy() { :; }   # #62's r8169 PHY preload: not under test here
-gbos_preload_qcom_wifi() { :; }
+gbos_preload_qcom_wifi() { :; }; gbos_preload_brcm_wifi() { :; }
 gbos_load_tps68470_children() { :; }; gbos_modcache_load() { :; }   # tested below
 mdev() { :; }
 log() { :; }
@@ -242,7 +242,7 @@ cp_case() {
 cp_case "5 3 0" 3 2      # settles: no sleep after the empty pass
 cp_case "0" 1 0          # nothing to load (the hook's second run): no sleep at all
 cp_case "1 1 1 1 1" 4 4  # still loading: capped at 4 passes, each followed by the settle
-unset -f sleep gbos_coldplug_pass gbos_preload_phy gbos_preload_qcom_wifi mdev gbos_settle_devices gbos_load_tps68470_children gbos_modcache_load
+unset -f sleep gbos_coldplug_pass gbos_preload_phy gbos_preload_qcom_wifi gbos_preload_brcm_wifi mdev gbos_settle_devices gbos_load_tps68470_children gbos_modcache_load
 
 # Qualcomm Wi-Fi preload (ath11k_pci/ath12k): qrtr + qrtr_mhi + michael_mic loaded before coldplug only when PCI 0x17cb class 0x0280* exists.
 sed -n '/^gbos_preload_qcom_wifi() {/,/^}/p' "$ROOT/usb/hwdetect.sh" > "$TMP/qcom_wifi.sh"

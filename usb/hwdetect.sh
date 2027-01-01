@@ -82,6 +82,31 @@ gbos_load_ipu7_usbio() {
   fi
 }
 
+# The PCI directory of an Apple T2 chip (106b:1801, e.g. MacBookAir8,1). Prints nothing on any other PC.
+gbos_t2_bce() {
+  for _d in "${GBOS_SYSFS_ROOT:-/sys}"/bus/pci/devices/*; do
+    [ "$(cat "$_d/vendor" 2>/dev/null)" = 0x106b ] && [ "$(cat "$_d/device" 2>/dev/null)" = 0x1801 ] || continue
+    echo "$_d"; return 0
+  done
+}
+
+# Apple T2 BCE stack: BusyBox modprobe ignores MODULE_SOFTDEP, so t2bce_vhci and t2bce_ave (no modalias) and
+# t2bce_audio (softdep pre: t2bce_core) must be loaded explicitly once t2bce_core has bound PCI 106b:1801.
+gbos_load_t2bce() {
+  _pm=${GBOS_PROC_MODULES:-/proc/modules}
+  _bce=$(gbos_t2_bce)
+  [ -n "$_bce" ] || return 0
+  if ! grep -q '^t2bce_core ' "$_pm" 2>/dev/null; then
+    modprobe -q t2bce_core && log "hwdetect: loaded t2bce_core (Apple T2 BCE)" || return 0
+  fi
+  _t=0; while [ $_t -lt 20 ] && [ ! -e "$_bce/driver" ]; do sleep 0.1; _t=$((_t+1)); done
+  [ -e "$_bce/driver" ] || return 0
+  for _m in t2bce_vhci t2bce_audio t2bce_ave; do
+    grep -q "^$_m " "$_pm" 2>/dev/null && continue
+    modprobe -q "$_m" && log "hwdetect: loaded $_m (Apple T2)" || true
+  done
+}
+
 # BusyBox modprobe ignores modules.softdep. Register the PMIC child drivers before
 # INT3472 probes so its MFD cells are handled in clock, regulator, GPIO order.
 gbos_load_tps68470_children() {
@@ -255,6 +280,17 @@ gbos_synaptics_intertouch() {
   fi
 }
 
+# Apple T2 Macs: Broadcom's firmware offers to do the WPA handshake (FWSUP) and SAE itself, which does not work with Android's
+# wpa_supplicant (2.11+): the Mac does not get onto the network. feature_disable=0x82000 leaves both to wpa_supplicant. Only on T2 Macs,
+# other PCs with this driver keep its defaults. MODOPTS="brcmfmac.feature_disable=0" restores them here too.
+# Prints the modprobe.d line (if any).
+gbos_t2_wifi_opts() {
+  [ -n "$(gbos_t2_bce)" ] || return 0
+  case " $MODOPTS " in *" brcmfmac.feature_disable="*) log "hwdetect: brcmfmac feature_disable from MODOPTS" >&2; return 0 ;; esac
+  echo "options brcmfmac feature_disable=0x82000"
+  log "hwdetect: brcmfmac feature_disable=0x82000 (Apple T2 Mac: WPA handshake and SAE left to wpa_supplicant)" >&2
+}
+
 # MODOPTS="module.param=value ..." (gbos.cfg): configure module parameters generically via /etc/modprobe.d/
 # and /etc/modprobe.conf so that when modalias coldplug loads a driver for a detected device, the parameters
 # are applied naturally without hardcoding drivers or loading modules for hardware not present.
@@ -265,6 +301,7 @@ gbos_modopts() {
   gbos_tablet_switch_opts >> /etc/modprobe.d/gbos.conf
   gbos_button_array_opts >> /etc/modprobe.d/gbos.conf
   gbos_sdw_link_opts >> /etc/modprobe.d/gbos.conf
+  gbos_t2_wifi_opts >> /etc/modprobe.d/gbos.conf
 
   # Backward compatibility: map legacy XE_PARAMS to options xe ...
   if [ -n "$XE_PARAMS" ]; then
@@ -343,6 +380,7 @@ gbos_coldplug_pass() {
   if [ -n "$GBOS_LONG_MODS" ]; then modprobe -a -q -b $GBOS_LONG_MODS 2>/dev/null; fi
   gbos_load_ipu6_isys
   gbos_load_ipu7_usbio
+  gbos_load_t2bce
 }
 
 # After a pass that loaded drivers: wait until their new devices stop appearing (the modalias count is unchanged for two 0.2 s
@@ -395,6 +433,26 @@ gbos_preload_qcom_wifi() {
   done
 }
 
+# Broadcom brcmfmac (Apple T2 Macs: PCI 14e4:*, e.g. BCM4355 on MacBookAir8,1) calls request_module("brcmfmac-wcc")
+# for its firmware vendor module, which silently fails in this kernel (CONFIG_STATIC_USERMODEHELPER_PATH="").
+# Preload brcmfmac-{wcc,bca,cyw} before coldplug loads brcmfmac.
+gbos_preload_brcm_wifi() {
+  _sys=${GBOS_SYSFS_ROOT:-/sys}
+  _pm=${GBOS_PROC_MODULES:-/proc/modules}
+  for _d in "$_sys"/bus/pci/devices/*; do
+    [ "$(cat "$_d/vendor" 2>/dev/null)" = 0x14e4 ] || continue
+    case "$(cat "$_d/class" 2>/dev/null)" in
+      0x0280*)
+        for _m in brcmfmac-wcc brcmfmac-bca brcmfmac-cyw; do
+          _u=$(echo "$_m" | tr '-' '_')
+          grep -q "^${_u} " "$_pm" 2>/dev/null && continue
+          modprobe -q "$_m" && log "hwdetect: loaded $_m (Broadcom Wi-Fi fwvid module for ${_d##*/})" || true
+        done
+        return 0 ;;
+    esac
+  done
+}
+
 # Preload generic USB CDC Ethernet/NCM/RNDIS class drivers before switch_root so USB cellular dongles, USB Ethernet
 # adapters, or phone tethering plugged in (or mode-switched) after Android starts can bind without /lib/modules.
 gbos_preload_usb_net() {
@@ -436,6 +494,7 @@ gbos_coldplug() {
   [ -f ${GBOS_MODALIAS:-/lib/modules/$(uname -r)/modules.alias} ] || { log "hwdetect: no modules.alias, skipping coldplug"; return 1; }
   gbos_preload_phy
   gbos_preload_qcom_wifi
+  gbos_preload_brcm_wifi
   # The PMIC children first, as in every pass (INT3472 must find them when the list loads it).
   gbos_load_tps68470_children && gbos_modcache_load
   # Not loaded by alias: ACPI video (brightness keys), battery already built in.
@@ -499,6 +558,9 @@ gbos_wait_needed() {
         fi;;
       0x0401*|0x0403*) case " $_wn " in *" sound "*) ;; *) _wn="$_wn sound";; esac;;
     esac
+    if [ "$(cat "$_wn_d/vendor" 2>/dev/null):$(cat "$_wn_d/device" 2>/dev/null)" = "0x106b:0x1803" ]; then
+      case " $_wn " in *" sound "*) ;; *) _wn="$_wn sound";; esac
+    fi
   done
   for _wn_i in "$_wn_sys"/bus/usb/devices/*:*; do
     [ "$(cat "$_wn_i/bInterfaceClass" 2>/dev/null)$(cat "$_wn_i/bInterfaceSubClass" 2>/dev/null)$(cat "$_wn_i/bInterfaceProtocol" 2>/dev/null)" = e00101 ] \
@@ -883,7 +945,7 @@ gbos_hw_report() {
       [ -d /sys/module/$m/parameters ] && { echo "== $m parameters"; for p in /sys/module/$m/parameters/*; do echo "${p##*/}=$(cat $p 2>/dev/null)"; done; }
     done
     echo "== driver messages (wifi, graphics, camera, sensors, audio, bluetooth; first 250)"
-    dmesg | grep -iE 'iwlwifi|iwlmvm|iwlmld|ath11k|ath12k|qrtr|mhi|usbnet|cdc_ether|cdc_ncm|rndis|qmi_wwan|\bxe [0-9a-f:.]+|\[drm|ipu[0-9]|intel-ipu|ivsc|camera|hid[_-]sensor|intel_ish|ishtp|iio|sof-audio|snd_sof|sof-firmware|soundwire|cs42l43|Bluetooth: hci|btintel|No config found|unsupported' | head -250
+    dmesg | grep -iE 'iwlwifi|iwlmvm|iwlmld|ath11k|ath12k|brcmfmac|t2bce|applesmc|magicmouse|hid-apple|qrtr|mhi|usbnet|cdc_ether|cdc_ncm|rndis|qmi_wwan|\bxe [0-9a-f:.]+|\[drm|ipu[0-9]|intel-ipu|ivsc|camera|hid[_-]sensor|intel_ish|ishtp|iio|sof-audio|snd_sof|sof-firmware|soundwire|cs42l43|Bluetooth: hci|btintel|No config found|unsupported' | head -250
     gbos_report_input
     echo "== lsmod"; lsmod
   } > $L/hwdetect.txt 2>&1

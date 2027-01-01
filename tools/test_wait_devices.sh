@@ -19,9 +19,13 @@ reset_tree() {
   rm -rf "$S" "$T/retry" "$T/log"; mkdir -p "$S/bus/pci/devices" "$S/bus/usb/devices" "$S/bus/pci/drivers/iwlwifi" "$T/retry"; : > "$T/dmesg"
   : > "$S/bus/pci/drivers_probe"
 }
-pci() { # addr class [bound]
+pci() { # addr class [bound] [vendor:device]
   mkdir -p "$S/bus/pci/devices/$1"; echo "$2" > "$S/bus/pci/devices/$1/class"
   [ "${3:-}" = bound ] && ln -s ../../drivers/iwlwifi "$S/bus/pci/devices/$1/driver"
+  if [ -n "${4:-}" ]; then
+    echo "${4%:*}" > "$S/bus/pci/devices/$1/vendor"
+    echo "${4#*:}" > "$S/bus/pci/devices/$1/device"
+  fi
   : > "$S/bus/pci/devices/$1/reset"
 }
 usbif() { mkdir -p "$S/bus/usb/devices/$1"; echo "$2" > "$S/bus/usb/devices/$1/bInterfaceClass"; echo "$3" > "$S/bus/usb/devices/$1/bInterfaceSubClass"; echo "$4" > "$S/bus/usb/devices/$1/bInterfaceProtocol"; }
@@ -42,6 +46,9 @@ reset_tree; pci 0000:00:14.3 0x028000
 # desktop without Wi-Fi/BT, HDA audio
 reset_tree; pci 0000:00:1f.3 0x040300; pci 0000:00:02.0 0x030000
 [ "$(gbos_wait_needed)" = "sound" ] && ok "no Wi-Fi, no BT: only sound" || bad "desktop: '$(gbos_wait_needed)'"
+# Apple T2 Mac: T2 Audio is PCI 106b:1803 (class 0x048000, not HDA/SOF)
+reset_tree; pci 0000:01:00.3 0x048000 "" 0x106b:0x1803
+[ "$(gbos_wait_needed)" = "sound" ] && ok "Apple T2 Audio (106b:1803): waits for sound" || bad "Apple T2 Audio: '$(gbos_wait_needed)'"
 reset_tree; usbif 1-1:1.0 03 01 01; usbif 1-2:1.0 e0 01 02
 [ -z "$(gbos_wait_needed)" ] && ok "nothing of the three (HID, non-HCI e0): nothing to wait for" || bad "none: '$(gbos_wait_needed)'"
 
