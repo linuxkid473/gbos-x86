@@ -71,6 +71,9 @@ Dual-boot installs still need it off. It has only been tested in a virtual machi
 **3. Look around.** In the gbOS86 menu, choose **Live from USB**. Check your Wi-Fi, sound and touchpad. When you're ready,
 start from the stick again and choose **Install**.
 
+Then check the time zone in Settings → System → Date & time, and set your own if it says GMT: on GMT,
+[YouTube stops after about 45 seconds](docs/reference.md#youtube-stops-after-about-45-seconds).
+
 ### Keeping your files safe
 
 - Trying it live doesn't write to your laptop's disk.

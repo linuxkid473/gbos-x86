@@ -436,6 +436,22 @@ how the previous boot's shutdown step ended, a read-only `fsck.fat -n` when it w
 (the shutdown watcher: armed at boot; failures, with what was still writing, appended at shutdown), and `pstore-prev/`.
 FAT has no journal: always shut down from Android's power menu, not the physical power button.
 
+### YouTube stops after about 45 seconds
+Every video stops after 42 to 45 seconds with "Something went wrong. Refresh or try again later", at any quality, while ads and
+other video sites (tried: bilibili) keep playing. It looks like a graphics or network fault, but it is the **time zone**: on GMT,
+YouTube's check of the browser fails and it stops sending the video.
+
+1. Open Settings → System → Date & time.
+2. Turn off the automatic time zone and choose your own.
+3. Close Chrome completely and open it again.
+
+Choose the place you live in, not "GMT" or "UTC". London worked in a test even in winter, when it is on UTC+0. Reykjavik, which is on
+UTC+0 all year, was refused like GMT.
+
+A laptop has no SIM card to learn its zone from, so gbOS86 starts on GMT. Google's setup wizard has a step that sets the zone (not yet
+checked on gbOS86), but it runs only at the first start, and not at all with `SKIP_SETUP=1`, the default until 2026-12-31. An
+installed system remembers your choice. A live session saves nothing, so set it again each time.
+
 ### Play Store closes a second or two after opening
 If `logcat | grep com.android.vending` (rooted terminal) shows the Store being killed in a loop with
 
