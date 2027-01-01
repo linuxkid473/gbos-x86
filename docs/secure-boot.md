@@ -1,8 +1,8 @@
 # Secure Boot and the touch menu
 
-**Status:** tested in a virtual machine (OVMF with Microsoft's keys), not on a laptop. Off until the project has a signing key.
+**Status:** on since 2027-01-01 (`usb/secureboot/gbos86.cer`). Tested in a virtual machine (OVMF with Microsoft's keys), not on a laptop.
 
-## Turning it on (maintainer)
+## Signing (maintainer)
 
 1. `sh tools/secureboot_sign.sh` in a terminal. It makes the key in `~/.gbos86-signing/secureboot/` (you choose the passphrase),
    signs `usb/out/BOOTX64.EFI` and writes `usb/secureboot/gbos86.cer`.

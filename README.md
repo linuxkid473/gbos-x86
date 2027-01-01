@@ -56,8 +56,17 @@ want to leave the laptop's disk alone.
 
 <p align="center"><img src="docs/usb-maker.png" alt="The USB maker asking what the stick should do" width="620"></p>
 
-**2. Start the laptop from it.** Turn Secure Boot off in the firmware settings, plug the stick in, and press the boot menu key as
-the laptop starts (often F12, F9 or Esc).
+**2. Start the laptop from it.** Plug the stick in and press the boot menu key as the laptop starts (often F12, F9 or Esc). Then
+pick a button by touch, or with the keyboard.
+
+<details>
+<summary><b>Secure Boot</b> (new): leave it on, or turn it off</summary>
+
+Turning Secure Boot off in the firmware settings is still the simplest. To leave it on, the first start shows `bad shim signature`
+and then a blue screen: press a key, choose **Enroll key from disk**, pick `gbos86.cer` on the EFI volume, and reboot. Once is enough.
+Dual-boot installs still need it off. It has only been tested in a virtual machine: [what it does and doesn't protect](docs/secure-boot.md).
+
+</details>
 
 **3. Look around.** In the gbOS86 menu, choose **Live from USB**. Check your Wi-Fi, sound and touchpad. When you're ready,
 start from the stick again and choose **Install**.
