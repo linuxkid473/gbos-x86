@@ -367,7 +367,9 @@ su_efi_mount() {
   else
     _sd=/dev/$(basename "$(readlink -f /sys/class/block/$(basename "$SU_DEV")/.. 2>/dev/null)")
     _ins=$G/installer
-    _e=$("$_ins/lib/ld-musl-x86_64.so.1" --library-path "$_ins/lib" "$_ins/bin/sfdisk" -d "$_sd" 2>/dev/null \
+    _e=$(findfs LABEL=GBOS_EFI 2>/dev/null)
+    case "$_e" in "$_sd"*) ;; *) _e= ;; esac
+    [ -n "$_e" ] || _e=$("$_ins/lib/ld-musl-x86_64.so.1" --library-path "$_ins/lib" "$_ins/bin/sfdisk" -d "$_sd" 2>/dev/null \
       | awk 'toupper($0) ~ /TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B/ { print $1; exit }')
     [ -n "$_e" ] || _e=$(findfs LABEL=GBOS_EFI 2>/dev/null)
     [ -b "$_e" ] || { SU_ERR="cannot find this disk's EFI partition"; return 1; }
