@@ -65,7 +65,7 @@ fi
 ! gbos_kbd_backlight_owner /sys/devices/none "$S" 2>/dev/null || fail "owner: succeeded without an LED"
 
 # Who drives the LED (issues 152, 156, 166). Without a light sensor Android writes 0 on every key press, so auto = firmware.
-mode() { _kbm=; _kbw=; : > "$T/log"; gbos_kbd_backlight_mode; }
+mode() { _kbm=; _kbw=; : > "$T/log"; gbos_kbd_backlight_mode "${1:-}"; }
 unset KBD_BACKLIGHT GBOS_SENSOR_HAL_SELECTED || true
 mode; [ "$_kbm" = firmware ] || fail "auto without a light sensor: $_kbm"
 case $_kbw in auto:*"no light sensor"*) ;; *) fail "auto reason: $_kbw";; esac
@@ -75,6 +75,15 @@ GBOS_SENSOR_HAL_SELECTED=0; KBD_BACKLIGHT=android; mode; [ "$_kbm" = android ] |
 KBD_BACKLIGHT=yes; mode; [ "$_kbm" = firmware ] || fail "junk value: $_kbm"
 grep -q 'KBD_BACKLIGHT=yes unknown, using auto' "$T/log" || fail "junk value not logged"
 KBD_BACKLIGHT=auto; mode; [ ! -s "$T/log" ] || fail "auto logged: $(cat "$T/log")"
+# Chromebook with nested GOOG0004:00/GOOG0002:00/leds/chromeos::kbd_backlight: no firmware Fn-key control, so auto = android.
+S5=$T/sys5; D5=/sys/devices/platform/GOOG0004:00/GOOG0002:00/leds/chromeos::kbd_backlight
+mkdir -p "$S5$D5" "$S5/sys/class/leds"; echo 100 > "$S5$D5/max_brightness"
+ln -s "$S5$D5" "$S5/sys/class/leds/chromeos::kbd_backlight"
+unset KBD_BACKLIGHT GBOS_SENSOR_HAL_SELECTED || true
+mode "$S5"; [ "$_kbm" = android ] || fail "auto with chromeos::kbd_backlight: $_kbm"
+mode "$S"; [ "$_kbm" = firmware ] || fail "auto with dell::kbd_backlight changed: $_kbm"
+KBD_BACKLIGHT=firmware; mode "$S5"; [ "$_kbm" = firmware ] || fail "firmware override on chromeos::kbd_backlight: $_kbm"
+
 unset KBD_BACKLIGHT GBOS_SENSOR_HAL_SELECTED
 
 # The IDC without the LED line keeps everything else.

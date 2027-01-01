@@ -2296,13 +2296,16 @@ gbos_kbd_backlight_owner() { # LED_DIR [SYSFS_ROOT]
 # the light off again. So Android only gets the LED when it has a light sensor (the Latitude 7320's sensor HAL, selected
 # above); otherwise the IDC loses its LED line, the firmware and its Fn keys keep the backlight, and EventHub stops
 # writing to the missing Chromebook LED. gbos.cfg KBD_BACKLIGHT=auto (default) | android | firmware.
-gbos_kbd_backlight_mode() { # sets _kbm (android|firmware) and _kbw (why)
+gbos_kbd_backlight_mode() { # [SYSFS_ROOT]: sets _kbm (android|firmware) and _kbw (why)
+  _kms=${1:-}
   case "${KBD_BACKLIGHT:-auto}" in
     android|firmware) _kbm=$KBD_BACKLIGHT; _kbw="KBD_BACKLIGHT=$KBD_BACKLIGHT" ;;
     *)
       [ "${KBD_BACKLIGHT:-auto}" = auto ] || log "hook: KBD_BACKLIGHT=$KBD_BACKLIGHT unknown, using auto"
       if [ "${GBOS_SENSOR_HAL_SELECTED:-0}" = 1 ]; then
         _kbm=android; _kbw="auto: Android has a light sensor"
+      elif [ -e "${_kms}/sys/class/leds/chromeos::kbd_backlight" ]; then
+        _kbm=android; _kbw="auto: ChromeOS EC backlight (no firmware Fn-key control)"
       else
         _kbm=firmware; _kbw="auto: no light sensor, Android would turn it off on every key press"
       fi ;;
