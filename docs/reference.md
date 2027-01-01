@@ -172,7 +172,7 @@ changing anything.
 
 ## Tested laptops
 
-Reports from people who booted the stick (updated 2026-12-31). A row says what was reported, not what the newest build can do. The same list is on
+Reports from people who booted the stick (updated 2027-01-01). A row says what was reported, not what the newest build can do. The same list is on
 [gbos86.com/hardware](https://gbos86.com/hardware); the source of truth is [`website/laptops.py`](../website/laptops.py).
 
 | Laptop | CPU | Result | Works | Does not work / notes |
@@ -196,7 +196,7 @@ Reports from people who booted the stick (updated 2026-12-31). A row says what w
 | Lenovo ThinkBook 15 G2 ARE | Ryzen 5 4500U | **Works** | Desktop (AMD, RADV build), Wi-Fi, Bluetooth, sound, touchpad (live) | Needs RADV: with SwiftShader SystemUI stops responding. Sleep, camera not tested. |
 | Lenovo ThinkPad X380 Yoga | Core i5-8250U | **Works** | Display, touchscreen and pen, Wi-Fi, Bluetooth, sound, keyboard, touchpad (two-finger scrolling) and TrackPoint, camera, sleep, tablet mode (on-screen keyboard, touchpad off) (live) | Two-finger scrolling needs the Elantech driver (#101, kernel #70+), touchpad off in tablet mode needs #100. Auto-rotate (sensors not passed to Android), fingerprint (Validity `138a:009d`). LTE not tested |
 | Microsoft Surface Laptop 3 (Intel) | Core i5-1035G7 | **Works** | Display, touchscreen, Wi-Fi, Bluetooth, sound, keyboard, touchpad, battery, camera (live) | Touchscreen needs the Ice Lake `mei_me` id (#89, kernel #68+). Sleep, pen not tested |
-| Apple MacBook Air 2018 (T2) | Core i5-8210Y, 8 GB | **Works** | Display and brightness, keyboard, trackpad, Wi-Fi, Bluetooth, speakers, battery, sleep (installed next to macOS) | Needs a kernel with `kernel/t2linux`, rEFInd and Wi-Fi firmware from its own macOS: [guide](apple-t2.md). Headphone jack, microphone and webcam not tried |
+| Apple MacBook Air 2018 (T2) | Core i5-8210Y, 8 GB | **Works** | Display and brightness, keyboard, trackpad, Wi-Fi, Bluetooth, speakers, battery, sleep, webcam (installed next to macOS) | Needs a kernel with `kernel/t2linux`, rEFInd and Wi-Fi firmware from its own macOS: [guide](apple-t2.md). Headphone jack and microphone not tried |
 | Dell Latitude 3380 | Core i5-7200U, 8 GB | Partly | Wi-Fi, sound, touchpad, keyboard, brightness, display, webcam (installed) | Bluetooth (Qualcomm 0cf3:e007: firmware loads, `hci0` up, cause unknown; needs `logcat.txt`). Kernel #42 |
 | HP OmniBook 7 | Core Ultra 5 225U, 16 GB | Partly | Touchpad, keyboard, brightness, display | Wi-Fi (Intel BE201). Sound, webcam, Bluetooth not tested |
 | HP Pavilion Power 15 | Core i7-7700HQ + GTX 1050, 16 GB | Partly | Wi-Fi, Bluetooth, touchpad, brightness, display, webcam | Speakers (fixed in the next update: audio config picked the NVIDIA HDMI card); dock/DisplayLink and the NVIDIA GPU have no driver |
