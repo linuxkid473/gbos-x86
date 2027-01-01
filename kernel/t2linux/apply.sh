@@ -290,6 +290,11 @@ fi
 python3 "$P/patch_t2audio_pcm.py" "$SRC"
 
 # 7. Real S3 sleep: no 7.7 s Thunderbolt stall on wake, and KEY_WAKEUP only for a person's wake (off until button.user_wake_only=1).
+# A sleep cancelled right before S3 costs neither the Wi-Fi card (9103) nor, if the card is lost anyway, the next sleep (9104). Nor does a
+# timer cancel it that late any more (9105), because the laptop resets itself in the next sleep.
 # Test: kernel/isa_emu_test/run_t2_s3_qemu.py
 apply_once 9101-PCI-keep-the-Thunderbolt-controller-of-T2-Macs-in-D0-for-S3.patch
 apply_once 9102-ACPI-tell-a-persons-S3-wake-from-a-clock-alarm.patch
+apply_once 9103-ACPI-tell-Apples-firmware-at-once-that-S3-was-cancelled.patch
+apply_once 9104-wifi-brcmfmac-do-not-crash-on-suspend-without-the-card.patch
+apply_once 9105-ACPI-do-not-cancel-S3-on-Macs-once-the-devices-are-off.patch

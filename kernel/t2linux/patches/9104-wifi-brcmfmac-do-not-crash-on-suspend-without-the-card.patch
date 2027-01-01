@@ -1,0 +1,32 @@
+gbOS86: wifi: brcmfmac: do not crash on suspend after the card was lost
+
+If the card does not answer after a sleep, brcmf_pcie_pm_leave_D3() removes it and probes it again. If that fails too, the driver stays
+bound to the device without driver data, and the next suspend crashes:
+
+  BUG: kernel NULL pointer dereference, address: 0000000000000000
+  RIP: 0010:brcmf_pcie_pm_enter_D3+0x26/0x180 [brcmfmac]
+
+There is nothing to suspend or resume in that state, so return early, as brcmf_pcie_remove() does. Wi-Fi stays off until the next start, but
+the machine can sleep.
+
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+@@ -2632,6 +2632,9 @@
+ 	brcmf_dbg(PCIE, "Enter\n");
+ 
+ 	bus = dev_get_drvdata(dev);
++	/* No bus: the card could not be started again after an earlier suspend */
++	if (!bus)
++		return 0;
+ 	devinfo = bus->bus_priv.pcie->devinfo;
+ 
+ 	brcmf_pcie_fwcon_timer(devinfo, false);
+@@ -2668,6 +2671,8 @@
+ 	brcmf_dbg(PCIE, "Enter\n");
+ 
+ 	bus = dev_get_drvdata(dev);
++	if (!bus)
++		return 0;
+ 	devinfo = bus->bus_priv.pcie->devinfo;
+ 	brcmf_dbg(PCIE, "Enter, dev=%p, bus=%p\n", dev, bus);
+ 

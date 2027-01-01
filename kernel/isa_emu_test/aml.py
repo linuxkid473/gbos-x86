@@ -87,6 +87,16 @@ def ret(value):
 ARG0 = b'\x68'
 
 
+def io_byte(region, field, port):
+    """OperationRegion (region, SystemIO, port, 1) with one field of 8 bits."""
+    return b'\x5b\x80' + name(region) + b'\x01' + integer(port) + integer(1) + b'\x5b\x81' + _pkg(name(region) + b'\x01' + _seg(field) + b'\x08')
+
+
+def if_zero(path, *body):
+    """If (!path) {body}"""
+    return b'\xa0' + _pkg(b'\x92' + name(path) + b''.join(body))
+
+
 def table(*body, oem_id='GBOS', table_id='T2TEST'):
     """An SSDT."""
     data = b''.join(body)

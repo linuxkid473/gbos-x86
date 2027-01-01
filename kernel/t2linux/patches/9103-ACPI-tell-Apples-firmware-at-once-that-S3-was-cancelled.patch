@@ -1,0 +1,34 @@
+gbOS86: ACPI: tell Apple's firmware at once that an S3 sleep was cancelled
+
+On a MacBookAir8,1 a wake-up that comes when all devices are already off, but before S3 begins, costs the laptop its Wi-Fi card (logged
+once in 52 sleeps that got that far; the next suspend then crashed in the Wi-Fi driver, see 9104):
+
+  Wakeup pending. Abort CPU freeze
+  brcmfmac 0000:02:00.0: Unable to change power state from D3hot to D0, device inaccessible
+
+The firmware remembers the last argument of _TTS. _PS3 of the card's port always puts the card into reset, but _PS0 takes it out again only
+if that argument was 0. Linux runs _TTS(3) before the devices suspend and _TTS(0) after they have resumed. After S3 the card answers again
+although _PS0 has skipped it, but without S3 it stays in reset.
+
+Run _TTS(0) before the devices resume if S3 was not entered, on Apple machines only. A sleep that reaches S3 is not changed.
+
+--- a/drivers/acpi/sleep.c
++++ b/drivers/acpi/sleep.c
+@@ -575,6 +575,17 @@
+ 		acpi_s3_log_apple_wake_reason();
+ 	acpi_disable_wakeup_devices(acpi_state);
+ 	acpi_leave_sleep_state(acpi_state);
++
++	/*
++	 * On Apple T2 Macs _PS3 of the Wi-Fi card's port always puts the card
++	 * into reset, but _PS0 releases it only if the last argument of _TTS
++	 * was 0. After S3 the card comes back without _PS0. If S3 was not
++	 * entered, only _PS0 can release it, so do not wait with _TTS until the
++	 * devices have resumed.
++	 */
++	if (x86_apple_machine && acpi_state == ACPI_STATE_S3 &&
++	    !pm_resume_via_firmware())
++		acpi_sleep_tts_switch(ACPI_STATE_S0);
+ 
+ 	/* reset firmware waking vector */
+ 	acpi_set_waking_vector(0);

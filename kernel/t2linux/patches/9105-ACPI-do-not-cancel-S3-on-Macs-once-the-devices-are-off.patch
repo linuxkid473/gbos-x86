@@ -1,0 +1,98 @@
+gbOS86: ACPI: do not cancel S3 on Macs once the devices are off
+
+A MacBookAir8,1 does not get over an S3 that is cancelled after its devices have been switched off. Its Thunderbolt USB controller is lost,
+and the next suspend brings the laptop down. Without 9103 the Wi-Fi driver crashed there, with 9103 the hardware reset itself (no oops,
+nothing in pstore):
+
+  PM: Pending Wakeup Sources: [timerfd]
+  Wakeup pending. Abort CPU freeze
+  xhci_hcd 0000:06:00.0: Controller not ready at resume -19
+  xhci_hcd 0000:06:00.0: HC died; cleaning up
+
+Switching the devices off takes 1.7 s. Their interrupts are off by then, but a timer or an ACPI event (lid, power button) can still cancel the
+suspend. Both times it was Android's once-a-minute clock tick: in 56 logged suspends those 1.7 s spanned a full minute twice, and these two
+were cancelled. The other 54 reached S3, and none of them lost the controller.
+
+ - sleep.c: on Apple machines a wakeup event no longer cancels S3 once the last device is off. It waits for the next wake, as Android's
+   ordinary timers do in S3 anyway. "Too late to cancel S3" in the log names it. The same goes for the lid: if it is opened again in just
+   those 1.7 s, the laptop sleeps until a key is pressed or an alarm is due.
+ - alarmtimer.c: a wake alarm that goes off before S3 has begun would be lost, as entering S3 clears it. The suspend is refused if an alarm is
+   due in less than 2 s, but the laptop needs up to 2.5 s from that check to S3. Make it 5 s on Apple machines.
+
+Other machines are not changed.
+
+--- a/drivers/acpi/sleep.c
++++ b/drivers/acpi/sleep.c
+@@ -21,6 +21,7 @@
+ #include <linux/module.h>
+ #include <linux/platform_data/x86/apple.h>
+ #include <linux/syscore_ops.h>
++#include <linux/wakeup_reason.h>
+ #include <asm/io.h>
+ #include <trace/events/power.h>
+ 
+@@ -538,6 +539,31 @@
+ 		acpi_target_sleep_state = ACPI_STATE_S0;
+ 
+ 	return error;
++}
++
++/*
++ * A MacBookAir8,1 does not get over an S3 that is cancelled once its devices are
++ * off: a USB controller is lost, and the next suspend resets the machine. What
++ * can still come now is a timer, usually Android's once-a-minute clock tick, or
++ * the lid or power button (ACPI events). Let it wait for the next wake. A wake
++ * alarm is not delayed: alarmtimer_suspend() refuses to sleep if one is due
++ * before S3 can begin.
++ */
++static void acpi_s3_ignore_late_events(void)
++{
++	char sources[MAX_SUSPEND_ABORT_LEN];
++	unsigned int count;
++
++	if (!x86_apple_machine || acpi_target_sleep_state != ACPI_STATE_S3 ||
++	    !events_check_enabled)
++		return;
++
++	events_check_enabled = false;
++	if (pm_get_wakeup_count(&count, false))
++		return;
++
++	pm_get_active_wakeup_sources(sources, sizeof(sources));
++	pr_info("Too late to cancel S3. %s\n", sources);
+ }
+ 
+ /**
+@@ -549,6 +575,8 @@
+ 	int error = __acpi_pm_prepare();
+ 	if (!error)
+ 		error = acpi_pm_pre_suspend();
++	if (!error)
++		acpi_s3_ignore_late_events();
+ 
+ 	return error;
+ }
+--- a/kernel/time/alarmtimer.c
++++ b/kernel/time/alarmtimer.c
+@@ -26,6 +26,7 @@
+ #include <linux/freezer.h>
+ #include <linux/compat.h>
+ #include <linux/module.h>
++#include <linux/platform_data/x86/apple.h>
+ #include <linux/time_namespace.h>
+ 
+ #include "posix-timers.h"
+@@ -254,7 +255,12 @@
+ 	if (min == 0)
+ 		return 0;
+ 
+-	if (ktime_to_ns(min) < 2 * NSEC_PER_SEC) {
++	/*
++	 * A MacBookAir8,1 needs up to 2.5 s from here to S3, and an alarm that
++	 * goes off before S3 has begun would not end it, see
++	 * acpi_s3_ignore_late_events(). The RTC only counts whole seconds.
++	 */
++	if (ktime_to_ns(min) < (x86_apple_machine ? 5 : 2) * NSEC_PER_SEC) {
+ 		pm_wakeup_event(dev, 2 * MSEC_PER_SEC);
+ 		return -EBUSY;
+ 	}
