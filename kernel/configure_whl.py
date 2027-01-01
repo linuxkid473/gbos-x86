@@ -160,7 +160,9 @@ _y('X86_MSR')
 # CHROME_PLATFORMS is a boolean menuconfig symbol, so it must be =y (setting =m caused olddefconfig to drop it).
 _y('CHROME_PLATFORMS')
 _m('CROS_EC', 'CROS_EC_LPC', 'MFD_CROS_EC_DEV', 'CROS_KBD_LED_BACKLIGHT', 'CROS_EC_CHARDEV',
-   'LEDS_CROS_EC', 'CHROMEOS_TBMC', 'CHROMEOS_ACPI')
+   'LEDS_CROS_EC', 'CHROMEOS_TBMC', 'CHROMEOS_ACPI',
+   'IIO_CROS_EC_SENSORS_CORE', 'IIO_CROS_EC_SENSORS', 'IIO_CROS_EC_SENSORS_LID_ANGLE',
+   'IIO_CROS_EC_LIGHT_PROX', 'IIO_CROS_EC_ACTIVITY', 'IIO_CROS_EC_ACCEL_LEGACY', 'IIO_CROS_EC_BARO')
 # AMD s2idle: without amd_pmc the SoC never reaches S0i3 during suspend (amdgpu logs "Power consumption will be higher as the kernel
 # has not been compiled with CONFIG_AMD_PMC", ~40% battery overnight; issue 51). Binds by ACPI id (AMDI0005..) through coldplug.
 # AMD_PMF is left out: it needs AMDTEE + AMD_SFH_HID and is not required for S0i3.

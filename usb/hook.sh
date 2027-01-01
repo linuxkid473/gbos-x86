@@ -374,6 +374,49 @@ gbos_settings_updater_entry() {
 }
 gbos_settings_updater_entry
 
+# ChromeOS EC accelerometers (cros-ec-accel* via IIO_CROS_EC_SENSORS): Google's stock Desktop-IIO-Subhal
+# handles them natively, but Lapis sets config_supportAutoRotation=false by default. Stage the signed static
+# rotation-policy RRO into /vendor/overlay and mark GBOS_SENSOR_ROTATION_POLICY_SELECTED=1 so tablet_mode.sh
+# unlocks auto-rotation.
+gbos_enable_cros_ec_rotation_policy() {
+  [ "${GBOS_SENSOR_ROTATION_POLICY_SELECTED:-0}" = 1 ] && return 0
+  _cr_sys=${SYSFS:-/sys}
+  _cr_found=
+  for _cr_f in "$_cr_sys"/bus/iio/devices/iio:device*/name; do
+    [ -f "$_cr_f" ] || continue
+    case "$(cat "$_cr_f" 2>/dev/null)" in
+      cros-ec-accel*) _cr_found=$(cat "$_cr_f" 2>/dev/null); break ;;
+    esac
+  done
+  [ -n "$_cr_found" ] || return 0
+  _cr_dir=${NEWROOT:-/new}/vendor/overlay
+  _cr_apk=gbos-latitude7320-rotation-policy.apk
+  _cr_src=$G/display/$_cr_apk
+  if [ ! -s "$_cr_src" ]; then
+    log "hook: ChromeOS EC accelerometer ($_cr_found) found, but missing $_cr_src"
+    return 0
+  fi
+  if ! cmp -s "$_cr_src" "$_cr_dir/$_cr_apk" 2>/dev/null; then
+    if ! { cp "$_cr_src" "$_cr_dir/$_cr_apk.part" 2>/dev/null && mv -f "$_cr_dir/$_cr_apk.part" "$_cr_dir/$_cr_apk"; }; then
+      rm -f "$_cr_dir/$_cr_apk.part" 2>/dev/null
+      if ! { mkdir -p /tmp/vovl-rot && mount --bind "$_cr_dir" /tmp/vovl-rot && mount -t tmpfs -o mode=0755 tmpfs "$_cr_dir"; }; then
+        log "hook: ChromeOS EC auto-rotation overlay NOT added (cannot make /vendor/overlay writable)"
+        return 1
+      fi
+      for _cr_o in /tmp/vovl-rot/*; do
+        [ -f "$_cr_o" ] || continue
+        touch "$_cr_dir/${_cr_o##*/}" && mount --bind "$_cr_o" "$_cr_dir/${_cr_o##*/}" \
+          || log "hook: ChromeOS EC auto-rotation overlay: could not keep Google's overlay ${_cr_o##*/}"
+      done
+      cp "$_cr_src" "$_cr_dir/$_cr_apk" || { log "hook: ChromeOS EC auto-rotation overlay NOT added (copy failed)"; return 1; }
+    fi
+    chmod 0644 "$_cr_dir/$_cr_apk"
+  fi
+  GBOS_SENSOR_ROTATION_POLICY_SELECTED=1
+  log "hook: ChromeOS EC accelerometer ($_cr_found) detected; auto-rotation policy overlay staged ($_cr_apk)"
+}
+gbos_enable_cros_ec_rotation_policy
+
 # Input devices Android should never open (gbos.cfg IGNORE_INPUT_DEVICES="name, name", exact names from
 # /proc/bus/input/devices). A wireless mouse's receiver often has a full keyboard interface ("2.4G Receiver" 3554:fc06
 # on the Latitude 7320 owner's mouse): Gboard then stays in its physical-keyboard mode and shows no on-screen keyboard,
