@@ -411,6 +411,9 @@ When installing onto a drive with existing operating systems (Windows or Linux),
 - **If gbOS is already installed:**
   The installer offers **1) Update** (keeps your apps and data, updates system files and kernel), **2) Reinstall** (clean wipe), or **3) Only save logs**.
   On an install with an 8 GiB system partition (before December 2026), Update offers to grow it to 12 GiB (type `GROW`; the data partition gives the room, apps and data stay), so the Updater app can install new Google builds.
+  The stick itself does not count as an install, also when it keeps its own data (a persistent image whose `GBOSSYS` volume was renamed to `GBOS`, which brings the start menu back).
+
+The kernel that gets installed is the first Linux kernel of `EFI/gbos/vmlinuz.efi`, `EFI/gbos86/BOOTX64.EFI` and `EFI/BOOT/BOOTX64.EFI` on the stick, so a boot manager such as rEFInd can take the place of the last one.
 
 During installation, live progress bars indicate system image and driver/firmware copying, followed by fast sha256 verification.
 
