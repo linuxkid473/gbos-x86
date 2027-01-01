@@ -380,8 +380,10 @@ gbos_settings_updater_entry
 # whatever show_ime_with_hard_keyboard says (boots 28 and 32, 2026-11-27). Google's /vendor/etc/excluded-input-devices.xml
 # (InputManagerService reads it at start; Google lists "Power Button") gets a copy with the names added, bind-mounted
 # from /dev (initramfs /tmp is gone after switch_root).
+# ACPI_POWER_BUTTON=1 takes Google's "Power Button" entry out of that copy, for laptops whose power key only arrives on
+# the ACPI button (PNP0C0C), such as the Yoga 7 2-in-1 14ILL10: without it the button does nothing.
 gbos_ignore_input_devices() {
-  [ -n "${IGNORE_INPUT_DEVICES:-}" ] || return 0
+  [ -n "${IGNORE_INPUT_DEVICES:-}" ] || [ "${ACPI_POWER_BUTTON:-0}" = 1 ] || return 0
   _ii_dst=${NEWROOT:-/new}/vendor/etc/excluded-input-devices.xml
   _ii_dir=${GBOS_INPUT_IGNORE_DIR:-/dev/.gbos-input}
   if [ ! -f "$_ii_dst" ] || ! grep -q '</devices>' "$_ii_dst"; then
@@ -398,7 +400,9 @@ gbos_ignore_input_devices() {
   sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g; s/.*/    <device name="&"\/>/' "$_ii_dir/names" > "$_ii_dir/entries" || return 0
   # Only edit the known line-oriented vendor format. A new layout must
   # never result in a partial file being bound over the original.
-  if ! awk -v f="$_ii_dir/entries" '
+  _ii_keep=0
+  [ "${ACPI_POWER_BUTTON:-0}" = 1 ] && _ii_keep=1
+  if ! awk -v f="$_ii_dir/entries" -v keep="$_ii_keep" '
     /^[[:space:]]*<devices>[[:space:]]*$/ { if (opened++) exit 1 }
     /^[[:space:]]*<\/devices>[[:space:]]*$/ {
       if (!opened || closed++) exit 1
@@ -412,6 +416,7 @@ gbos_ignore_input_devices() {
       sub(/[[:space:]]*\/>$/, "/>", item)
       seen[item]=1
     }
+    keep && opened && !closed && /^[[:space:]]*<device[[:space:]]+name="Power Button"[[:space:]]*\/>[[:space:]]*$/ { next }
     { print }
     END { if (opened != 1 || closed != 1) exit 1 }
   ' "$_ii_dst" > "$_ii_new"; then
@@ -422,9 +427,10 @@ gbos_ignore_input_devices() {
   chmod 0644 "$_ii_new" || return 0
   mv -f "$_ii_new" "$_ii_dir/excluded-input-devices.xml" || return 0
   if mount --bind "$_ii_dir/excluded-input-devices.xml" "$_ii_dst"; then
-    log "hook: input devices ignored by Android: $_ii_list"
+    log "hook: input devices ignored by Android: ${_ii_list:-none added}"
+    [ "$_ii_keep" = 0 ] || log "hook: ACPI power button no longer excluded"
   else
-    log "hook: IGNORE_INPUT_DEVICES NOT applied (bind mount failed)"
+    log "hook: input exclusions NOT applied (bind mount failed)"
   fi
 }
 gbos_ignore_input_devices
