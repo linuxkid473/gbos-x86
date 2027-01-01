@@ -24,6 +24,11 @@ $HOSTCC -std=c11 -O2 -Wall -Wextra -Werror -I"$ROOT/fingerprint" \
 "$W/focaltech_test" | grep -q '^FOCALTECH_UNIT_TEST_PASS$' \
   && ok "FocalTech packet, descriptor, and template-table tests" \
   || bad "FocalTech unit tests"
+$HOSTCC -std=c11 -O2 -Wall -Wextra -Werror -I"$ROOT/fingerprint" \
+  -o "$W/crosfp_test" "$ROOT/fingerprint/crosfp_test.c"
+"$W/crosfp_test" | grep -q '^CROSFP_UNIT_TEST_PASS$' \
+  && ok "ChromeOS FPMCU (/dev/cros_fp) protocol, enroll, match, update, cancel, and no-IRQ tests" \
+  || bad "CrosFP unit tests"
 
 sh -n "$ROOT/usb/hook.sh" "$ROOT/usb/install.sh" "$ROOT/fingerprint/build.sh" \
   "$ROOT/fingerprint/build_image.sh" \
@@ -32,6 +37,8 @@ sh -n "$ROOT/usb/hook.sh" "$ROOT/usb/install.sh" "$ROOT/fingerprint/build.sh" \
 
 awk '/^gbos_goodix_fp\(\)/ { emit=1 } emit { print } emit && /^}/ { exit }' \
   "$ROOT/usb/hook.sh" > "$W/detect.sh"
+awk '/^gbos_cros_fp\(\)/ { emit=1 } emit { print } emit && /^}/ { exit }' \
+  "$ROOT/usb/hook.sh" >> "$W/detect.sh"
 awk '/^gbos_system_log\(\)/ { emit=1 } emit { print } emit && /^}/ { exit }' \
   "$ROOT/usb/hook.sh" >> "$W/detect.sh"
 awk '/^  FPRC=$/ { emit=1 } emit && /^  cat > \/tmp\/sysinit\/gbos.rc/ { exit } emit { sub(/^  /, ""); print }' \
@@ -46,7 +53,9 @@ run_service() (
   G="$W/gbos"
   USBDEVS="$W/usb"
   N=7
-  export G USBDEVS N
+  CROSFP_DEV="${CROSFP_DEV:-$W/no_cros_fp}"
+  CROSFP_VER="${CROSFP_VER:-$W/no_cros_fp_ver}"
+  export G USBDEVS N CROSFP_DEV CROSFP_VER
   if [ "$1" = default ]; then unset FINGERPRINT; else FINGERPRINT=$1; export FINGERPRINT; fi
   log() { :; }
   findfs() { [ -n "${FAKE_GBOSSYS:-}" ] && echo "$FAKE_GBOSSYS"; }
@@ -147,6 +156,15 @@ printf '%s\n' "$(run_service 1)" | grep -q 'service gbos_fp /postinstall/gbos/gb
   && ok "FocalTech 2808:6553 starts HAL" || bad "FocalTech 2808:6553 service selection"
 printf 'a999\n' > "$W/usb/1-1/idProduct"
 [ -z "$(run_service 1)" ] && ok "unmatched FocalTech product does not start HAL" || bad "FocalTech USB product scoping"
+
+printf 'RO version: dartmonkey_ro\nFirmware copy: RW\n' > "$W/cros_fp_ver_rw"
+printf 'RO version: dartmonkey_ro\nFirmware copy: RO\n' > "$W/cros_fp_ver_ro"
+RC=$(CROSFP_DEV=/dev/null CROSFP_VER="$W/cros_fp_ver_rw" run_service default)
+printf '%s\n' "$RC" | grep -q 'service gbos_fp /postinstall/gbos/gbos_fp' \
+  && ok "ChromeOS /dev/cros_fp in RW firmware starts gbos_fp HAL" || bad "CrosFP RW service selection"
+[ -z "$(CROSFP_DEV=/dev/null CROSFP_VER="$W/cros_fp_ver_ro" run_service default)" ] \
+  && ok "ChromeOS /dev/cros_fp in RO firmware does not start gbos_fp HAL" || bad "CrosFP RO rejection"
+
 
 printf '27c6\n' > "$W/usb/1-1/idVendor"
 printf '6384\n' > "$W/usb/1-1/idProduct"
