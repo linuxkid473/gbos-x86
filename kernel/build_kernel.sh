@@ -79,6 +79,7 @@ P=/host/kernel/kernelsu sh /host/kernel/kernelsu/apply.sh | tail -2
 P=/host/kernel/ipu7 sh /host/kernel/ipu7/apply.sh
 P=/host/kernel/surface sh /host/kernel/surface/apply.sh
 P=/host/kernel/max98390 sh /host/kernel/max98390/apply.sh
+P=/host/kernel/lunar_lake sh /host/kernel/lunar_lake/apply.sh
 
 # 2. the config
 cp /cfg/base.config /build/out/.config

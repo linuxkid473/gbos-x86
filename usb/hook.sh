@@ -1906,6 +1906,11 @@ service gbos_touchpad /system/bin/sh /postinstall/gbos/optimize.sh touchpad
 on property:sys.user.10.ce_available=true
     start gbos_touchpad
 
+on property:vendor.powerhal.epp=*
+    exec_background u:r:shell:s0 root root -- /system/bin/sh -c "sleep 0.2; /system/bin/sh /postinstall/gbos/optimize.sh cpu guard"
+on property:vendor.powerhal.governor=powersave
+    exec_background u:r:shell:s0 root root -- /system/bin/sh -c "sleep 0.2; /system/bin/sh /postinstall/gbos/optimize.sh cpu guard"
+
 # Android 17 zygote_next (Native Framework Prototype): its subspecies children die in "Reinitialization" here, so isolated app processes
 # (Chrome GPU/sandboxed, WebView) never start: blank app windows. usb/native_zygote.sh keeps the framework flag off and logs zygote_next's
 # open fds to logs/boot-N/native-zygote.txt. The script runs for the whole boot (it re-applies the flag every minute), so it is oneshot.

@@ -27,7 +27,7 @@ gbos_cpu_power() {
         if [ "$1" = performance ]; then
             echo performance > "$_p/scaling_governor" 2>/dev/null
             [ -f "$_p/energy_performance_preference" ] && echo performance > "$_p/energy_performance_preference" 2>/dev/null
-        elif [ -f "$_p/energy_performance_preference" ]; then
+        elif [ -f "$_p/energy_performance_preference" ] && [ "$(cat "$_p/scaling_driver" 2>/dev/null)" != intel_cpufreq ]; then
             if [ "$1" = balanced ]; then
                 # The governor first: intel_pstate refuses any other EPP (EBUSY) while the policy is "performance".
                 [ "$_gov" = performance ] && echo powersave > "$_p/scaling_governor" 2>/dev/null
@@ -40,7 +40,9 @@ gbos_cpu_power() {
                     for _g in schedutil ondemand; do
                         grep -qw "$_g" "$_p/scaling_available_governors" 2>/dev/null \
                             && { echo "$_g" > "$_p/scaling_governor" 2>/dev/null; break; }
-                    done;;
+                    done
+                    [ -f "$_p/energy_performance_preference" ] && [ "$(cat "$_p/energy_performance_preference" 2>/dev/null)" = performance ] \
+                        && echo balance_performance > "$_p/energy_performance_preference" 2>/dev/null ;;
             esac
         fi
         _epp=-; [ -f "$_p/energy_performance_preference" ] && _epp=$(cat "$_p/energy_performance_preference" 2>/dev/null)
@@ -137,6 +139,31 @@ gbos_power_save() {
     echo "gbos-power-save: aspm=$_aspm pci_auto=$_pci usb_auto=$_usb lpss_delay_15s=$_lpss skipped=$_skip" > "${KMSG:-/dev/kmsg}" 2>/dev/null
 }
 # --- end power save ---
+# --- hybrid eas (tested by tools/test_power.sh) ---
+# Enable Linux Energy Aware Scheduling (EAS) on SMT-less Intel hybrid CPUs (e.g. Lunar Lake) when
+# CONFIG_ENERGY_MODEL=y is built in: Linux cpufreq_ready_for_eas() requires schedutil, which runs on top of HWP
+# (intel_cpufreq_adjust_perf + hardware EPP) when intel_pstate is switched from active to passive mode.
+# Symmetric CPUs, SMT hybrid CPUs (Alder/Raptor Lake), and AMD CPUs return early untouched.
+gbos_hybrid_eas() {
+    _proc=${PROCFS:-/proc}
+    _cpu=${CPUROOT:-/sys/devices/system/cpu}
+    [ -e "$_proc/sys/kernel/sched_energy_aware" ] || return 0
+    [ -w "$_cpu/intel_pstate/status" ] || return 0
+    [ "$(cat "$_cpu/smt/active" 2>/dev/null)" = 0 ] || return 0
+    _caps=$(cat "$_cpu"/cpu*/cpu_capacity 2>/dev/null | sort -u | wc -l)
+    [ "${_caps:-0}" -gt 1 ] || return 0
+    if [ "$(cat "$_cpu/intel_pstate/status" 2>/dev/null)" = active ]; then
+        echo passive > "$_cpu/intel_pstate/status" 2>/dev/null || return 0
+    fi
+    for _p in "$_cpu"/cpufreq/policy*; do
+        [ -w "$_p/scaling_governor" ] && echo schedutil > "$_p/scaling_governor" 2>/dev/null
+        if [ -w "$_p/energy_performance_preference" ] && [ "$(cat "$_p/energy_performance_preference" 2>/dev/null)" = performance ]; then
+            echo balance_performance > "$_p/energy_performance_preference" 2>/dev/null
+        fi
+    done
+    echo "gbos-eas: intel_cpufreq/schedutil active (sched_energy_aware=$(cat "$_proc/sys/kernel/sched_energy_aware" 2>/dev/null))" > "${KMSG:-/dev/kmsg}" 2>/dev/null
+}
+# --- end hybrid eas ---
 if [ "$1" = touchpad ]; then
     gbos_touchpad_defaults
     gbos_sound_defaults
@@ -156,6 +183,7 @@ while [ "$(getprop vendor.powertool.init)" != 1 ] && [ $_w -lt 15 ]; do sleep 1;
 if [ "$(getprop ro.gbos.cpu_performance)" = 1 ]; then
     gbos_cpu_power performance
 else
+    gbos_hybrid_eas
     gbos_cpu_power guard
 fi
 gbos_touchpad_defaults

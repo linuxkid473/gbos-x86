@@ -90,7 +90,43 @@ cpu "acpi-cpufreq, powersave"       guard       acpi-cpufreq powersave   -      
 cpu "acpi-cpufreq, performance"     guard       acpi-cpufreq performance -                   "$ACPIG" "performance/-"
 cpu "acpi-cpufreq, no schedutil"    balanced    acpi-cpufreq performance -                   "ondemand powersave performance" "ondemand/-"
 cpu "intel_cpufreq (passive)"       balanced    intel_cpufreq powersave  -                   "$ACPIG" "schedutil/-"
+cpu "intel_cpufreq HWP + EPP"       guard       intel_cpufreq powersave  balance_performance "$ACPIG" "schedutil/balance_performance"
+cpu "intel_cpufreq HWP perf EPP"    balanced    intel_cpufreq powersave  performance         "$ACPIG" "schedutil/balance_performance"
 cpu "acpi-cpufreq, software"        performance acpi-cpufreq schedutil   -                   "$ACPIG" "performance/-"
+# ---------------------------------------------------------------- hybrid EAS (SMT-less Intel hybrid)
+block "$U/optimize.sh" "hybrid eas" "end hybrid eas"
+mkeas() { # smt_active cap0 cap1 driver
+  rm -rf "$T/proc" "$T/eascpu" "$KMSG"
+  mkdir -p "$T/proc/sys/kernel" "$T/eascpu/smt" "$T/eascpu/cpu0" "$T/eascpu/cpu4" "$T/eascpu/cpufreq/policy0" "$T/eascpu/cpufreq/policy4"
+  echo 1 > "$T/proc/sys/kernel/sched_energy_aware"
+  echo "$1" > "$T/eascpu/smt/active"
+  echo "$2" > "$T/eascpu/cpu0/cpu_capacity"
+  echo "$3" > "$T/eascpu/cpu4/cpu_capacity"
+  if [ "$4" = intel ]; then
+    mkdir -p "$T/eascpu/intel_pstate"
+    echo active > "$T/eascpu/intel_pstate/status"
+  fi
+  for p in "$T/eascpu/cpufreq"/policy*; do
+    echo powersave > "$p/scaling_governor"
+    echo performance > "$p/energy_performance_preference"
+  done
+  PROCFS=$T/proc; CPUROOT=$T/eascpu
+}
+mkeas 0 1024 629 intel; gbos_hybrid_eas
+{ [ "$(cat "$T/eascpu/intel_pstate/status")" = passive ] &&
+  [ "$(cat "$T/eascpu/cpufreq/policy0/scaling_governor")" = schedutil ] &&
+  [ "$(cat "$T/eascpu/cpufreq/policy0/energy_performance_preference")" = balance_performance ] &&
+  grep -q '^gbos-eas: intel_cpufreq/schedutil active' "$KMSG"; } \
+  && ok "hybrid EAS: SMT=0 multi-capacity Intel switches to passive/schedutil" || bad "hybrid EAS SMT=0 failed"
+mkeas 1 1024 512 intel; gbos_hybrid_eas
+[ "$(cat "$T/eascpu/intel_pstate/status")" = active ] && [ ! -e "$KMSG" ] \
+  && ok "hybrid EAS: SMT=1 hybrid Intel (Alder/Raptor Lake) left on active intel_pstate" || bad "hybrid EAS touched SMT=1"
+mkeas 0 1024 1024 intel; gbos_hybrid_eas
+[ "$(cat "$T/eascpu/intel_pstate/status")" = active ] && [ ! -e "$KMSG" ] \
+  && ok "hybrid EAS: symmetric Intel CPU left on active intel_pstate" || bad "hybrid EAS touched symmetric CPU"
+mkeas 0 1024 629 amd; gbos_hybrid_eas
+[ "$(cat "$T/eascpu/cpufreq/policy0/scaling_governor")" = powersave ] && [ ! -e "$KMSG" ] \
+  && ok "hybrid EAS: AMD (no intel_pstate) untouched" || bad "hybrid EAS touched AMD"
 mkcpu intel_pstate performance performance "$PST" 16; gbos_cpu_power balanced
 grep -q '^gbos-cpu: balanced: 16 cpufreq policies: intel_pstate powersave/balance_performance$' "$KMSG" \
   && ok "kernel log line: $(cat "$KMSG")" || bad "kernel log line: '$(cat "$KMSG" 2>/dev/null)'"
