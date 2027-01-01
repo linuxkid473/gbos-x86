@@ -1430,17 +1430,43 @@ gbos_apps_rc() {
 # Logcat to the stick: expose the USB volume inside Android at /postinstall, and overlay
 # /system/etc/init with a copy plus gbos.rc (a logcat service writing to this boot's log dir).
 # "vid:pid" (lower-case hex, as in Android's IDC file names) of every touchpad that is not on USB, from /proc/bus/input/devices.
+# "gbos_touchpads t2": of an Apple T2 Mac's own trackpad instead, which is on USB inside the T2 (the keyboard has the same name and ids).
 # INPUTS= is only for tests.
 gbos_touchpads() {
-  awk -v RS= -F'\n' '{
+  awk -v RS= -F'\n' -v t2="${1:-}" '{
     bus = ""; v = ""; p = ""; name = ""
     for (i = 1; i <= NF; i++) {
       if ($i ~ /^I: /) { n = split($i, a, " "); for (j = 1; j <= n; j++) {
         if (a[j] ~ /^Bus=/) bus = substr(a[j], 5); if (a[j] ~ /^Vendor=/) v = substr(a[j], 8); if (a[j] ~ /^Product=/) p = substr(a[j], 9) } }
       if ($i ~ /^N: Name=/) name = tolower($i)
     }
-    if (name ~ /touchpad|trackpad/ && bus != "0003" && v != "" && p != "") print tolower(v) ":" tolower(p)
+    if (t2 != "") { if (tolower(v) == "05ac" && p != "" && name ~ /apple internal keyboard \/ trackpad/) print "05ac:" tolower(p) }
+    else if (name ~ /touchpad|trackpad/ && bus != "0003" && v != "" && p != "") print tolower(v) ":" tolower(p)
   }' ${INPUTS:-/proc/bus/input/devices} 2>/dev/null | sort -u
+}
+
+# Apple T2 Mac: adds init's lines (post-fs-data) for its trackpad's IDC file to IDCRC. While the camera runs, the T2 hands trackpad reports
+# over in bunches, up to 28 ms late. Android's gesture library goes by arrival time, takes a bunch for a jump to another finger
+# ("drumroll") and holds its movement back: the pointer of a MacBookAir8,1 nearly stood still (2027-01-01, docs/apple-t2.md). Google
+# switches that filter off for Apple's Magic Trackpad (05ac:030e) too. Nothing else is set: the keyboard has the same ids and reads the
+# same file, so device.internal would change its wake-ups. init has to write the file itself: its "copy" refuses every file of the
+# gbos volume (mounted umask=000: "Skipping insecure file"). TOUCHPAD_FLICK=0 removes it again, since /data keeps it.
+gbos_t2_trackpad_rc() {
+  gbos_t2_mac || return 0
+  for _tp in $(gbos_touchpads t2); do
+    _idc=/data/system/devices/idc/Vendor_${_tp%:*}_Product_${_tp#*:}.idc
+    if [ "${TOUCHPAD_FLICK:-1}" = 0 ]; then
+      IDCRC="$IDCRC
+    rm $_idc"
+      log "hook: T2 trackpad $_tp: no IDC (TOUCHPAD_FLICK=0)"
+      continue
+    fi
+    IDCRC="$IDCRC
+    write $_idc \"gestureProp.Drumroll_Suppression_Enable = 0\"
+    chown system system $_idc
+    chmod 0644 $_idc"
+    log "hook: T2 trackpad $_tp: IDC without the drumroll filter queued"
+  done
 }
 
 # Supported USB match-on-chip sensors: Goodix (27c6) and FocalTech (2808). USBDEVS is for regression tests.
@@ -1602,10 +1628,11 @@ fi
     chown system system /data/system/devices/idc/Vendor_045e_Product_0c9f.idc
     chmod 0644 /data/system/devices/idc/Vendor_045e_Product_0c9f.idc" && log "hook: Surface precision touchpad IDC queued"
     fi
-    [ -n "$IDCRC" ] && IDCRC="    mkdir /data/system 0775 system system
+  fi
+  gbos_t2_trackpad_rc
+  [ -z "$IDCRC" ] || IDCRC="    mkdir /data/system 0775 system system
     mkdir /data/system/devices 0775 system system
     mkdir /data/system/devices/idc 0775 system system$IDCRC"
-  fi
   # Google's power HAL (libperfmgr) writes the GPU interrupt's CPU affinity through /dev/power/irq-by-name/xe, a link that
   # vendor's set_power_symlinks makes only for the xe driver. On i915 every write failed (1,374 "Failed to write to node" in
   # boot-5's logcat, 2026-11-22) and the media-playback IRQ hint never applied. Point the same name at i915's interrupt; the IRQ
