@@ -19,7 +19,14 @@ for name in 'system_a vendor_a product_a system_ext_a system_dlkm_a vendor_dlkm_
 (root / 'lapis/parts.sha256').write_text(pins)
 
 for args in (['--standard'], ['--looper', '--data-size', '1']):
-    subprocess.run([str(program), '--build', *args, '--repo', str(root), '--work', str(work)], check=True)
+    # captured through a pipe, as the window runs it (on Windows a windowed program prints nowhere else)
+    run = subprocess.run([str(program), '--build', *args, '--repo', str(root), '--work', str(work)], stdout=subprocess.PIPE)
+    out = run.stdout.decode('utf-8', 'replace').replace('\r', '\n')
+    print('\n'.join(line for line in out.splitlines() if '% of' not in line), flush=True)
+    run.check_returncode()
+    assert 'GBOS_IMAGE=' in out, 'the window would not learn where the image is'
+    if (root / 'usb/secureboot/gbos86.cer').is_file():
+        assert 'Secure Boot:' in out, 'built without the Secure Boot files'
     image = max((work / 'dist').glob('*.img'), key=os.path.getmtime)
     if sys.platform == 'linux':
         with open(image, 'rb') as f:
