@@ -72,5 +72,29 @@ else
     bash -c "set -e; rm -rf /build/inputs/KernelSU; cp -a /dl/KernelSU /build/inputs/KernelSU; chown -R root:root /build/inputs/KernelSU"
 fi
 
+# --- 4. Out-of-tree Intel IPU7 + Vision CVS drivers (Lunar Lake / Panther Lake camera) ---
+IPU7_COMMIT=be28ac0f2c2e7885858b48d24867acdd01f6219a
+VISION_COMMIT=845d6f8bdf66ff1f455901da9de5e00a53a83dce
+if docker run --rm -v "$VOL":/build debian:trixie test -d /build/inputs/ipu7-drivers/drivers; then
+  say "ipu7-drivers: present in $VOL"
+else
+  say "ipu7-drivers: github.com/intel/ipu7-drivers ($IPU7_COMMIT)"
+  rm -rf "$DL/ipu7-drivers"
+  git clone https://github.com/intel/ipu7-drivers.git "$DL/ipu7-drivers"
+  git -C "$DL/ipu7-drivers" checkout "$IPU7_COMMIT"
+  docker run --rm -v "$VOL":/build -v "$DL":/dl:ro debian:trixie \
+    bash -c "set -e; mkdir -p /build/inputs; rm -rf /build/inputs/ipu7-drivers; cp -a /dl/ipu7-drivers /build/inputs/"
+fi
+if docker run --rm -v "$VOL":/build debian:trixie test -d /build/inputs/vision-drivers/drivers; then
+  say "vision-drivers: present in $VOL"
+else
+  say "vision-drivers: github.com/intel/vision-drivers ($VISION_COMMIT)"
+  rm -rf "$DL/vision-drivers"
+  git clone https://github.com/intel/vision-drivers.git "$DL/vision-drivers"
+  git -C "$DL/vision-drivers" checkout "$VISION_COMMIT"
+  docker run --rm -v "$VOL":/build -v "$DL":/dl:ro debian:trixie \
+    bash -c "set -e; mkdir -p /build/inputs; rm -rf /build/inputs/vision-drivers; cp -a /dl/vision-drivers /build/inputs/"
+fi
+
 say "done: $VOL now holds /build/src, /build/inputs/$CLANG_DIR and /build/inputs/KernelSU"
 echo "Next: kernel/kernelsu/apply.sh (in the build container), then kernel/isa_emu_patch/build.sh"

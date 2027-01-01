@@ -1,0 +1,97 @@
+--- a/drivers/media/i2c/ov02c10.c
++++ b/drivers/media/i2c/ov02c10.c
+@@ -22,6 +22,7 @@
+ #define OV02C10_CHIP_ID			0x5602
+ 
+ #define OV02C10_REG_STREAM_CONTROL	CCI_REG8(0x0100)
++#define OV02C10_REG_SOFTWARE_RESET	CCI_REG8(0x0103)
+ 
+ #define OV02C10_REG_HTS			CCI_REG16(0x380c)
+ 
+@@ -577,6 +578,21 @@
+ 	if (ret)
+ 		return ret;
+ 
++	/* Soft-reset before mode setup so CVS/USBIO platforms without discrete
++	 * INT3472 reset GPIO or switchable regulators always start from clean defaults.
++	 */
++	cci_write(ov02c10->regmap, OV02C10_REG_STREAM_CONTROL, 0, NULL);
++	ret = cci_write(ov02c10->regmap, OV02C10_REG_SOFTWARE_RESET, 1, NULL);
++	if (ret) {
++		usleep_range(2000, 3000);
++		ret = cci_write(ov02c10->regmap, OV02C10_REG_SOFTWARE_RESET, 1, NULL);
++		if (ret) {
++			dev_err(ov02c10->dev, "failed to soft-reset sensor: %d\n", ret);
++			goto out;
++		}
++	}
++	usleep_range(5000, 6000);
++
+ 	reg_sequence = mode->reg_sequence;
+ 	sequence_length = mode->sequence_length;
+ 	ret = regmap_multi_reg_write(ov02c10->regmap,
+@@ -599,6 +615,7 @@
+ 	if (ret)
+ 		goto out;
+ 
++	usleep_range(2000, 3000);
+ 	ret = cci_write(ov02c10->regmap, OV02C10_REG_STREAM_CONTROL, 1, NULL);
+ out:
+ 	if (ret)
+@@ -612,8 +629,20 @@
+ 				   u32 pad, u64 streams_mask)
+ {
+ 	struct ov02c10 *ov02c10 = to_ov02c10(sd);
++	int i, ret = -EIO;
+ 
+-	cci_write(ov02c10->regmap, OV02C10_REG_STREAM_CONTROL, 0, NULL);
++	for (i = 0; i < 3; i++) {
++		ret = cci_write(ov02c10->regmap, OV02C10_REG_STREAM_CONTROL, 0, NULL);
++		if (!ret)
++			break;
++		usleep_range(3000, 4000);
++	}
++	if (ret)
++		dev_warn(ov02c10->dev, "failed to stop stream: %d\n", ret);
++
++	usleep_range(35000, 38000);
++	cci_write(ov02c10->regmap, OV02C10_REG_SOFTWARE_RESET, 1, NULL);
++	usleep_range(2000, 3000);
+ 	pm_runtime_put(ov02c10->dev);
+ 
+ 	return 0;
+--- a/drivers/usb/misc/usbio.c
++++ b/drivers/usb/misc/usbio.c
+@@ -515,6 +515,24 @@
+ 	return usb_submit_urb(usbio->urb, GFP_KERNEL);
+ }
+ 
++static int usbio_reset_resume(struct usb_interface *intf)
++{
++	struct usbio_device *usbio = usb_get_intfdata(intf);
++	int ret;
++
++	ret = usb_submit_urb(usbio->urb, GFP_NOIO);
++	if (ret)
++		return ret;
++
++	mutex_lock(&usbio->ctrl_mutex);
++	ret = usbio_ctrl_msg(usbio, USBIO_PKTTYPE_CTRL, USBIO_CTRLCMD_HS, NULL, 0, NULL, 0);
++	mutex_unlock(&usbio->ctrl_mutex);
++	if (ret < 0)
++		dev_warn(usbio->dev, "Handshake on reset_resume failed: %d\n", ret);
++
++	return 0;
++}
++
+ static void usbio_disconnect(struct usb_interface *intf)
+ {
+ 	struct usbio_device *usbio = usb_get_intfdata(intf);
+@@ -687,6 +705,7 @@
+ 	.disconnect = usbio_disconnect,
+ 	.suspend = usbio_suspend,
+ 	.resume = usbio_resume,
++	.reset_resume = usbio_reset_resume,
+ 	.id_table = usbio_table,
+ 	.supports_autosuspend = 1,
+ };

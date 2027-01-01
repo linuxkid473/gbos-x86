@@ -1533,6 +1533,17 @@ fi
   # Software rendering or CPU_PERFORMANCE=1: kept at "performance" (optimize.sh re-applies it after powertool).
   if [ "${CPUPERF:-0}" = 1 ]; then CPURC="# gbos: CPU kept at performance (software rendering or CPU_PERFORMANCE=1), see optimize.sh"
   else CPURC="exec u:r:shell:s0 root root -- /system/bin/sh /postinstall/gbos/optimize.sh cpu balanced"; fi
+# Detect Intel IPU7 (Lunar Lake 8086:645d) or IPU7.5 (Panther Lake 8086:b05d) ISP PCI hardware.
+gbos_has_ipu7() {
+  for _p in ${SYSFS:-/sys}/bus/pci/devices/*; do
+    [ "$(cat "$_p/vendor" 2>/dev/null)" = 0x8086 ] || continue
+    case "$(cat "$_p/device" 2>/dev/null)" in
+      0x645d|0xb05d) return 0 ;;
+    esac
+  done
+  grep -qx 'XPS 13 9350' /sys/class/dmi/id/product_name 2>/dev/null
+}
+
   # The Surface sleep guard is a daemon and must not be restarted on other laptops. The Latitude camera bridge is opt-in.
   if grep -qi 'Surface' /sys/class/dmi/id/product_name 2>/dev/null; then
     SURFACESTART="start gbos_camera
@@ -1540,7 +1551,7 @@ fi
   elif grep -qx 'Latitude 7320 Detachable' /sys/class/dmi/id/product_name 2>/dev/null &&
        [ "${CAMERA_BRIDGE:-0}" = 1 ]; then
     SURFACESTART="start gbos_camera"
-  elif grep -qx 'XPS 13 9350' /sys/class/dmi/id/product_name 2>/dev/null &&
+  elif [ "${CAMERA_IPU7:-1}" != 0 ] && gbos_has_ipu7 &&
        [ -s "$G/ipu7hal/root.tgz" ] && [ -f "$G/ipu7hal/ipu7-camera-bridge.sh" ]; then
     SURFACESTART="start gbos_ipu7_camera"
   else
