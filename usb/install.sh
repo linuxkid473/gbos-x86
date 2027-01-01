@@ -876,8 +876,12 @@ done
 m1_finish
 say "Verification passed!"
 
+# An Intel Mac. Its firmware keeps its own startup list, which is left alone; gbOS86 starts through rEFInd there (docs/apple-t2.md).
+on_apple() { grep -qi '^apple' /sys/class/dmi/id/sys_vendor 2>/dev/null; }
 # Register Googlebook OS in motherboard UEFI NVRAM if efivarfs is supported
-if [ -d /sys/firmware/efi ]; then
+if on_apple; then
+  say "Apple Mac: no startup entry is made in its firmware. Start gbOS86 with rEFInd (docs/apple-t2.md)."
+elif [ -d /sys/firmware/efi ]; then
   mkdir -p /sys/firmware/efi/efivars 2>/dev/null || true
   modprobe -q efivarfs 2>/dev/null || true
   mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null || true
