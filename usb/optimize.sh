@@ -71,7 +71,12 @@ gbos_touchpad_defaults() {
 # --- end touchpad defaults ---
 # --- power save (tested by tools/test_power.sh) ---
 # Opt-in (POWER_SAVE=1 in gbos.cfg -> ro.gbos.power_save=1): sets PCIe ASPM policy to powersupersave and enables PCI/USB runtime PM
-# (power/control=auto), skipping ath11k_pci (hook.sh keeps it on). SYSFS= and KMSG= are only for tests.
+# (power/control=auto), skipping ath11k_pci (hook.sh keeps it on). For Intel LPSS I2C controllers (intel-lpss -> i2c_designware.*),
+# raise the child autosuspend delay from Linux's 1000 ms default to 15000 ms (15 s) before enabling PCI D3hot: a 1 s delay drops the
+# LPSS PCI parent into D3hot between normal typing/pointing pauses and can glitch asynchronous wake-up I2C-HID reports (setting bit 0 =
+# BTN_LEFT of HID Report 0x54 without piezo actuation on ELAN 04F3:31D1 haptic touchpads), whereas 15 s keeps LPSS in D0 during active
+# interaction and still power-gates LPSS_PGD0 (-0.20 W on Lunar Lake) when idle. If phantom clicks ever recur, skip intel-lpss here.
+# SYSFS= and KMSG= are only for tests.
 gbos_power_save() {
     [ "${POWER_SAVE_FORCE:-$(getprop ro.gbos.power_save 2>/dev/null)}" = 1 ] || return 0
     _sys=${SYSFS:-/sys}
@@ -84,12 +89,16 @@ gbos_power_save() {
             _aspm=powersave
         fi
     fi
-    _pci=0; _usb=0; _skip=0
+    _pci=0; _usb=0; _skip=0; _lpss=0
     for _d in "$_sys"/bus/pci/devices/*; do
         [ -w "$_d/power/control" ] || continue
         _drv=$(readlink "$_d/driver" 2>/dev/null)
         case "${_drv##*/}" in
             ath11k_pci) _skip=$((_skip + 1)); continue ;;
+            intel-lpss|i2c_designware_pci)
+                for _c in "$_d"/i2c_designware.*/power/autosuspend_delay_ms; do
+                    [ -w "$_c" ] && echo "${LPSS_AUTOSUSPEND_MS:-15000}" > "$_c" 2>/dev/null && _lpss=$((_lpss + 1))
+                done ;;
         esac
         echo auto > "$_d/power/control" 2>/dev/null && _pci=$((_pci + 1))
     done
@@ -97,7 +106,7 @@ gbos_power_save() {
         [ -w "$_d/power/control" ] || continue
         echo auto > "$_d/power/control" 2>/dev/null && _usb=$((_usb + 1))
     done
-    echo "gbos-power-save: aspm=$_aspm pci_auto=$_pci usb_auto=$_usb skipped=$_skip" > "${KMSG:-/dev/kmsg}" 2>/dev/null
+    echo "gbos-power-save: aspm=$_aspm pci_auto=$_pci usb_auto=$_usb lpss_delay_15s=$_lpss skipped=$_skip" > "${KMSG:-/dev/kmsg}" 2>/dev/null
 }
 # --- end power save ---
 if [ "$1" = touchpad ]; then
