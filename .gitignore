@@ -58,6 +58,7 @@ __pycache__/
 !/usb/firmware/intel/
 /usb/firmware/intel/*
 /usb/modules/
+/kernel/isa_emu_test/t2_s3_mod/*.ko
 /usb/firmware/iwlwifi-*
 !/usb/firmware/iwlwifi-9000-pu-b0-jf-b0-46.ucode
 

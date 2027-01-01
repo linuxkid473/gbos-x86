@@ -34,7 +34,8 @@ OVERRIDES = {
     # Intel Wi-Fi (the Latitude 5300 has a CNVi 9560, 8086:9df0).
     'CFG80211': 'm', 'MAC80211': 'm', 'WLAN_VENDOR_INTEL': 'y', 'IWLWIFI': 'm', 'IWLMVM': 'm',
     # Battery/AC: Google builds these as modules, which won't load on this kernel.
-    'ACPI_BATTERY': 'y', 'ACPI_AC': 'y',
+    # ACPI_SBS: Smart Battery System (ACPI0001/ACPI0002), how an Apple MacBookAir8,1 reports its battery.
+    'ACPI_BATTERY': 'y', 'ACPI_AC': 'y', 'ACPI_SBS': 'y',
     # Touchpad: the I2C controllers (8086:9de8/9de9) are LPSS PCI devices. Without this the touchpad
     # is only its PS/2 fallback (no scrolling or gestures).
     'MFD_INTEL_LPSS': 'y', 'MFD_INTEL_LPSS_PCI': 'y',
@@ -78,10 +79,16 @@ _m('MWIFIEX', 'MWIFIEX_PCIE', 'MWIFIEX_USB', 'MWIFIEX_SDIO')
 _m('IWLDVM', 'RTW88', 'RTW88_PCI', 'RTW88_8822BE', 'RTW88_8822CE', 'RTW88_8723DE', 'RTW88_8821CE',
    'RTW89', 'RTW89_PCI', 'RTW89_8852AE', 'RTW89_8852BE', 'RTW89_8852BTE', 'RTW89_8852CE', 'RTW89_8851BE', 'RTW89_8922AE',
    'MT76_CORE', 'MT7921E', 'MT7921U', 'MT7925E', 'MT7615E', 'MT76x2E',
-   'ATH10K', 'ATH10K_PCI', 'ATH11K', 'ATH11K_PCI', 'ATH12K', 'BRCMFMAC', 'BRCMFMAC_PCIE', 'BRCMFMAC_USB')
+   'ATH10K', 'ATH10K_PCI', 'ATH11K', 'ATH11K_PCI', 'ATH12K', 'BRCMFMAC')
+# BRCMFMAC_PCIE / BRCMFMAC_USB are Kconfig bools (not tristate), so they must be =y (not =m).
+_y('BRCMFMAC_PCIE', 'BRCMFMAC_USB')
 # Bluetooth (USB btusb covers Intel/Realtek/MediaTek/Qualcomm/Broadcom; Intel 8087:* on USB, newer on PCIe).
 _m('BT_INTEL', 'BT_RTL', 'BT_MTK', 'BT_QCA', 'BT_BCM', 'BT_INTEL_PCIE', 'BT_HCIBTUSB')
 _y('BT_HCIBTUSB_BCM', 'BT_HCIBTUSB_MTK', 'BT_HCIBTUSB_RTL', 'BT_HCIBTUSB_INTEL')
+# Apple T2 Macs (kernel/t2linux/apply.sh): BCE core/DMA, VHCI (keyboard, trackpad), audio, AVE (video encoder), Apple SMC (fan,
+# sensors, charge limit); the HID drivers of the keyboard and the trackpad.
+_m('T2BCE_CORE', 'T2BCE_DMA', 'T2BCE_VHCI', 'T2BCE_AUDIO', 'T2BCE_AVE', 'SENSORS_APPLESMC')
+_y('HID_APPLE', 'HID_MAGICMOUSE')
 # Graphics/brightness: i915 handles gen6..Raptor Lake; ACPI video + backlight class give brightness keys.
 _m('DRM_I915')
 _y('ACPI_VIDEO', 'BACKLIGHT_CLASS_DEVICE', 'DRM_I915_BACKLIGHT_HELPER')
@@ -228,7 +235,8 @@ REQUIRED = ['DRM_I915', 'TRIM_UNUSED_KSYMS', 'MODULE_SIG_PROTECT', 'ANDROID_BIND
             'MOUSE_PS2_ELANTECH', 'MOUSE_PS2_ELANTECH_SMBUS', 'MOUSE_ELAN_I2C_SMBUS',
             'SND_HDA_SCODEC_MAX98390_I2C', 'SURFACE_KBD',
             'INTEL_VSEC', 'INTEL_PMT_TELEMETRY', 'INTEL_PMC_CORE',
-            'UCSI_ACPI', 'INTEL_MEI_HDCP', 'X86_MSR', 'HID_ITHC']
+            'UCSI_ACPI', 'INTEL_MEI_HDCP', 'X86_MSR', 'HID_ITHC',
+            'T2BCE_CORE', 'T2BCE_VHCI', 'T2BCE_AUDIO', 'BRCMFMAC_PCIE', 'SENSORS_APPLESMC', 'ACPI_SBS']
 
 
 def parse(text):

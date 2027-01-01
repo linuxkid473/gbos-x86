@@ -1,0 +1,70 @@
+gbOS86: PCI: keep the Titan Ridge Thunderbolt controller of T2 Macs in D0 for S3
+
+On a MacBookAir8,1 every resume from S3 spends 7.7 s (34 of 34 logged cycles) in the noirq phase, where the PCI core brings the
+Thunderbolt controller back with its ACPI _PS0 methods.
+
+Based on "PCI: Keep Apple Titan Ridge Thunderbolt controller in D0 for suspend" by Simon Jürgensmeyer (GPL-2.0),
+https://github.com/t2linux/linux-t2-patches/pull/78, which found the cause on a MacBookPro16,1 with an ACPI method trace: the mailbox
+behind the CRMW method never answers after S3. Keeping the devices in D0 took that Mac's resume from 18.4 s to 1.5 s.
+
+Different here:
+ - The upstream port may have any PCI ID (this MacBook Air has 8086:1578, the MacBookPro16,1 8086:15ea). The built-in controller is
+   recognised by its place below a root port and its _PS0 method.
+ - One fixup on the NHI covers the NHI and both ports above it.
+ - The target state is checked as well. pm_suspend_via_firmware() stays true after S3, so a later runtime suspend would otherwise leave
+   the controller powered.
+
+--- a/drivers/pci/quirks.c
++++ b/drivers/pci/quirks.c
+@@ -3938,6 +3938,51 @@
+ DECLARE_PCI_FIXUP_SUSPEND_LATE(PCI_VENDOR_ID_INTEL,
+ 			       PCI_DEVICE_ID_INTEL_CACTUS_RIDGE_4C,
+ 			       quirk_apple_poweroff_thunderbolt);
++
++#define PCI_DEVICE_ID_INTEL_TITAN_RIDGE_4C_NHI	0x15eb
++
++/*
++ * Apple T2 Macs: Keep the Titan Ridge Thunderbolt controller in D0 for S3.
++ *
++ * The _PS0 methods of the controller's upstream port and of its native host
++ * interface (NHI) talk to the controller through a mailbox that does not answer
++ * after S3. They wait for it until they time out and ignore the result, which
++ * adds about 7 s to every resume. S3 cuts the controller's power and the
++ * firmware restores it whatever the kernel does, so putting it into D3 gains
++ * nothing: if it stays in D0, neither _PS3 nor _PS0 runs.
++ *
++ * A saved state keeps the PCI core from changing a device's power state. Do
++ * that for the NHI and the two ports above it. Runtime suspend calls the
++ * suspend fixups as well, and pm_suspend_via_firmware() stays true after S3, so
++ * the target state has to be checked too.
++ */
++static void quirk_apple_titan_ridge_s3(struct pci_dev *nhi)
++{
++	struct pci_dev *port = pci_upstream_bridge(nhi);
++	struct pci_dev *upstream = port ? pci_upstream_bridge(port) : NULL;
++	struct pci_dev *root = upstream ? pci_upstream_bridge(upstream) : NULL;
++	acpi_handle handle, ps0;
++
++	if (!x86_apple_machine)
++		return;
++	if (pm_suspend_target_state != PM_SUSPEND_MEM || !pm_suspend_via_firmware())
++		return;
++
++	/* An external device's controller is never right below a root port. */
++	if (!root || pci_pcie_type(root) != PCI_EXP_TYPE_ROOT_PORT)
++		return;
++	handle = ACPI_HANDLE(&upstream->dev);
++	if (!handle || ACPI_FAILURE(acpi_get_handle(handle, "_PS0", &ps0)))
++		return;
++
++	pci_info(nhi, "quirk: Thunderbolt controller stays in D0 for S3\n");
++	pci_save_state(nhi);
++	pci_save_state(port);
++	pci_save_state(upstream);
++}
++DECLARE_PCI_FIXUP_SUSPEND(PCI_VENDOR_ID_INTEL,
++			  PCI_DEVICE_ID_INTEL_TITAN_RIDGE_4C_NHI,
++			  quirk_apple_titan_ridge_s3);
+ #endif
+ 
+ /*
