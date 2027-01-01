@@ -6,7 +6,7 @@ Reference and user guide for **HDR10 (`SMPTE ST.2084` PQ / `BT.2100 HLG`)** disp
 
 ## 1. Requirements
 
-HDR10 output activates automatically when `HDR_DISPLAY=auto` (the default) and all four requirements are met:
+HDR10 output activates automatically when `HDR_DISPLAY=auto` is set in `gbos.cfg` (off by default) and all four requirements are met:
 
 1. **GPU & Driver**: Intel integrated or discrete graphics using the **`xe`** DRM driver with display version **>= 13** (Alder Lake-P, Meteor Lake, Lunar Lake Xe2, Arrow Lake, Battlemage, and newer).
    - Legacy `i915`-driven GPUs and software-rendered setups (`GPU_SW=1`) remain in standard SDR (`sRGB`) mode.
@@ -45,7 +45,7 @@ Laptop HDR panels handle that `BT.2020 + PQ` signal in one of two ways:
 
 ### Tier 1 — Automatic EDID + TCON Calibration (Default)
 
-With no extra files or settings (`HDR_DISPLAY=auto`, `HDR_GAMUT=auto`):
+With no extra files (`HDR_DISPLAY=auto`, `HDR_GAMUT=auto`):
 
 1. **Luminance (`display_port_0.xml`)**: `hook.sh` parses CTA Extended Tag `0x06` peak and frame-average luminance bytes (`nits = 50 * 2^(CV/32)`) from the connected eDP EDID to build `screenBrightnessMap` and `sdrHdrRatioMap`.
 2. **Gamut (`xe` Pipe CSC)**:

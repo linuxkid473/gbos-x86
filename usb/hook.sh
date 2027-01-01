@@ -798,7 +798,8 @@ gbos_gpu_enable() {
 }
 # Detect whether an active DRM connector on an xe-driven GPU advertises HDR10 (ST.2084) or HLG in its EDID
 # (handles both standard CTA-861 0x02 extension blocks and DisplayID 0x70 -> CTA 0x81 blocks, e.g. OLED eDP panels).
-# HDR_DISPLAY in gbos.cfg: auto (default), 1 (force persistent HDR), dynamic (on-demand SDR<->HDR), 0 (force SDR).
+# HDR_DISPLAY in gbos.cfg: 0 (default, SDR as before), auto (HDR when the EDID advertises it), 1 (force persistent HDR),
+# dynamic (on-demand SDR<->HDR). Opt-in: persistent HDR washes out SDR content on some panels and needs the xe patches in the kernel.
 gbos_edid_has_hdr() {
   [ -r "$1" ] || return 1
   od -An -v -tu1 "$1" 2>/dev/null | awk '
@@ -858,7 +859,7 @@ gbos_xe_connected_edids() { # [--edp-only]
 }
 gbos_gpu_has_hdr_display() {
   [ "${GPU_SW:-0}" = 1 ] && return 1
-  case "${HDR_DISPLAY:-auto}" in
+  case "${HDR_DISPLAY:-0}" in
     0|false) return 1;;
     1|true|dynamic)
       gbos_gpu_cards 2>/dev/null | awk '$2 == "xe" { found=1 } END { exit !found }'
@@ -2762,12 +2763,12 @@ GPU_HDR_DYNAMIC=0
 if gbos_gpu_has_hdr_display; then
   GPU_HDR=true
   [ "${HDR_DISPLAY:-auto}" = dynamic ] && GPU_HDR_DYNAMIC=1
-  command -v log >/dev/null 2>&1 && log "hook: HDR display detected on xe (mode=${HDR_DISPLAY:-auto}, enabling WCG + HDR + COLOR_PIPELINE properties)"
+  command -v log >/dev/null 2>&1 && log "hook: HDR display detected on xe (mode=$HDR_DISPLAY, enabling WCG + HDR + COLOR_PIPELINE properties)"
   gbos_hdr_displayconfig "${NEWROOT:-/new}" || true
   gbos_hdr_apply_gamut || true
 fi
 GPU_XE_NO_HDR=0
-if [ "${GPU_SW:-0}" != 1 ] && [ "$GPU_HDR" != true ] && gbos_gpu_cards 2>/dev/null | awk '$2 == "xe" { found=1 } END { exit !found }'; then
+if [ "${HDR_DISPLAY:-0}" != 0 ] && [ "${GPU_SW:-0}" != 1 ] && [ "$GPU_HDR" != true ] && gbos_gpu_cards 2>/dev/null | awk '$2 == "xe" { found=1 } END { exit !found }'; then
   GPU_XE_NO_HDR=1
 fi
 [ "$GPU_HDR" = true ] || [ "$GPU_XE_NO_HDR" = 1 ] && DROP="$DROP|^vendor.hwc.drm.enable_color_pipeline="

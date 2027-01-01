@@ -153,7 +153,10 @@ sr() { # name GPU_SW GPU_VK expected-count
 sr "AMD + SwiftShader (CPU renders)" 1 swiftshader 1
 sr "AMD + RADV (GPU renders)" 1 radv 0
 sr "Intel" 0 "" 0
-# HDR display EDID detection (xe + CTA-861 / DisplayID 0x81 HDR Static Metadata)
+# HDR display EDID detection (xe + CTA-861 / DisplayID 0x81 HDR Static Metadata). HDR is opt-in (HDR_DISPLAY in gbos.cfg).
+unset HDR_DISPLAY
+n=$((n+1)); if ! gbos_gpu_has_hdr_display; then echo "ok   HDR: unset HDR_DISPLAY stays SDR"; else echo "FAIL HDR: must be opt-in"; fails=$((fails+1)); fi
+HDR_DISPLAY=auto
 mk "card0:xe" "$INTEL"; SYSFS=$T/sys; GPU_SW=0
 dd if=/dev/zero of="$T/sys/class/drm/card0-eDP-1/edid" bs=256 count=1 2>/dev/null
 echo connected > "$T/sys/class/drm/card0-eDP-1/status"
