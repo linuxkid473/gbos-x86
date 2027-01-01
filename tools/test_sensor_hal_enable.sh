@@ -106,6 +106,16 @@ gbos_enable_latitude7320_sensors
 ! grep -Fq 'trogdor-subhal.so' "$T/root/vendor/etc/sensors/hals.conf"
 
 setup
+printf 'LENOVO\n' > "$T/sys/class/dmi/id/sys_vendor"
+printf '83JQ\n' > "$T/sys/class/dmi/id/product_name"
+. "$T/gbos/sensor_vendor_overlay.sh"
+gbos_prepare_sensor_vendor_overlay
+gbos_enable_latitude7320_sensors
+[ "$GBOS_SENSOR_HAL_SELECTED" = 1 ] && [ "$GBOS_SENSOR_ROTATION_POLICY_SELECTED" = 1 ]
+[ "$(grep -c '^mount -t overlay ' "$T/mounts")" = 1 ]
+[ -s "$T/root/vendor/etc/permissions/android.hardware.sensor.accelerometer.xml" ]
+
+setup
 SENSOR_HAL=0
 export SENSOR_HAL
 . "$T/gbos/sensor_vendor_overlay.sh"
