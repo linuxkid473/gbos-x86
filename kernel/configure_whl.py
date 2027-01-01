@@ -161,6 +161,10 @@ _m('DELL_LAPTOP', 'DELL_WMI', 'DELL_SMBIOS', 'DELL_WMI_DESCRIPTOR', 'THINKPAD_AC
 # /dev/cpu/N/msr for root tools (issue 120: firmware asserts BD PROCHOT and holds the CPU at 800 MHz; clearing bit 0 of MSR 0x1FC
 # needs MSR access from userspace). Built in: msr.ko has no device table, so modalias coldplug would never load it.
 _y('X86_MSR')
+# Goodix I2C touchscreens (ACPI GDIX1001/1002: Chuwi MiniBook X, issue 220) and UFS storage on PCI (Intel N-series laptops with
+# UFS instead of NVMe or eMMC, issue 191). UFS is built in: the installed system boots from it.
+_m('TOUCHSCREEN_GOODIX')
+_y('SCSI_UFSHCD', 'SCSI_UFSHCD_PCI')
 # ChromeOS platforms & EC keyboard backlight (Chromebooks with UEFI, e.g. ASUS C436 / hatch).
 # CHROME_PLATFORMS is a boolean menuconfig symbol, so it must be =y (setting =m caused olddefconfig to drop it).
 _y('CHROME_PLATFORMS')

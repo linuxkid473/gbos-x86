@@ -45,6 +45,10 @@ Google's zip, so the 19 GB disk image inside is never unpacked. Allow 30 to 60 m
 tried (see [Tested laptops](#tested-laptops)); if you try another, please post its `gbos/logs/boot-N/hwdetect.txt` in an issue.
 Fedora/RHEL with SELinux enforcing: the scripts add `:z` to the docker bind mounts of this repo's own folders automatically; don't disable SELinux.
 
+**Already have Google's recovery image?** Save it as `lapis/recovery.zip` (it must be the build named in `lapis/BUILD`) and
+`build.sh` does not download it again. With `KEEP_ZIP=1 ./build.sh` the file is also kept after extraction. The extracted
+partitions in `lapis/parts` are reused by later builds, so a second image for another machine downloads nothing.
+
 ## Status
 
 | Works | Notes |
@@ -379,6 +383,10 @@ Creates a full portable install directly inside the flash drive image, matching 
 > - **16 GB stick**: `--data-size 6`
 > - **32 GB stick**: `--data-size 20`
 > - **64 GB+ stick**: `--data-size 64` (default)
+
+**Stick no longer boots after being plugged into Windows** (`FATAL: no GBOS (USB) or GBOSSYS (NVMe) volume`, and Linux
+sees the stick with no partitions): Windows can "repair" the partition table of an image that is smaller than the stick
+(issue 144). Write the image to the stick again, and do not let Windows repair or initialize it.
 
 ### Install to the internal disk (NVMe, eMMC or SATA)
 Boot the stick and select option 2 ("Install or update gbOS86 on this laptop's internal SSD"), or set `MODE=install` in `gbos/gbos.cfg`.

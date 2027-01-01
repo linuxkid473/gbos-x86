@@ -137,9 +137,18 @@ for m in btusb btintel btrtl; do
   [ -n "\$f" ] && cp "\$f" /host/usb/kmod/\$m.ko
 done
 [ -f /build/out/v4l2loopback.ko ] && cp /build/out/v4l2loopback.ko /host/usb/kmod/v4l2loopback.ko
+# What an external module needs to match this kernel (issue 194): publish it next to the module tarball.
+meta=/host/build/kernel-meta
+rm -rf \$meta && mkdir -p \$meta
+cp /build/out/Module.symvers /build/out/.config /build/out/include/config/kernel.release \$meta/
+{ echo "gbos-x86 commit: $(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+  grep '^KSRC_COMMIT=' /host/kernel/fetch_kernel_sources.sh
+  $C/bin/clang-22 --version | head -1
+  sha256sum /host/usb/out/BOOTX64.EFI /build/out/Module.symvers | sed 's| /.*/| |'; } > \$meta/build-info.txt
 # the files were written by root in the container: give them back to the user
-chown -R $(id -u):$(id -g) /host/usb/modules /host/usb/kmod /host/usb/out/BOOTX64.EFI
+chown -R $(id -u):$(id -g) /host/usb/modules /host/usb/kmod /host/usb/out/BOOTX64.EFI /host/build/kernel-meta
 EOF
+echo "for module builders: build/kernel-meta/ (Module.symvers, .config, build-info.txt): attach it to the modules release"
 echo "kernel: usb/out/BOOTX64.EFI ($(wc -c < "$ROOT/usb/out/BOOTX64.EFI" | tr -d " ") bytes)"
 echo "modules: $(find "$ROOT/usb/modules" -name '*.ko' | wc -l) in usb/modules/"
 echo

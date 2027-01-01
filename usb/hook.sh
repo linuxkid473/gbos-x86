@@ -485,6 +485,42 @@ gbos_ignore_input_devices() {
 }
 gbos_ignore_input_devices
 
+# --- driverless NVIDIA GPU (tested by tools/test_nvidia_sleep.sh) ---
+# gbOS86 has no NVIDIA driver, so a hybrid laptop's dGPU stays powered in D0: a Legion 5 Pro idled at ~38 W instead of ~19 W
+# (issue 178). For an NVIDIA display device with no driver: unbind its HDMI audio function (its outputs cannot be driven anyway)
+# and enable runtime PM on both functions and the port above. NVIDIA_SLEEP in gbos.cfg: auto (default, laptops only), 1, 0.
+# SYSFS= and DEVSND= are only for tests.
+gbos_nvidia_sleep() {
+  _nv_sys=${SYSFS:-/sys}; _nv_snd=${DEVSND:-/dev/snd}
+  case "${NVIDIA_SLEEP:-auto}" in
+    0) return 0 ;;
+    1) ;;
+    *) case "$(cat "$_nv_sys/class/dmi/id/chassis_type" 2>/dev/null)" in 8|9|10|14|31|32) ;; *) return 0 ;; esac ;;
+  esac
+  for _nv_g in "$_nv_sys"/bus/pci/devices/*; do
+    [ "$(cat "$_nv_g/vendor" 2>/dev/null)" = 0x10de ] || continue
+    case "$(cat "$_nv_g/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+    [ -e "$_nv_g/driver" ] && continue
+    for _nv_f in "${_nv_g%.*}".*; do
+      case "$(cat "$_nv_f/class" 2>/dev/null)" in
+        0x04*)
+          for _nv_c in "$_nv_f"/sound/card*; do
+            [ -e "$_nv_c" ] && [ -e "$_nv_f/driver" ] || continue
+            _nv_n=${_nv_c##*card}
+            echo "${_nv_f##*/}" > "$_nv_f/driver/unbind" 2>/dev/null \
+              && rm -f "$_nv_snd/controlC$_nv_n" "$_nv_snd/pcmC${_nv_n}D"* "$_nv_snd/hwC${_nv_n}D"*
+          done ;;
+      esac
+      [ -w "$_nv_f/power/control" ] && echo auto > "$_nv_f/power/control"
+    done
+    _nv_up=$(readlink -f "$_nv_g" 2>/dev/null); _nv_up=${_nv_up%/*}
+    [ -w "$_nv_up/power/control" ] && echo auto > "$_nv_up/power/control"
+    log "hook: NVIDIA GPU ${_nv_g##*/} has no driver: runtime power saving on (NVIDIA_SLEEP=0 to leave it)"
+  done
+}
+# --- end driverless NVIDIA GPU ---
+gbos_nvidia_sleep
+
 gbos_sensor_ueventd
 
 # Google's vendor modules are built for Google's kernel and cannot be loaded by the gbOS86 kernel.
@@ -2814,9 +2850,20 @@ case "${DISPLAY_EXTERNAL:-}" in
   *) log "hook: DISPLAY_EXTERNAL='$DISPLAY_EXTERNAL' ignored (1 or 0)" ;;
 esac
 [ -n "$HWC_EXTERNAL" ] && log "hook: vendor.hwc.drm.enable_external_displays=$HWC_EXTERNAL (DISPLAY_EXTERNAL)"
+# PANEL_ROTATION=90|180|270: a built-in panel mounted sideways or upside down (Chuwi MiniBook X, 1200x1920 DSI, issue 220).
+PANEL_ORIENT=
+case "${PANEL_ROTATION:-}" in
+  ''|0) ;;
+  90|180|270) PANEL_ORIENT=ORIENTATION_$PANEL_ROTATION
+    DROP="$DROP|^ro.surface_flinger.primary_display_orientation=|^debug.sf.ignore_hwc_physical_display_orientation="
+    log "hook: panel rotated $PANEL_ROTATION degrees (PANEL_ROTATION)" ;;
+  *) log "hook: PANEL_ROTATION='$PANEL_ROTATION' ignored (90, 180 or 270)" ;;
+esac
 { grep -v -E "$DROP" /new/vendor/build.prop
   [ -n "$HWC_PRIMARY" ] && echo "vendor.hwc.drm.internal_display_names=$HWC_PRIMARY"
   [ -n "$HWC_EXTERNAL" ] && echo "vendor.hwc.drm.enable_external_displays=$HWC_EXTERNAL"
+  [ -n "$PANEL_ORIENT" ] && echo "ro.surface_flinger.primary_display_orientation=$PANEL_ORIENT"
+  [ -n "$PANEL_ORIENT" ] && echo "debug.sf.ignore_hwc_physical_display_orientation=true"
   echo "ro.surface_flinger.has_wide_color_display=${GPU_HDR:-false}"
   echo "ro.surface_flinger.has_HDR_display=${GPU_HDR:-false}"
   if [ "${GPU_SW:-0}" != 1 ]; then

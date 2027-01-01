@@ -221,7 +221,7 @@ SWR=gbos86-swr-r1.tar.xz;                                  SWR_SHA=7faaa84e34535
 REL_RADV=https://github.com/linuxkid473/gbos-x86/releases/download/v41
 RADV=gbos86-radv-r1.tar.xz;                                RADV_SHA=
 # The Google build comes from lapis/BUILD (one place to change when moving to a new build: see porting.md)
-. lapis/BUILD; GOOGLE=$URL
+. lapis/BUILD; GOOGLE=$(printf %s "$URL" | tr -d '\r')
 PARTS="system_a vendor_a product_a system_ext_a system_dlkm_a vendor_dlkm_a"
 
 say() { printf '\n== %s\n' "$*"; }
@@ -328,7 +328,7 @@ else echo "Latitude 7320 cameras: off (GBOS_IPU6_CAMERA_BRIDGE=0)."; fi
 
 FREE_KB=$(df -k . | awk 'NR==2{print $4}'); [ "$FREE_KB" -gt 36000000 ] || printf '\nWARNING: only %d GB free here; about 35 GB are needed.\n' $((FREE_KB / 1000000))
 [ $DRY = 1 ] && { echo "(dry run: nothing changed)"; exit 0; }
-if [ -n "$NEED" ] && [ $YES = 0 ]; then printf '\nContinue? [y/N] '; read -r a; case $a in y|Y|yes) ;; *) exit 1;; esac; fi
+if [ -n "$NEED" ] && [ $YES = 0 ]; then printf '\nContinue? [y/N] '; read -r a; case $a in y|Y|yes) ;; *) echo 'Stopped, nothing changed (answer y to continue, or pass -y).'; exit 1;; esac; fi
 
 if ! have_parts; then
   say "1/4 Google's OS image"
