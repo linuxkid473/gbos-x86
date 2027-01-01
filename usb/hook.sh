@@ -1941,12 +1941,13 @@ gbos_touchpads() {
   }' ${INPUTS:-/proc/bus/input/devices} 2>/dev/null | sort -u
 }
 
-# Supported USB match-on-chip sensors: Goodix (27c6) and FocalTech (2808). USBDEVS is for regression tests.
+# Supported USB fingerprint sensors: Goodix MOC (27c6), FocalTech (2808) and Validity/Synaptics 9x (138a:0090, 138a:0097,
+# 138a:009d, 06cb:009a). USBDEVS is for regression tests.
 gbos_goodix_fp() {
   for d in ${USBDEVS:-/sys/bus/usb/devices}/*; do
     _id=$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)
     case "$_id" in
-      27c6:6384|27c6:633c|27c6:6f94|2808:a99a|2808:6553) echo "$_id"; return ;;
+      27c6:6384|27c6:633c|27c6:6f94|2808:a99a|2808:6553|138a:0090|138a:0097|138a:009d|06cb:009a) echo "$_id"; return ;;
     esac
   done
 }
@@ -2204,7 +2205,21 @@ gbos_has_ipu7() {
         fi
         [ "${FINGERPRINT_REPLACE_FOREIGN:-0}" = 1 ] && FPARGS="$FPARGS --replace-foreign"
         FPLOG=$(gbos_system_log fingerprint.txt)
-        FPRC="# Experimental Goodix MOC HAL for the exact USB sensor $FPDEV.
+        case "$FPDEV" in
+          138a:*|06cb:*)
+            # Validity 9x derives its pre-TLS key from DMI product_name + product_serial; product_serial is
+            # mode 0400 root:root, so pass both to gbos_fp (uid system) via a root/system-only file in /dev.
+            _fp_dmi_dir=${GBOS_DMI:-/sys/class/dmi/id}
+            _fp_prod=$(cat "$_fp_dmi_dir/product_name" 2>/dev/null || true)
+            _fp_ser=$(cat "$_fp_dmi_dir/product_serial" 2>/dev/null || true)
+            if [ -n "$_fp_prod" ] && [ -n "$_fp_ser" ]; then
+              printf '%s\n%s\n' "$_fp_prod" "$_fp_ser" > "${GBOS_DEV:-/dev}/gbos-fp-dmi" 2>/dev/null &&
+                chown 1000:1000 "${GBOS_DEV:-/dev}/gbos-fp-dmi" 2>/dev/null &&
+                chmod 0400 "${GBOS_DEV:-/dev}/gbos-fp-dmi" 2>/dev/null || true
+            fi
+            ;;
+        esac
+        FPRC="# Experimental USB MOC fingerprint HAL for $FPDEV.
 service gbos_fp /postinstall/gbos/gbos_fp$FPARGS --log $FPLOG
     class hal
     user system
@@ -2232,7 +2247,7 @@ on property:sys.boot_completed=1
         fi
         log "hook: fingerprint: starting gbos_fp HAL for $FPDEV${FPARGS:+ ($FPARGS)}"
       else
-        log "hook: fingerprint: supported Goodix MOC sensor not present; CrosFP left as-is"
+        log "hook: fingerprint: no supported USB sensor; CrosFP left as-is"
       fi
     else
       log "hook: fingerprint: gbos_fp binary missing; CrosFP left as-is"
