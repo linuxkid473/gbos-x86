@@ -86,6 +86,7 @@ _m('IWLDVM', 'RTW88', 'RTW88_PCI', 'RTW88_8822BE', 'RTW88_8822CE', 'RTW88_8723DE
 # BRCMFMAC_PCIE is a Kconfig bool: =m leaves it off. BRCMFMAC_USB (a bool too) stays off: the driver waits without a limit for a helper module
 # (brcmfmac-wcc, -cyw or -bca) that usb/hwdetect.sh loads only for a PCIe card, and unplugging the device then blocks its USB hub.
 _y('BRCMFMAC_PCIE')
+_n('BRCMFMAC_USB')
 # Bluetooth (USB btusb covers Intel/Realtek/MediaTek/Qualcomm/Broadcom; Intel 8087:* on USB, newer on PCIe).
 _m('BT_INTEL', 'BT_RTL', 'BT_MTK', 'BT_QCA', 'BT_BCM', 'BT_INTEL_PCIE', 'BT_HCIBTUSB')
 _y('BT_HCIBTUSB_BCM', 'BT_HCIBTUSB_MTK', 'BT_HCIBTUSB_RTL', 'BT_HCIBTUSB_INTEL')

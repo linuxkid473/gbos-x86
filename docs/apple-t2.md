@@ -180,12 +180,12 @@ lid, the Mac has reset itself.
 | `usb/hook.sh`, `usb/sleepdiag.sh` | sleep, on T2 Macs only; the sleep test, on any laptop |
 | `usb/hook.sh` | the trackpad. While the camera runs, the T2 hands its reports over two or three at a time. Android takes that for a jump to another finger and dropped most of the movement. A settings file (IDC) switches that filter off, for a T2 Mac's own trackpad only |
 | `usb/audio/` | the names of Apple's speaker and microphone jacks |
-| `usb/install.sh` | no `efibootmgr` on a Mac, and a closing text that names rEFInd and the Option key |
+| `usb/install.sh` | no `efibootmgr` on a Mac, and a closing text that fits one |
 
 Three of the patches reach every laptop: `7001-*` makes the Intel graphics driver ignore a startup picture that is larger than the screen (on
 this Mac the firmware's picture is 2880×1800 and the screen 2560×1600), `4001-*` lets a HID device describe a report field of up to 16384 bits
 (before: 256), and `9102-*` reads the wake registers after every S3 sleep and logs a line. `BRCMFMAC_USB` stays off although it has the same
 mistake as `BRCMFMAC_PCIE` had: for a USB device nothing loads the helper module that the driver waits for.
 
-Tests without a Mac: `tools/test_t2_hwdetect.sh`, `test_t2_sleep.sh`, `test_sleepdiag.sh`, `test_touchpad_idc.sh`, `test_install_nvram.sh`,
+Tests without a Mac: `tools/test_t2_kernel.sh`, `test_t2_hwdetect.sh`, `test_t2_sleep.sh`, `test_sleepdiag.sh`, `test_touchpad_idc.sh`, `test_install_nvram.sh`,
 `test_audio_config.sh`, `test_wait_devices.sh`.

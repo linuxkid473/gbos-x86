@@ -970,8 +970,8 @@ say ""
 say "=============================================================="
 if on_apple; then
   say " gbOS86 is successfully installed on $TD!"
-  say " On a Mac it starts through rEFInd: see docs/apple-t2.md for the last step,"
-  say " then hold Option at power-on and choose EFI Boot."
+  [ "$INSTALL_MODE" = dualboot ] && say " First, in macOS, put rEFInd on this disk (docs/apple-t2.md, step 6)."
+  say " To start gbOS86, hold Option at power-on and choose EFI Boot."
 elif [ "$INSTALL_MODE" = dualboot ]; then
   say " gbOS86 is successfully installed on $TD alongside existing OS!"
   say " You can now boot 'Googlebook OS (gbOS86)' from GRUB or UEFI (F12)."
@@ -983,7 +983,8 @@ say "=============================================================="
 log "install: complete"; sync
 say ""
 say "What would you like to do next?"
-say "  1) Reboot into gbOS86 now [Default in 30 seconds]"
+_into=" into gbOS86"; on_apple && _into=   # not promised on a Mac: next to macOS, it starts macOS
+say "  1) Reboot$_into now [Default in 30 seconds]"
 say "  2) Power off system"
 say ""
 # Flush any stale keystrokes (e.g. Enter pressed in previous confirmation)
@@ -1000,7 +1001,7 @@ case "$REPLY" in
     fat_off poweroff
     ;;
   *)
-    say "Rebooting into gbOS86..."
+    say "Rebooting$_into..."
     sync; sleep 2
     fat_off reboot
     ;;

@@ -23,11 +23,14 @@ AUDIO_C = os.path.join(BASE, "audio.c")
 PCM_C = os.path.join(BASE, "pcm.c")
 
 
-def patch_file(path, marker, replacements):
+def patch_file(path, marker, replacements, older=None):
     s = open(path).read()
     if marker in s:
         print(f"t2audio-pcm: already patched {os.path.basename(path)}")
         return
+    if older and older in s:
+        sys.exit(f"t2audio-pcm: {path} was patched by an older version of this script and would keep its code. "
+                 "Start from fresh sources: docker volume rm gbos-ksrc, then kernel/fetch_kernel_sources.sh")
     for name, old, new in replacements:
         assert old in s, f"t2audio-pcm: anchor '{name}' not found in {path}"
         s = s.replace(old, new, 1)
@@ -510,7 +513,7 @@ static void t2audio_sw_work(struct work_struct *work)
 }
 """
 
-patch_file(PCM_C, "t2audio_sw_pump_locked", [
+patch_file(PCM_C, "only one with a PCM device has a timer", [
     ("includes",
      "#include <linux/mm.h>\n",
      "#include <linux/mm.h>\n#include <linux/bitops.h>\n#include <linux/limits.h>\n#include <linux/vmalloc.h>\n#include <sound/pcm_params.h>\n"),
@@ -920,4 +923,4 @@ static int t2audio_pcm_start_sync"""),
         if (!substream->runtime->no_period_wakeup)
             snd_pcm_period_elapsed_under_stream_lock(substream);
     }"""),
-])
+], older="t2audio_sw_pump_locked")
