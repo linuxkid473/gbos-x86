@@ -180,29 +180,39 @@ boot >/dev/null; boot >/dev/null
 check "own files: a rollback restores the rest around them" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$So\" ]"
 install_set "$B1"; rm "$G/system.manifest"; add_files; inbox "$B2"; boot >/dev/null; android_ok
 check "own files: kept without a system.manifest too (installed from a stick), and after the commit" "[ ! -f '$G/update/state' ] && [ ! -e '$G/update.prev' ] && [ -f '$G/system.manifest' ] && own_ok && stray_gone"
-# a --tree with such files (an owner's stick): the builder leaves them out, every other file goes in
+# a --tree with such files (an owner's stick): the builder leaves them out, every other file goes in; also with a source from before the rule
 cp -r "$T/t1" "$T/tw"; (G=$T/tw; add_files)
-Bf=$(build owner "$T/s2" "$T/tw" 205) || bad "build owner"
-check "own files: the builder leaves them out of a set" "! grep -qi -e 'apple,example' -e ' ipu7hal/root.tgz\$' '$Bf/manifest' && (for _f in $STRAY; do grep -q \" \$_f\\\$\" '$Bf/manifest' || exit 1; done)"
+cp -r "$T/s2" "$T/older"; sed -i '/^SU_OWN=/d' "$T/older/usb/sysupdate.sh"
+for _s in s2 older; do
+  Bf=$(build owner-$_s "$T/$_s" "$T/tw" 205) || bad "build owner-$_s"
+  check "own files: the builder leaves them out of a set (source: $_s)" "! grep -qi -e 'apple,example' -e ' ipu7hal/root.tgz\$' '$Bf/manifest' && (for _f in $STRAY; do grep -q \" \$_f\\\$\" '$Bf/manifest' || exit 1; done)"
+done
 # the version before this rule (its SU_OWN matches nothing here)
 mk_src "$T/so" 16000001 v1; sed -i "s/^SU_OWN=.*/SU_OWN='^-'/" "$T/so/usb/sysupdate.sh"
 Bw=$(build own "$T/so" "$T/tw" 206) || bad "build own"
 install_set "$B1"; add_files; echo mine > "$G/ipu7hal/root.tgz"; inbox "$Bw"; boot >/dev/null
-check "own files: a set that brings a file of that name replaces it" "[ \"\$(cat '$G/ipu7hal/root.tgz')\" = 'added ipu7hal/root.tgz' ] && [ \"\$(cat '$G/update.prev/ipu7hal/root.tgz')\" = mine ]"
+check "own files: a set that brings a file of that name replaces it, also after the commit" "[ \"\$(cat '$G/update.prev/ipu7hal/root.tgz')\" = mine ] && android_ok && [ ! -f '$G/update/state' ] && [ \"\$(cat '$G/ipu7hal/root.tgz')\" = 'added ipu7hal/root.tgz' ]"
 # the update that brings the rule: the version before it makes the plan and moves the files away, the new one puts them back
 Bo=$(build before "$T/so" "$T/t1" 90) || bad "build before"
 B2f=$(build v2full "$T/s2" "$T/t1" 200) || bad "build v2full"
 install_set "$Bo"; add_files; inbox "$B2f"
 check "own files: a version before the rule moves them to update.prev" "[ \$(boot) = 0 ] && [ \"\$(st phase)\" = trying ] && ! own_ok >/dev/null && [ -f '$G/update.prev/ipu7hal/root.tgz' ] && cmp -s '$ROOT/usb/sysupdate.sh' '$G/sysupdate.sh'"
-"$BB" sh "$G/sysupdate.sh" boot-ok "$G" >/dev/null 2>&1
+# (/data can be full, so boot-ok must do without a temporary folder: the path of this TMPDIR has no room for one more name)
+_l=$T; while [ ${#_l} -lt 3880 ]; do _l=$_l/$(printf '%0199d' 0); done; _l=$_l/$(printf "%0$((4084 - ${#_l}))d" 0); mkdir -p "$_l"
+(TMPDIR=$_l; "$BB" sh "$G/sysupdate.sh" boot-ok "$G" >/dev/null 2>&1)
 check "own files: the new version puts them back once Android has started" "[ ! -f '$G/update/state' ] && [ ! -e '$G/update.prev' ] && own_ok && stray_gone"
 # ... also when the laptop is switched off in the minute before boot-ok commits: the older version's engine then commits at the next start
-install_set "$Bo"; add_files; inbox "$B2f"; boot >/dev/null
+put_back() {
+  install_set "$Bo"; add_files; So=$(snap); inbox "$B2f"; boot >/dev/null
+  env -u SYSUPDATE_TEST "$BB" sh "$G/sysupdate.sh" boot-ok "$G" >/dev/null 2>&1 & _bo=$!
+  for _i in 1 2 3 4 5; do own_ok >/dev/null && break; sleep 1; done
+  kill -9 $_bo; wait $_bo 2>/dev/null
+}
+put_back
 echo '14,6193,121590821,-,caller=T1;init: processing action (sys.boot_completed=1) from (/system/etc/init/hw/init.rc:1245)' > "$G/logs/boot-$((BOOTN - 1))/kmsg.log"
-env -u SYSUPDATE_TEST "$BB" sh "$G/sysupdate.sh" boot-ok "$G" >/dev/null 2>&1 & _bo=$!
-for _i in 1 2 3 4 5; do own_ok >/dev/null && break; sleep 1; done
-kill -9 $_bo; wait $_bo 2>/dev/null
 check "own files: ... and before the older engine commits at the next start" "[ -f '$G/update/state' ] && [ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ ! -e '$G/update.prev' ] && own_ok"
+put_back; touch "$G/update/rollback-request"
+check "own files: ... and a rollback after that restores the old system with them" "[ -f '$G/update/state' ] && [ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$So\" ]"
 
 # --- refusals: nothing changes, the bundle goes to update.rejected
 refused() { # NAME BUNDLE: installs v1, puts BUNDLE in the inbox, one boot

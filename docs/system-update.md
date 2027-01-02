@@ -65,7 +65,8 @@ stay. They may not be redistributed, so no set can bring them back:
 | `ipu7hal/root.tgz` | the webcam pack for laptops with Intel IPU7 ([ipu7-webcam.md](./ipu7-webcam.md)) |
 
 * An update leaves them where they are, and so does a rollback. Only a set that brings a file of the same name replaces it.
-* The app's check does not count them as changes. `sysupdate.sh audit` lists them as `own`.
+* The app's check does not count them as changes. `sysupdate.sh audit` lists them as `own`. Only a list made from your own stick
+  (`make_system_update.sh manifest`) names them, and then a later change to them counts.
 * The update that first brings this rule is still made by the version installed before, which moves them away. The new version puts
   them back once Android has started, so Wi-Fi or the webcam is missing until the next restart.
 * The stick's menu 1 replaces these folders as a whole. Keep the files on the stick too.
@@ -241,8 +242,8 @@ The app's default update source is the project's main repository (`REPO` in `too
 * **One restart.** After **Restart now** the update is installed during the start and confirmed about a minute after Android has
   started (`boot-ok`, below); meanwhile the app says **Finishing the update ...** and looks again every 15 s.
 * **The modification check.** The app asks the root service for `sysupdate.sh audit`: every file of the installed set against
-  `gbos/system.manifest` (changed, missing, and files added to the set's folders; `gbos.cfg`, logs and [files of your
-  own](#files-of-your-own) never count; files over 64 MiB, i.e. `super.img`, by size unless you tap **Full check**).
+  `gbos/system.manifest` (changed, missing, and files added to the set's folders; `gbos.cfg`, logs and added [files of
+  your own](#files-of-your-own) never count; files over 64 MiB, i.e. `super.img`, by size unless you tap **Full check**).
   It also looks at the set's commit: `-dirty` means it was built from changed
   sources, and a clean commit is looked up on GitHub (`api.github.com/repos/OWNER/NAME/commits/<sha>`) to tell the project's published
   sources from a local or forked build. **Unless the system is exactly a published set**, the app shows an orange warning and asks

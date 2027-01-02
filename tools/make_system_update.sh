@@ -112,8 +112,9 @@ compose() {
       | grep -v -e '/\.DS_Store$' -e '/desktop\.ini$' | sort -u | while read -r _p; do printf '%s\t%s\n' "$_p" "$(src_of "$_p")"; done >> "$T/list"
   done
   sort -t "$(printf '\t')" -k1,1 -u "$T/list" -o "$T/list"
-  # a bundle never holds the files only their owner may have (sysupdate.sh SU_OWN); --tree can be an owner's stick
-  _own=; [ "$MODE" = tree ] || _own=$(sed -n "s/^SU_OWN='\(.*\)'\$/\1/p" "$SRC/sysupdate.sh" 2>/dev/null) || :
+  # a bundle never holds the files in sysupdate.sh's SU_OWN, only their owner may have them (--tree can be an owner's stick). A source
+  # from before that list: the list of this checkout
+  _own=; [ "$MODE" = tree ] || _own=$(sed -n "s/^SU_OWN='\(.*\)'\$/\1/p" "$SRC/sysupdate.sh" "$ROOT/usb/sysupdate.sh" 2>/dev/null | head -n 1)
   _left=; [ -z "$_own" ] || _left=$(awk -F '\t' -v OWN="$_own" 'tolower($1) ~ OWN { printf " %s", $1 }' "$T/list")
   if [ -n "$_left" ]; then
     echo "note: left out, only their owner may have them:$_left" >&2

@@ -1148,7 +1148,7 @@ cmd_boot_ok() {
   su_gbos "${1:-}"
   [ -f "$U/state" ] || exit 0
   _s=$(su_st set); [ -n "$_s" ] || exit 0
-  su_tmp; su_own_back   # before the wait: switched off during it, the next start commits with the older version's engine, which deletes them
+  su_own_back   # before the wait: switched off during it, the next start commits with the older version's engine, which deletes them
   [ -n "$SU_TEST" ] || sleep 60
   [ -n "$SU_TEST" ] || [ "$(getprop sys.boot_completed 2>/dev/null)" = 1 ] || exit 0
   su_rw_check "$G"

@@ -1911,6 +1911,6 @@ SHA-NI, 256-bit VAES/VPCLMULQDQ, AVX-IFMA and AVX-512; the lapis binaries use th
 - 2027-01-02 **System updates keep the files that an owner had to add (host tests only; NOT on a laptop).** An update from the app deleted everything in the set's folders that the set does not name. That also hit files that no set can carry, because they may not be redistributed: an Apple laptop's Wi-Fi firmware from macOS (`firmware/brcm/*apple,*`) and the IPU7 webcam pack (`ipu7hal/root.tgz`).
   - *Now:* `SU_OWN` in `usb/sysupdate.sh` names these two. `su_make_plan` leaves them alone and `audit` reports them as `own`, no longer as a modification. All other added files are deleted as before, so an update still leaves a known system.
   - *The update that brings this* is still made by the older `sysupdate.sh`, which moves them to `update.prev`. The new one puts them back at `boot_completed` (`su_own_back`), before the commit deletes that folder. Wi-Fi or the webcam is missing in that one start.
-  - *Never in a set:* `tools/make_system_update.sh build` leaves these files out, also when `--tree` is an owner's stick.
-  - *Limits:* the stick's menu 1 replaces the folders as a whole, as before. The app is unchanged: its warning on a modified system still says that added files are deleted.
-  - *Tests:* `tools/test_system_update.sh` has 11 new checks; 7 of them fail without the change.
+  - *Never in a set:* `tools/make_system_update.sh build` leaves these files out, also when `--tree` is an owner's stick, and with a source from before this rule.
+  - *Limits:* a restart in the first seconds after that first start, before the files are back, still loses them. `ipu6hal/root.tgz` (Latitude 7320) is not in the list. The stick's menu 1 replaces the folders as a whole, as before. The app is unchanged: its warning on a modified system still says that added files are deleted.
+  - *Tests:* `tools/test_system_update.sh` has 13 new checks; 8 of them fail without the change.
