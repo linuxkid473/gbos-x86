@@ -442,15 +442,15 @@ other video sites (tried: bilibili) keep playing. It looks like a graphics or ne
 YouTube's check of the browser fails and it stops sending the video.
 
 1. Open Settings → System → Date & time.
-2. Turn off the automatic time zone and choose your own.
+2. Turn off the automatic time zone and choose your own, even if the clock is right: in winter, London looks the same there as plain GMT.
 3. Close Chrome completely and open it again.
 
 Choose the place you live in, not "GMT" or "UTC". London worked in a test even in winter, when it is on UTC+0. Reykjavik, which is on
-UTC+0 all year, was refused like GMT.
+UTC+0 all year, was refused like GMT. If you live in such a place, choose London. The clock is then an hour ahead in summer.
 
 A laptop has no SIM card to learn its zone from, so gbOS86 starts on GMT. Google's setup wizard has a step that sets the zone (not yet
-checked on gbOS86), but it runs only at the first start, and not at all with `SKIP_SETUP=1`, the default until 2026-12-31. An
-installed system remembers your choice. A live session saves nothing, so set it again each time.
+checked on gbOS86). It runs at the first start of an installed system and at every live start, but not at all with `SKIP_SETUP=1`, the
+default until 2026-12-31. An installed system remembers your choice. A live session saves nothing, so set it again each time.
 
 ### Play Store closes a second or two after opening
 If `logcat | grep com.android.vending` (rooted terminal) shows the Store being killed in a loop with
