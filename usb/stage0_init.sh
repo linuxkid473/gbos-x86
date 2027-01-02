@@ -39,6 +39,17 @@ modprobe -q sdhci-pci 2>/dev/null && log "sdhci-pci loaded (eMMC/SD controller)"
 # Realtek PCI card readers (Latitude 5300: rtsx_pci_sdmmc) are not sdhci: without this the SD card holding the image is invisible
 # here ("mmcblk missing"; Android reads the card fine once coldplug loads the same driver). Pulls in rtsx_pci as a dependency.
 modprobe -q rtsx_pci_sdmmc 2>/dev/null && log "rtsx_pci_sdmmc loaded (Realtek SD card reader)"
+# Apple T2 Macs (PCI 106b:1801): internal keyboard & trackpad sit behind t2bce_vhci. BusyBox modprobe ignores MODULE_SOFTDEP,
+# so load t2bce_core, wait briefly for 106b:1801 to bind, then load t2bce_vhci before the boot menu.
+for _p in /sys/bus/pci/devices/*; do
+  if [ "$(cat "$_p/vendor" 2>/dev/null):$(cat "$_p/device" 2>/dev/null)" = "0x106b:0x1801" ]; then
+    modprobe -q t2bce_core 2>/dev/null && log "t2bce_core loaded (Apple T2 BCE)"
+    _t=0; while [ $_t -lt 20 ] && [ ! -e "$_p/driver" ]; do sleep 0.1; _t=$((_t+1)); done
+    modprobe -q t2bce_vhci 2>/dev/null && log "t2bce_vhci loaded (Apple T2 keyboard/trackpad)"
+    mdev -s
+    break
+  fi
+done
 
 # Find the gbos volume: the USB stick (label GBOS) or an NVMe/eMMC install (label GBOSSYS, made by
 # gbos/install.sh). The stick wins when present, unless the NVMe install exists and the stick's

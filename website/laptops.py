@@ -5,7 +5,7 @@ status: works | partial | pending | no
 """
 from html import escape
 
-UPDATED = '2026-12-02'
+UPDATED = '2027-01-01'
 
 STATUS = {'works': 'Works', 'partial': 'Partly works', 'pending': 'Fix pending', 'no': 'Does not work'}
 
@@ -113,6 +113,12 @@ LAPTOPS = [
          broken='Windows Hello IR camera (OV7251: bound, ignored on purpose)',
          notes='Installed to NVMe on kernel #68 (R5 build). Needs a kernel built with the Surface patches and IPU3 sensor/CIO2 modules '
                '(<code>kernel/build_kernel.sh</code>) plus <code>tools/build_surface_tools.sh</code> (<code>iptsd</code> and <code>ipu3-webcam</code>).'),
+    dict(name='Apple MacBook Air 2018 (MacBookAir8,1, T2 chip)', cpu='Core i5-8210Y (Amber Lake Y), UHD 615, 8 GB', status='works',
+         works='Display (2560x1600, i915) and brightness, keyboard, trackpad and media keys, Wi-Fi 2.4 and 5 GHz (Broadcom BCM4355), Bluetooth, '
+               'speakers and volume, battery level, sleep (S3) and wake by lid or key, webcam (camera app), Play Store',
+         broken='Touch ID: no Linux driver',
+         notes='Installed next to macOS. Needs a kernel built with <code>kernel/t2linux</code>, rEFInd as the startup menu, and the Wi-Fi firmware '
+               'from its own macOS; the steps are in <code>docs/apple-t2.md</code>. The headphone jack and microphone were not tried.'),
     dict(name='Dell Latitude 3380', cpu='Core i5-7200U (Kaby Lake), 8 GB DDR4, 256 GB SSD', status='partial',
          works='Wi-Fi, sound, touchpad, keyboard, brightness, display, webcam (installed)',
          broken='Bluetooth',

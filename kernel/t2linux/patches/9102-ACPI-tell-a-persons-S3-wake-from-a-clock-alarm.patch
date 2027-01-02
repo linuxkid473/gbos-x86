@@ -1,0 +1,172 @@
+gbOS86: ACPI: tell a person's wake from S3 apart from a clock alarm
+
+The ACPI button driver sends KEY_WAKEUP after every suspend, whatever ended it. Android turns the screen on for that key, and Android also
+wakes itself from S3 many times an hour for its alarms. Google's list of ignored input devices hides the problem by ignoring the power
+button, but then nothing turns the screen on when a person wakes the machine.
+
+ - sleep.c reads the PM1 status bits and the GPEs right after S3, before they are cleared, and logs them. On Apple machines it also logs
+   the embedded controller's wake reason bytes.
+ - button.c gets the parameter user_wake_only (default N = unchanged). With Y, KEY_WAKEUP is not sent if only the RTC alarm woke the
+   system, if the suspend was aborted before S3, or if the lid is closed. A wake source that PM1 does not name counts as a person.
+
+--- a/drivers/acpi/button.c	2026-09-09 07:58:55
++++ b/drivers/acpi/button.c	2026-12-31 20:03:08
+@@ -21,6 +21,8 @@
+ #include <linux/dmi.h>
+ #include <acpi/button.h>
+ 
++#include "sleep.h"
++
+ #define ACPI_BUTTON_CLASS		"button"
+ #define ACPI_BUTTON_FILE_STATE		"state"
+ #define ACPI_BUTTON_TYPE_UNKNOWN	0x00
+@@ -186,6 +188,10 @@
+ module_param(lid_report_interval, ulong, 0644);
+ MODULE_PARM_DESC(lid_report_interval, "Interval (ms) between lid key events");
+ 
++static bool user_wake_only;
++module_param(user_wake_only, bool, 0644);
++MODULE_PARM_DESC(user_wake_only, "Send KEY_WAKEUP only if a person may have ended an S3 sleep: not for an RTC alarm, an aborted suspend or a closed lid");
++
+ /* FS Interface (/proc) */
+ static struct proc_dir_entry *acpi_button_dir;
+ static struct proc_dir_entry *acpi_lid_dir;
+@@ -509,6 +515,9 @@
+ 	}
+ 
+ 	if (button->type == ACPI_BUTTON_TYPE_POWER) {
++		if (user_wake_only && (!acpi_s3_user_wake() || !acpi_lid_open()))
++			return 0;
++
+ 		input = button->input;
+ 		input_report_key(input, KEY_WAKEUP, 1);
+ 		input_sync(input);
+--- a/drivers/acpi/sleep.c
++++ b/drivers/acpi/sleep.c
+@@ -19,6 +19,7 @@
+ #include <linux/reboot.h>
+ #include <linux/acpi.h>
+ #include <linux/module.h>
++#include <linux/platform_data/x86/apple.h>
+ #include <linux/syscore_ops.h>
+ #include <asm/io.h>
+ #include <trace/events/power.h>
+@@ -106,6 +107,82 @@
+ 
+ static bool pwr_btn_event_pending;
+ 
++/* What woke the system from S3, as the PM1 registers had it */
++static struct {
++	bool rtc_armed;		/* the RTC alarm was enabled when S3 began */
++	bool rtc;
++	bool power_button;
++	bool sleep_button;
++} s3_wake;
++
++static bool acpi_pm1_bit(u32 reg)
++{
++	u32 value = 0;
++
++	return ACPI_SUCCESS(acpi_read_bit_register(reg, &value)) && value;
++}
++
++/* To be called before anything clears the status bits. */
++static void __maybe_unused acpi_s3_read_wake_source(void)
++{
++	acpi_event_status status;
++	char gpes[128] = "";
++	int len = 0;
++	u32 gpe;
++
++	/* A status bit is set by any alarm, so an old one may be left over. */
++	s3_wake.rtc = s3_wake.rtc_armed &&
++		      acpi_pm1_bit(ACPI_BITREG_RT_CLOCK_STATUS);
++	s3_wake.power_button = acpi_pm1_bit(ACPI_BITREG_POWER_BUTTON_STATUS);
++	s3_wake.sleep_button = acpi_pm1_bit(ACPI_BITREG_SLEEP_BUTTON_STATUS);
++
++	for (gpe = 0; gpe < acpi_current_gpe_count; gpe++) {
++		if (ACPI_FAILURE(acpi_get_gpe_status(NULL, gpe, &status)) ||
++		    !(status & ACPI_EVENT_FLAG_STATUS_SET))
++			continue;
++		len += scnprintf(gpes + len, sizeof(gpes) - len, " %02x%s", gpe,
++				 status & ACPI_EVENT_FLAG_WAKE_ENABLED ? "*" : "");
++	}
++
++	pr_info("S3 wake source:%s%s%s%s%s; GPEs (* = may wake):%s\n",
++		s3_wake.power_button ? " power button" : "",
++		s3_wake.sleep_button ? " sleep button" : "",
++		s3_wake.rtc ? " rtc alarm" : "",
++		acpi_pm1_bit(ACPI_BITREG_PCIEXP_WAKE_STATUS) ? " pcie" : "",
++		s3_wake.power_button || s3_wake.sleep_button || s3_wake.rtc ?
++			"" : " not named by PM1",
++		len ? gpes : " none");
++}
++
++/*
++ * On T2 Macs the embedded controller keeps the reason of the last wake in these
++ * bytes until _WAK clears them. Only logged: their layout is not documented.
++ */
++static void acpi_s3_log_apple_wake_reason(void)
++{
++	u8 reason[8];
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(reason); i++)
++		if (ec_read(0x6c + i, &reason[i]))
++			return;
++	pr_info("S3 wake source: EC 0x6c: %*ph\n", (int)sizeof(reason), reason);
++}
++
++/**
++ * acpi_s3_user_wake - Check whether a person may have ended the last suspend.
++ *
++ * Return: false if the suspend was aborted before S3 or only the RTC alarm woke
++ * the system. A source that the hardware does not name counts as a person: a
++ * screen that lights up for nothing is better than one that stays dark.
++ */
++bool acpi_s3_user_wake(void)
++{
++	return pm_resume_via_firmware() &&
++	       (!s3_wake.rtc || s3_wake.power_button || s3_wake.sleep_button);
++}
++EXPORT_SYMBOL_GPL(acpi_s3_user_wake);
++
+ /*
+  * The ACPI specification wants us to save NVS memory regions during hibernation
+  * and to restore them during the subsequent resume.  Windows does that also for
+@@ -494,6 +571,8 @@
+ 		return;
+ 
+ 	pr_info("Waking up from system sleep state S%d\n", acpi_state);
++	if (x86_apple_machine && pm_resume_via_firmware())
++		acpi_s3_log_apple_wake_reason();
+ 	acpi_disable_wakeup_devices(acpi_state);
+ 	acpi_leave_sleep_state(acpi_state);
+ 
+@@ -611,6 +690,7 @@
+ 	case ACPI_STATE_S3:
+ 		if (!acpi_suspend_lowlevel)
+ 			return -ENOSYS;
++		s3_wake.rtc_armed = acpi_pm1_bit(ACPI_BITREG_RT_CLOCK_ENABLE);
+ 		error = acpi_suspend_lowlevel();
+ 		if (error)
+ 			return error;
+@@ -638,6 +718,7 @@
+ 	if (ACPI_SUCCESS(status) && (acpi_state == ACPI_STATE_S3)) {
+ 		acpi_event_status pwr_btn_status = ACPI_EVENT_FLAG_DISABLED;
+ 
++		acpi_s3_read_wake_source();
+ 		acpi_get_event_status(ACPI_EVENT_POWER_BUTTON, &pwr_btn_status);
+ 
+ 		if (pwr_btn_status & ACPI_EVENT_FLAG_STATUS_SET) {
+--- a/drivers/acpi/sleep.h
++++ b/drivers/acpi/sleep.h
+@@ -28,6 +28,8 @@
+ 
+ #ifdef CONFIG_ACPI_SLEEP
+ extern bool acpi_sleep_default_s3;
++extern bool acpi_s3_user_wake(void);
+ #else
+ #define acpi_sleep_default_s3	(1)
++static inline bool acpi_s3_user_wake(void) { return true; }
+ #endif

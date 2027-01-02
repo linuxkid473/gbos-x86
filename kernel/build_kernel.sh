@@ -10,7 +10,7 @@
 #   JOBS         parallel compile jobs (default: nproc)
 #
 # What it does:
-#   1. applies the patches (isa_emu, ashmem, i915 colours, SELinux, Surface, ALC269 quirks, SoundWire) and
+#   1. applies the patches (isa_emu, ashmem, i915 colours, SELinux, Surface, ALC269 quirks, SoundWire, Apple T2) and
 #      KernelSU (kernel/kernelsu/apply.sh)
 #   2. writes the config (kernel/configure_whl.py --generic), the kernel command line and the
 #      initramfs path, then olddefconfig
@@ -81,6 +81,7 @@ P=/host/kernel/ipu7 sh /host/kernel/ipu7/apply.sh
 P=/host/kernel/surface sh /host/kernel/surface/apply.sh
 P=/host/kernel/max98390 sh /host/kernel/max98390/apply.sh
 P=/host/kernel/lunar_lake sh /host/kernel/lunar_lake/apply.sh
+P=/host/kernel/t2linux sh /host/kernel/t2linux/apply.sh
 
 # 2. the config
 cp /cfg/base.config /build/out/.config

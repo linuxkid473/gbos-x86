@@ -216,6 +216,48 @@ chk "acer: headphone jack = Front Headphone" "$C" "<JackDev>HD-Audio Generic Fro
 nochk "acer: no jack device that does not exist" "$C" "Headphone Mic</JackDev>"
 chk "acer: volumes set" "$W/out-acer/gbos-gen/mixer_paths.xml" 'name="Speaker Playback Volume" value="87 87"'
 
+# ---- 3b2. Apple MacBook Air 2018 (MacBookAir8,1, Apple T2 Audio): Speaker pcm0, Digital Mic pcm1, Codec Output pcm2,
+# Codec Input pcm3, Bridge Loopback pcm4; headphone/headset jack input is "Apple T2 Audio Codec Output".
+D=$(mk t2audio)
+cat > $D/cards <<'EOF'
+ 0 [Audio          ]: AppleT2x2 - Apple T2 Audio
+                      Apple T2 Audio
+ 1 [PCH            ]: HDA-Intel - HDA Intel PCH
+                      HDA Intel PCH at 0x82520000 irq 69
+EOF
+cat > $D/pcm <<'EOF'
+00-00: Speaker : Speaker : playback 1
+00-01: Digital Mic : Digital Mic : capture 1
+00-02: Codec Output : Codec Output : playback 1
+00-03: Codec Input : Codec Input : capture 1
+00-04: Bridge Loopback : Bridge Loopback : playback 1
+01-03: HDMI 0 : HDMI 0 : playback 1
+01-07: HDMI 1 : HDMI 1 : playback 1
+01-08: HDMI 2 : HDMI 2 : playback 1
+EOF
+cat > $D/input <<'EOF'
+N: Name="Apple T2 Audio Codec Output"
+N: Name="HDA Intel PCH HDMI/DP,pcm=3"
+EOF
+gen t2audio gbos-gen Audio "Apple T2 Audio" >/dev/null
+C=$W/out-t2audio/gbos-gen/audio_config.xml
+wellformed "$C"
+python3 - "$C" > "$W/t2audio.py.out" 2>&1 <<'EOF'
+import sys, xml.etree.ElementTree as E
+h = E.parse(sys.argv[1]).getroot().find('HiFi')
+exp = {('Speaker','PlaybackPCM'): 'hw:Audio,0',
+       ('InternalMic','CapturePCM'): 'hw:Audio,1',
+       ('Headphone','PlaybackPCM'): 'hw:Audio,2',
+       ('Headphone','JackDev'): 'Apple T2 Audio Codec Output',
+       ('Mic','CapturePCM'): 'hw:Audio,3',
+       ('Mic','JackDev'): 'Apple T2 Audio Codec Output'}
+for (sec, tag), want in exp.items():
+    got = h.find(sec).findtext(tag)
+    assert got == want, f'{sec}/{tag}: wanted {want!r}, got {got!r}'
+assert h.find('HDMI1') is None, 'unexpected HDMI1 section on Apple T2 Audio'
+EOF
+if [ $? = 0 ]; then ok "t2audio: Speaker 0, Digital Mic 1, Codec Output 2 + jack, Codec Input 3"; else bad "t2audio: $(cat $W/t2audio.py.out)"; fi
+
 # ---- 3c. Lenovo Yoga Pro 7 14AKP10 (Ryzen AI 7 350, issue 39): Radeon HDMI card 0, ALC287 card 1 (speaker, jack), and the built-in
 # DMICs on the ACP as their own ASoC card (acp-pdm-mach, id acppdmmach, no HDA codec). Internal mic must use the ACP card, the jack
 # mic stays on the ALC287. A 4th card (HDA, with a codec) that happens to have a "DMIC" capture PCM must not be picked.
@@ -743,6 +785,8 @@ mkcards $W/a5 "sofsoundwire|sof-soundwire|-" "HDMI|HDA Intel HDMI|Intel_HDMI"
 selcheck "SoundWire card (no HDA codec files) falls back to the name rule" sofsoundwire $W/a5
 mkcards $W/a6 "NVidia|HDA NVidia|-" "PCH|HDA Intel PCH|-"
 selcheck "no codec files at all: name rule" PCH $W/a6
+mkcards $W/a7 "Audio|Apple T2 Audio|-" "PCH|HDA Intel PCH|Intel_Kabylake_HDMI"
+selcheck "Apple T2 Audio + HDMI-only PCH" Audio $W/a7
 
 echo "$n checks, $fail failed"
 [ $fail = 0 ] && echo AUDIO_CONFIG_TEST_PASS

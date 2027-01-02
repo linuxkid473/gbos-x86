@@ -63,6 +63,9 @@ kernel/drivers/power/sequencing/pwrseq-core.ko
 kernel/drivers/pps/pps_core.ko
 kernel/drivers/ptp/ptp.ko
 kernel/drivers/rtc/test_rtc_lib.ko
+kernel/drivers/staging/t2bce/t2bce_dma/t2bce_dma.ko
+kernel/drivers/staging/t2bce/t2bce_core/t2bce_core.ko
+kernel/drivers/staging/t2bce/t2bce_vhci/t2bce_vhci.ko
 kernel/drivers/thunderbolt/thunderbolt.ko
 kernel/drivers/usb/class/cdc-acm.ko
 kernel/drivers/usb/mon/usbmon.ko
