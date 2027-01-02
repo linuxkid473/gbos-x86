@@ -411,9 +411,9 @@ When installing onto a drive with existing operating systems (Windows or Linux),
 - **If gbOS is already installed:**
   The installer offers **1) Update** (keeps your apps and data, updates system files and kernel), **2) Reinstall** (clean wipe), or **3) Only save logs**.
   On an install with an 8 GiB system partition (before December 2026), Update offers to grow it to 12 GiB (type `GROW`; the data partition gives the room, apps and data stay), so the Updater app can install new Google builds.
-  The stick itself does not count as an install, also when it keeps its own data (a persistent image whose `GBOSSYS` volume was renamed to `GBOS`, which brings the start menu back).
+  The stick itself does not count as an install. That includes one made from the persistent image and turned into an installer stick (volume `GBOSSYS` renamed to `GBOS`, `MODE=ask` in `gbos.cfg`): it still has `GBOS_EFI`, `GBOS_META` and `GBOS_DATA` partitions, but what it boots is then a live session that doesn't use them.
 
-The kernel that gets installed is the first Linux kernel of `EFI/gbos/vmlinuz.efi`, `EFI/gbos86/BOOTX64.EFI` and `EFI/BOOT/BOOTX64.EFI` on the stick, so a boot manager such as rEFInd can take the place of the last one.
+The kernel that gets installed is the first Linux kernel of `EFI/gbos/vmlinuz.efi`, `EFI/gbos86/BOOTX64.EFI` and `EFI/BOOT/BOOTX64.EFI` on the stick, so a boot manager such as rEFInd can take the place of the last one. Not on a [Secure Boot](secure-boot.md) stick: there that file is shim, and the installer copies it to the laptop unchecked.
 
 During installation, live progress bars indicate system image and driver/firmware copying, followed by fast sha256 verification.
 

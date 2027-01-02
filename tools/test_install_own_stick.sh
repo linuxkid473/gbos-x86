@@ -1,10 +1,11 @@
 #!/bin/sh
 # usb/install.sh must not take the stick it runs from for an installed system, nor a boot manager on it for the kernel. Runs install.sh's own
 # lines on a fake /sys, /dev and stick, with stubs for the disk tools:
-#   - a persistent stick (own GBOS_EFI, GBOS_META, GBOS_DATA): dual-boot goes ahead and makes metadata.img, Update accepts the laptop's disk
+#   - a stick made from the persistent image (own GBOS_EFI, GBOS_META, GBOS_DATA): dual-boot goes ahead and makes metadata.img, Update accepts the laptop's disk
 #   - an install on the internal disk, or in the free space of the stick's own disk, still counts as one
 #   - Update can enlarge GBOSSYS next to the laptop's GBOS_DATA although the stick has a GBOS_DATA too
-#   - the EFI partition is taken from the target disk, never from the stick
+#   - the EFI partition is taken from the target disk, never from the stick, for a dual-boot as well as for an Update
+#   - with gbOS86 on two internal disks, Update accepts the EFI partition of either
 #   - when blkid doesn't run, an install is still noticed
 #   - the kernel is a Linux kernel, not rEFInd or shim in EFI/BOOT
 # Usage: tools/test_install_own_stick.sh
@@ -17,7 +18,7 @@ bad() { echo "FAIL $1"; fail=1; }
 
 # install.sh's lines, with the system's folders moved into $W (/dev/$... only: /dev/null stays)
 part() { sed -n "$1" "$I" | sed -e "s#/sys/class/block#$W/sys/class/block#g" -e "s#/mnt/#$W/mnt/#g" -e "s#/gbos/EFI#$W/gbos/EFI#g" -e "s#/dev/\\\$#$W/dev/\$#g" -e 's#\[ -b #[ -e #g'; }
-{ part '/^# >>> grow_gbossys/,/^# <<< grow_gbossys/p' | sed "s#/sys/block/#$W/sys/class/block/#g"; part '/^installed_part() {/,/^}/p'; part '/^is_kernel() {/p'; } > "$W/fn.sh"
+{ part '/^# >>> grow_gbossys/,/^# <<< grow_gbossys/p' | sed "s#/sys/block/#$W/sys/class/block/#g"; part '/^installed_parts() {/,/^}/p'; part '/^efi_on() {/,/^}/p'; part '/^internal_efi() {/,/^}/p'; part '/^is_kernel() {/p'; } > "$W/fn.sh"
 part '/^KERNEL=""$/,/^\[ -f "\$KERNEL" \]/p' > "$W/kernel.sh"
 part '/is not a gbOS86 EFI partition/p' > "$W/update.sh"
 part '/^  say "Dual-boot on \$TD/,/no EFI system partition found/p' > "$W/dual.sh"
@@ -113,6 +114,24 @@ sda2 sda X GBOS gbOS86
 nvme0n1p1 nvme0n1 X SYSTEM Basic
 E
 expect "an EFI partition without the GPT type is found by its label on the target" "$(dual nvme0n1)" "EFI nvme0n1p1"
+machine <<E
+sda1 sda $ESP EFI EFI
+sda2 sda X GBOS gbOS86
+nvme0n1p1 nvme0n1 X SYSTEM Basic
+nvme0n1p2 nvme0n1 X GBOSSYS GBOSSYS
+E
+expect "the same for an Update of that install" "$(efi=$(internal_efi "$(node nvme0n1p2)"); echo "EFI ${efi##*/}")" "EFI nvme0n1p1"
+
+machine <<E
+sda1 sda $ESP EFI EFI
+sda2 sda X GBOS gbOS86
+nvme0n1p1 nvme0n1 $ESP GBOS_EFI GBOS_EFI
+nvme0n1p2 nvme0n1 X GBOSSYS GBOSSYS
+nvme1n1p1 nvme1n1 $ESP GBOS_EFI GBOS_EFI
+nvme1n1p2 nvme1n1 X GBOSSYS GBOSSYS
+E
+expect "gbOS86 on two internal disks: Update accepts the first one's EFI partition" "$(update nvme0n1p1)" accepted
+expect "gbOS86 on two internal disks: and the second one's" "$(update nvme1n1p1)" accepted
 
 # kernels: a bzImage has "HdrS" at 0x202
 linux() { mkdir -p "$(dirname "$1")"; { head -c 514 /dev/zero; printf 'HdrS%s' "$2"; } > "$1"; }
