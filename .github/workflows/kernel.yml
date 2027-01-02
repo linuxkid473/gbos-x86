@@ -1,0 +1,47 @@
+# Builds the gbOS86 kernel and its modules from this branch on an x86-64 runner and runs the CPU emulator test. Publishes and
+# signs nothing: the results are attached to the run. The kernel is signed on the maintainer's computer (tools/secureboot_sign.sh).
+name: kernel
+on:
+  push:
+    branches: [kernel-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      CLANG_DIR: /build/inputs/clang-r584948b   # the one fetch_kernel_sources.sh fetches
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          sudo docker image prune -af >/dev/null || true
+          df -h /
+      - run: docker build -q -t gbos-kbuild kernel/docker
+      - run: sh kernel/fetch_kernel_sources.sh
+      - run: sh kernel/build_kernel.sh
+      - name: CPU emulator test
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 >/dev/null
+          docker run --rm -v gbos-ksrc:/build -v "$PWD":/host gbos-kbuild sh /host/kernel/isa_emu_test/build_test.sh || true
+          [ -x kernel/isa_emu_test/t ] || docker run --rm -v gbos-ksrc:/build -v "$PWD":/host gbos-kbuild sh -c 'sed "s/r584948c/r584948b/" /host/kernel/isa_emu_test/build_test.sh | sh'
+          python3 kernel/isa_emu_test/run_isa_qemu.py usb/out/BOOTX64.EFI
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gbos86-kernel
+          if-no-files-found: warn
+          path: |
+            usb/out/BOOTX64.EFI
+            usb/kmod
+            build/kernel-meta
+            kernel/isa_emu_test/last_isa.log
+      - name: Pack the modules
+        run: tar -cJf modules.tar.xz -C usb modules
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gbos86-modules
+          path: modules.tar.xz
