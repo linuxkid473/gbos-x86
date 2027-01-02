@@ -1699,6 +1699,27 @@ else GBOS_GSERVICES_OTA_BIND="update_url:n: --bind update_required_setup:n:"; fi
 # Fake crossystem (no ChromeOS firmware on this laptop)
 [ -f $G/crossystem ] && mount --bind $G/crossystem /new/vendor/bin/crossystem && log "hook: crossystem faked"
 
+# TouchpadInputMapper::reconfigure() in Android 17 libinputflinger.so unconditionally resets "Scroll X Out Scale" and
+# "Scroll Y Out Scale" to 1.0 after loading the touchpad IDC file, clobbering gestureProp.Scroll_{X,Y}_Out_Scale.
+# When TOUCHPAD_SCROLL_SCALE is set, patch those two setRealValues({1.0}) calls into NOPs on a tmpfs copy and bind it.
+case "${TOUCHPAD_SCROLL_SCALE:-}" in
+  ''|1|1.0) ;;
+  [0-9]*)
+    _pif="$G/installer/bin/patch_inputflinger_scroll"
+    if [ -f "$_pif" ] && [ -f /new/system/lib64/libinputflinger.so ]; then
+      if cp "$_pif" /tmp/patch_inputflinger_scroll && chmod 0755 /tmp/patch_inputflinger_scroll \
+         && /tmp/patch_inputflinger_scroll /new/system/lib64/libinputflinger.so /tmp/libinputflinger.so \
+         && chmod 0644 /tmp/libinputflinger.so \
+         && mount --bind /tmp/libinputflinger.so /new/system/lib64/libinputflinger.so; then
+        log "hook: libinputflinger.so scroll-scale clobber patched (TOUCHPAD_SCROLL_SCALE=$TOUCHPAD_SCROLL_SCALE)"
+      else
+        rm -f /tmp/libinputflinger.so
+        log "hook: libinputflinger.so scroll-scale patch skipped (pattern mismatch or bind failed)"
+      fi
+      rm -f /tmp/patch_inputflinger_scroll
+    fi ;;
+esac
+
 # Tablet mode (usb/tablet_mode.sh, log logs/boot-N/tablet-mode.txt): on-screen keyboard while the keyboard is folded away or
 # detached (TABLET_KEYBOARD=ime|unbind|0), on the Latitude 7320 Detachable and on any convertible, detachable or tablet: DMI
 # chassis type 30/31/32, or an input device with SW_TABLET_MODE (thinkpad_acpi "ThinkPad Extra Buttons" on the ThinkPad X380
@@ -2143,14 +2164,20 @@ gbos_has_ipu7() {
     log "hook: Surface Laptop 1 IPTS touchscreen detected; Android touchscreen IDC queued"
   fi
   IDCRC=
-  if [ "${TOUCHPAD_FLICK:-1}" != 0 ]; then
+  if [ "${TOUCHPAD_FLICK:-1}" != 0 ] || [ -n "${TOUCHPAD_POINT_SCALE:-}" ] || [ -n "${TOUCHPAD_SCROLL_SCALE:-}" ]; then
+    mkdir -m 0700 /dev/gbos-idc 2>/dev/null || true
     for tp in $(gbos_touchpads); do
       IDCN=Vendor_${tp%:*}_Product_${tp#*:}.idc
-      printf 'device.internal = 1\ntouch.deviceType = touchPad\ngestureProp.Drumroll_Suppression_Enable = 0\ngestureProp.Change_Timeout = 0.02\n' > $L/$IDCN \
+      {
+        printf 'device.internal = 1\ntouch.deviceType = touchPad\n'
+        [ "${TOUCHPAD_FLICK:-1}" != 0 ] && printf 'gestureProp.Drumroll_Suppression_Enable = 0\ngestureProp.Change_Timeout = 0.02\n'
+        case "${TOUCHPAD_POINT_SCALE:-}" in ''|1|1.0) ;; [0-9]*) printf 'gestureProp.Point_X_Out_Scale = %s\ngestureProp.Point_Y_Out_Scale = %s\n' "$TOUCHPAD_POINT_SCALE" "$TOUCHPAD_POINT_SCALE";; esac
+        case "${TOUCHPAD_SCROLL_SCALE:-}" in ''|1|1.0) ;; [0-9]*) printf 'gestureProp.Scroll_X_Out_Scale = %s\ngestureProp.Scroll_Y_Out_Scale = %s\n' "$TOUCHPAD_SCROLL_SCALE" "$TOUCHPAD_SCROLL_SCALE";; esac
+      } > $L/$IDCN && cp -f $L/$IDCN /dev/gbos-idc/$IDCN && chmod 0600 /dev/gbos-idc/$IDCN && chown 0:0 /dev/gbos-idc/$IDCN \
         && IDCRC="$IDCRC
-    copy /postinstall/gbos/logs/boot-$N/$IDCN /data/system/devices/idc/$IDCN
+    copy /dev/gbos-idc/$IDCN /data/system/devices/idc/$IDCN
     chown system system /data/system/devices/idc/$IDCN
-    chmod 0644 /data/system/devices/idc/$IDCN" && log "hook: touchpad $tp: IDC with Change_Timeout=0.02 queued"
+    chmod 0644 /data/system/devices/idc/$IDCN" && log "hook: touchpad $tp: IDC queued via /dev/gbos-idc (point=${TOUCHPAD_POINT_SCALE:-1.0} scroll=${TOUCHPAD_SCROLL_SCALE:-1.0})"
     done
     if [ -f $G/surface/Vendor_045e_Product_0c9f.idc ]; then
       IDCRC="$IDCRC
@@ -2495,6 +2522,9 @@ service gbos_touchpad /system/bin/sh /postinstall/gbos/optimize.sh touchpad
     seclabel u:r:shell:s0
     oneshot
     disabled
+on property:sys.boot_completed=1
+    start gbos_touchpad
+
 on property:sys.user.10.ce_available=true
     start gbos_touchpad
 
