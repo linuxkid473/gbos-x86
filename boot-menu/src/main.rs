@@ -145,6 +145,7 @@ const CARD: Rgb = [30, 34, 43];
 const CHOSEN: Rgb = [0, 91, 255];
 const WHITE: Rgb = [244, 246, 250];
 const GREY: Rgb = [156, 163, 178];
+const SPLASH_TITLE: &str = "Googlebook OS";
 
 struct Canvas {
     w: i32,
@@ -390,7 +391,35 @@ fn run() -> Option<usize> {
     Some(chosen)
 }
 
+fn draw_splash(c: &mut Canvas) {
+    c.pixels.fill(0);
+    let size = (c.w.min(c.h) as f32 * 0.065).clamp(24.0, 96.0);
+    let w = c.width(SPLASH_TITLE, size);
+    // keep the title inside narrow portrait panels with margins
+    let size = if w > c.w * 4 / 5 { size * (c.w * 4 / 5) as f32 / w as f32 } else { size };
+    let x = (c.w - c.width(SPLASH_TITLE, size)) / 2;
+    let y = c.h / 2 + (size * 0.35) as i32;
+    c.text(x, y, size, [255, 255, 255], SPLASH_TITLE);
+}
+
+fn run_splash() -> Option<()> {
+    let screen = Screen::open()?;
+    let font = fontdue::Font::from_bytes(include_bytes!("../Ubuntu-Light.ttf") as &[u8], fontdue::FontSettings::default()).ok()?;
+    let mut canvas = Canvas { w: screen.w as i32, h: screen.h as i32, pixels: vec![0; screen.w * screen.h * 4], font };
+    // keep the kernel console text and cursor from drawing over the splash (KDSETMODE, KD_GRAPHICS)
+    if let Ok(tty) = OpenOptions::new().write(true).open("/dev/tty1") {
+        unsafe { ioctl(tty.as_raw_fd(), 0x4B3A, 1) };
+    }
+    draw_splash(&mut canvas);
+    screen.show(&canvas);
+    log(&format!("splash {}x{} at {} bytes, stride {}", screen.w, screen.h, screen.bytes, screen.stride));
+    Some(())
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--splash") {
+        std::process::exit(if run_splash().is_some() { 0 } else { 1 });
+    }
     match run() {
         Some(choice) => {
             println!("{choice}");
@@ -427,6 +456,31 @@ mod tests {
             for r in layout(w, h, 3) {
                 assert!(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h, "{w}x{h}");
             }
+        }
+    }
+
+    #[test]
+    fn splash_is_centered_on_black() {
+        for (w, h) in [(1024, 600), (1366, 768), (1920, 1280), (3200, 1800), (800, 1280)] {
+            let font = fontdue::Font::from_bytes(include_bytes!("../Ubuntu-Light.ttf") as &[u8], fontdue::FontSettings::default()).unwrap();
+            let mut c = Canvas { w, h, pixels: vec![255; (w * h * 4) as usize], font };
+            draw_splash(&mut c);
+            // corners stay pure black
+            for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+                let at = ((y * w + x) * 4) as usize;
+                assert_eq!(&c.pixels[at..at + 4], &[0, 0, 0, 0], "{w}x{h} corner ({x},{y})");
+            }
+            // center horizontal band contains bright white glyph pixels
+            let mut lit = 0usize;
+            for y in (h / 2 - h / 10)..(h / 2 + h / 10) {
+                for x in (w / 10)..(w - w / 10) {
+                    let at = ((y * w + x) * 4) as usize;
+                    if c.pixels[at] > 200 {
+                        lit += 1;
+                    }
+                }
+            }
+            assert!(lit > 100, "{w}x{h} splash text missing (lit={lit})");
         }
     }
 }
