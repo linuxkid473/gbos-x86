@@ -41,7 +41,7 @@ Boot the laptop from the stick (**F12** at the logo). Turn Secure Boot off, or [
 
 `./build.sh --dry-run` shows what it would download (Google's 7.7 GB image, ~1 MB busybox, 14 MB of kernel modules and 70 MB of firmware
 from this repo's [release](https://github.com/linuxkid473/gbos-x86/releases)). It streams only the six partitions it needs out of
-Google's zip, so the 19 GB disk image inside is never unpacked. Allow 30 to 60 minutes, mostly the download. Forty-two machines have been
+Google's zip, so the 19 GB disk image inside is never unpacked. Allow 30 to 60 minutes, mostly the download. Forty-four machines have been
 tried (see [Tested laptops](#tested-laptops)); if you try another, please post its `gbos/logs/boot-N/hwdetect.txt` in an issue.
 Fedora/RHEL with SELinux enforcing: the scripts add `:z` to the docker bind mounts of this repo's own folders automatically; don't disable SELinux.
 
@@ -80,7 +80,7 @@ partitions in `lapis/parts` are reused by later builds, so a second image for an
 | Auto-rotation (Latitude 7320 Detachable) | Experimental, DMI-scoped Sensors 2.1 sub-HAL and display-policy trial. Confirmed working by the user on the 2026-11-15 Live boot; logs show accelerometer enumeration and sensor-driven transitions through all four display rotations. The axis mapping has been validated for that test, but the physical full-scale range remains unknown and the HAL's ±2 g range is provisional. `SENSOR_HAL=0` disables both changes. Tablet mode (on-screen keyboard with the cover detached, intel_hid tablet switch) and a rotation policy that survives Google's LaptopController resets are added but hardware-unverified (`usb/tablet_mode.sh`, `TABLET_*` in `gbos.cfg`). See [`sensors/trogdor/`](../sensors/trogdor/). |
 | Open thermal HAL (default) | `THERMAL_HAL=1` (the default) swaps Google's Pixel thermal HAL, which retries thousands of times per boot on a laptop without its thermal zones, for an open one (`thermal/`) that reads `/sys/class/thermal` and stays quiet when there is nothing to read. `./build.sh` puts the prebuilt binary (release `thermal-r1`) in every image unless you pass `--no-open-source-alpha`; `THERMAL_HAL=0` in `gbos.cfg` goes back to Google's. **Alpha, not tested on hardware**. First of the "reimplement Google's vendor parts as open code" items. |
 | Intel IPU6 cameras | Experimental Latitude 7320-only UVC loopback bridge is available in an opt-in test image (`GBOS_IPU6_CAMERA_BRIDGE=1`). The Latitude's V4L2 frame-size enumeration and initial format are limited to its producer mode, 1280×960 YUYV since 2026-11-20 (640×480 before). An Android-native build (`installer/bin/vulkan/ipu6-loopback`, `tools/build_ipu6_loopback_gpu.sh`, needs the Android NDK) does the per-pixel work on the GPU with Vulkan compute; the launcher uses it when `--probe-gpu` succeeds (`CAMERA_GPU=0` in gbos.cfg keeps the CPU build). The bridge keeps the sensor streaming until reboot because IPU6 stream-stop/close timed out in prior tests. A second bridge instance exposes the rear OV8856 on `/dev/video65` as the back camera (`CAMERA_REAR=0` turns it off, `CAMERA_REAR_ROTATION=180` turns its picture); it is not yet hardware-verified. See [`docs/latitude-7320-camera-test.md`](latitude-7320-camera-test.md) for the image and instructions. **Intel's own IPU6 camera HAL** (hardware ISP with the Windows tuning, rear autofocus, full-size photos) can replace the bridge on the Latitude 7320 (`CAMERA_INTEL_HAL=both`, experimental, front and rear working on hardware since 2026-11-28): its files are built from the laptop's own Windows drivers with `tools/ipu6hal/build_pack.sh` into the stick folder `gbos/ipu6hal/` (proprietary, never in the repo or an update). Its PSYS driver must match the running kernel: after a kernel rebuild run `build_pack.sh` again (or `tools/build_ipu6_psys.sh`); a mismatch is refused and the cameras fall back to the bridge. |
-| Other laptops | Twenty of forty-two tried machines work fully, fourteen partly, six have a fix pending, two do not; see [Tested laptops](#tested-laptops). The CPU-emulation kernel should help any pre-2021 Intel CPU |
+| Other laptops | Twenty-two of forty-four tried machines work fully, fourteen partly, six have a fix pending, two do not; see [Tested laptops](#tested-laptops). The CPU-emulation kernel should help any pre-2021 Intel CPU |
 
 ## How it works
 
@@ -254,7 +254,7 @@ The kernel (#31) builds drivers for most Intel-era laptops as **modules**, and b
 | Hotkeys, fans, rfkill | Dell, HP, ThinkPad, IdeaPad, Asus, Acer, Samsung, MSI, Sony, Fujitsu, LG, Intel HID/VBTN |
 | Other | SD card readers (Realtek, SDHCI), USB webcams (UVC), Ethernet (r8169, e1000e, igc, USB r8152 and friends) |
 
-**Honest limits.** Forty-two machines have been booted (below); anything not on that list is built and wired but untested on
+**Honest limits.** Forty-four machines have been booted (below); anything not on that list is built and wired but untested on
 hardware. Sound on SOF machines needs the codec's mixer controls to match the generated config (best effort);
 suspend/resume, fingerprint readers, IPU6 cameras and NVIDIA/AMD discrete GPUs are not covered. Build the payload with
 `tools/fetch_firmware.sh` (firmware, not committed) and `kernel/isa_emu_patch/build_generic*.sh` (modules, not committed).
