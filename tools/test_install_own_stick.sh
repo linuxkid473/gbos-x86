@@ -4,7 +4,8 @@
 #   - a stick made from the persistent image (own GBOS_EFI, GBOS_META, GBOS_DATA): dual-boot goes ahead and makes metadata.img, Update accepts the laptop's disk
 #   - an install on the internal disk, or in the free space of the stick's own disk, still counts as one
 #   - Update can enlarge GBOSSYS next to the laptop's GBOS_DATA although the stick has a GBOS_DATA too
-#   - the EFI partition is taken from the target disk, never from the stick, for a dual-boot as well as for an Update
+#   - the EFI partition is taken from the target disk, never from the stick, for a dual-boot as well as for an Update: by its GPT type, and
+#     only without one by its label. An Update looks on the other internal disks when its own has none
 #   - with gbOS86 on two internal disks, Update accepts the EFI partition of either
 #   - when blkid doesn't run, an install is still noticed
 #   - the kernel is a Linux kernel, not rEFInd or shim in EFI/BOOT
@@ -120,7 +121,26 @@ sda2 sda X GBOS gbOS86
 nvme0n1p1 nvme0n1 X SYSTEM Basic
 nvme0n1p2 nvme0n1 X GBOSSYS GBOSSYS
 E
-expect "the same for an Update of that install" "$(efi=$(internal_efi "$(node nvme0n1p2)"); echo "EFI ${efi##*/}")" "EFI nvme0n1p1"
+update_efi() { efi=$(internal_efi "$(node "$1")"); echo "EFI ${efi##*/}"; }
+expect "the same for an Update of that install" "$(update_efi nvme0n1p2)" "EFI nvme0n1p1"
+machine <<E
+sda1 sda $ESP EFI EFI
+sda2 sda X GBOS gbOS86
+nvme0n1p1 nvme0n1 X EFI Data
+nvme0n1p2 nvme0n1 $ESP NO_NAME Basic
+E
+expect "the GPT type decides, not the label: dual-boot" "$(dual nvme0n1)" "EFI nvme0n1p2"
+machine <<E
+sda1 sda $ESP EFI EFI
+sda2 sda X GBOS gbOS86
+nvme0n1p1 nvme0n1 X EFI Data
+nvme0n1p2 nvme0n1 $ESP NO_NAME Basic
+nvme0n1p3 nvme0n1 X GBOSSYS GBOSSYS
+nvme1n1p1 nvme1n1 $ESP GBOS_EFI GBOS_EFI
+nvme1n1p2 nvme1n1 X Data GBOSSYS2
+E
+expect "the GPT type decides, not the label: Update" "$(update_efi nvme0n1p3)" "EFI nvme0n1p2"
+expect "no EFI partition on the disk with GBOSSYS: Update takes the one of another internal disk" "$(rm -f "$W/parts.2"; grep -v '^nvme0n1p[12] ' "$W/parts" > "$W/parts.2"; cp "$W/parts.2" "$W/parts"; update_efi nvme0n1p3)" "EFI nvme1n1p1"
 
 machine <<E
 sda1 sda $ESP EFI EFI
