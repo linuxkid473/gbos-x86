@@ -154,7 +154,7 @@ log "logging to USB: gbos/logs/boot-$N/kmsg.log"
 # Logger keeps running after switch_root: open kmsg fd now, use busybox from the stick.
 # Loops end (instead of spinning) if the stick becomes unreachable, e.g. SELinux denial.
 ( exec 3</dev/kmsg; while /gbos/busybox cat <&3 >> $L/kmsg.log || /gbos/busybox sleep 1; do :; done ) &
-( while /gbos/busybox sleep 5; do /gbos/busybox sync; done ) &
+( while /gbos/busybox sleep 60; do /gbos/busybox sync; done ) &
 
 # Config file on the stick (edit from any computer)
 SHELL_AT=none; LOAD_I915=auto; LOAD_WIFI=0; EXTRA_SLEEP=0; MODE=boot

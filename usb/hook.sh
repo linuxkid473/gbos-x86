@@ -2125,7 +2125,9 @@ gbos_has_ipu7() {
   # The Surface sleep guard is a daemon and must not be restarted on other laptops. The Latitude camera bridge is opt-in.
   if grep -qi 'Surface' /sys/class/dmi/id/product_name 2>/dev/null; then
     SURFACESTART="start gbos_camera
-    start gbos_sleep_guard"
+    start gbos_sleep_guard
+    start gbos_als_fix
+    start gbos_surface_kbd_bl"
   elif grep -qx 'Latitude 7320 Detachable' /sys/class/dmi/id/product_name 2>/dev/null &&
        [ "${CAMERA_BRIDGE:-0}" = 1 ]; then
     SURFACESTART="start gbos_camera"
@@ -2345,9 +2347,9 @@ service gbos_appcast_log /system/bin/logcat -b all -v threadtime -r 1024 -n 20 -
     group root log
     seclabel u:r:shell:s0
 
-# The laptop is usually powered off by hand, so flush the logs to the stick every 5 s.
+# The laptop is usually powered off by hand, so flush the logs to the stick every 60 s.
 # GBOS_RUN_SH is empty unless RUN_SH_BACKCHANNEL=1 (see above). hook.sh expands it here, so init never sees a property reference.
-service gbos_sync /system/bin/sh -c "while true; do sleep 5; ${GBOS_RUN_SH}sync; done"
+service gbos_sync /system/bin/sh -c "while true; do sleep 60; ${GBOS_RUN_SH}sync; done"
     user root
     group root
     seclabel u:r:shell:s0
@@ -2624,6 +2626,21 @@ service gbos_ipu7_camera /system/bin/sh /postinstall/gbos/ipu7hal/ipu7-camera-br
 
 # Surface Laptop 7 lid and sleep guard daemon
 service gbos_sleep_guard /system/bin/sh /postinstall/gbos/surface/sleep-guard.sh
+    user root
+    group root
+    seclabel u:r:shell:s0
+    disabled
+
+# Surface Pro 9 SSAM IIO 200 Hz sensor throttling (als=2 Hz, others=10 Hz)
+service gbos_als_fix /system/bin/sh /postinstall/gbos/surface/als-fix.sh
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
+    disabled
+
+# Surface Pro 8/9 keyboard backlight sync & EventHub EACCES log suppression
+service gbos_surface_kbd_bl /system/bin/sh /postinstall/gbos/surface/surface-kbd-bl-sync.sh
     user root
     group root
     seclabel u:r:shell:s0

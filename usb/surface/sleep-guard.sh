@@ -27,8 +27,109 @@ chmod 0644 /sys/devices/system/cpu/intel_pstate/* 2>/dev/null
 chmod 0644 /sys/firmware/acpi/platform_profile 2>/dev/null
 chmod 0644 /sys/class/power_supply/*/capacity /sys/class/power_supply/*/status /sys/class/power_supply/*/power_now /sys/class/power_supply/*/current_now /sys/class/power_supply/*/voltage_now 2>/dev/null
 
+IS_SP9_HYBRID=0
+P_CORES=""
+E_CORES=""
+E_CPUSET=""
+ALL_CPUSET=""
+if grep -qx 'Surface Pro 9' /sys/class/dmi/id/product_name 2>/dev/null; then
+  _min_h=99999999; _max_h=0
+  for _c in /sys/devices/system/cpu/cpu[0-9]*; do
+    [ -r "$_c/cpufreq/cpuinfo_max_freq" ] || continue
+    _h=$(cat "$_c/cpufreq/cpuinfo_max_freq" 2>/dev/null)
+    [ -n "$_h" ] || continue
+    [ "$_h" -lt "$_min_h" ] && _min_h=$_h
+    [ "$_h" -gt "$_max_h" ] && _max_h=$_h
+  done
+  if [ "$_max_h" -gt "$_min_h" ]; then
+    IS_SP9_HYBRID=1
+    for _c in /sys/devices/system/cpu/cpu[0-9]*; do
+      _id=${_c##*/cpu}
+      _h=$(cat "$_c/cpufreq/cpuinfo_max_freq" 2>/dev/null)
+      [ -n "$_h" ] || continue
+      if [ "$_h" -eq "$_max_h" ]; then
+        P_CORES="$P_CORES $_id"
+      else
+        E_CORES="$E_CORES $_id"
+      fi
+    done
+    # Compute compact cpuset ranges (on SP9 i5-1235U: P=0-3, E=4-11, ALL=0-11)
+    _e_lo=999; _e_hi=0
+    for _i in $E_CORES; do
+      [ "$_i" -lt "$_e_lo" ] && _e_lo=$_i
+      [ "$_i" -gt "$_e_hi" ] && _e_hi=$_i
+    done
+    _a_hi=$(( $(echo $P_CORES $E_CORES | wc -w) - 1 ))
+    E_CPUSET="${_e_lo}-${_e_hi}"
+    ALL_CPUSET="0-${_a_hi}"
+  fi
+fi
+
+EXPECTED_P_EPP=""
 apply_cpu_profile() {
   mode="$1"
+  if [ "$IS_SP9_HYBRID" = "1" ]; then
+    case "$mode" in
+      power)
+        gov="powersave"; p_epp="power"; e_epp="power"
+        p_max="1300000"; e_max="1800000"
+        no_turbo="1"; max_pct="50"; plat="balanced"
+        top_cs="$E_CPUSET"
+        ;;
+      balance_power)
+        gov="powersave"; p_epp="balance_power"; e_epp="balance_power"
+        p_max="3200000"; e_max="2600000"
+        no_turbo="0"; max_pct="85"; plat="balanced"
+        top_cs="$ALL_CPUSET"
+        ;;
+      performance)
+        gov="performance"; p_epp="performance"; e_epp="performance"
+        p_max="4400000"; e_max="3300000"
+        no_turbo="0"; max_pct="100"; plat="performance"
+        top_cs="$ALL_CPUSET"
+        ;;
+      *)
+        gov="powersave"; p_epp="balance_performance"; e_epp="balance_power"
+        p_max="3800000"; e_max="3300000"
+        no_turbo="0"; max_pct="85"; plat="balanced"
+        top_cs="$ALL_CPUSET"
+        ;;
+    esac
+    EXPECTED_P_EPP="$p_epp"
+    for _id in $P_CORES $E_CORES; do
+      echo "$gov" > "/sys/devices/system/cpu/cpu${_id}/cpufreq/scaling_governor" 2>/dev/null
+    done
+    if [ "$no_turbo" = "0" ]; then
+      echo 0 > /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null
+      echo "$max_pct" > /sys/devices/system/cpu/intel_pstate/max_perf_pct 2>/dev/null
+    fi
+    for _id in $P_CORES; do
+      echo "$p_max" > "/sys/devices/system/cpu/cpu${_id}/cpufreq/scaling_max_freq" 2>/dev/null
+    done
+    for _id in $E_CORES; do
+      echo "$e_max" > "/sys/devices/system/cpu/cpu${_id}/cpufreq/scaling_max_freq" 2>/dev/null
+    done
+    if [ "$no_turbo" = "1" ]; then
+      echo "$max_pct" > /sys/devices/system/cpu/intel_pstate/max_perf_pct 2>/dev/null
+      echo 1 > /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null
+    fi
+    for _id in $P_CORES; do
+      echo "$p_epp" > "/sys/devices/system/cpu/cpu${_id}/cpufreq/energy_performance_preference" 2>/dev/null
+    done
+    for _id in $E_CORES; do
+      echo "$e_epp" > "/sys/devices/system/cpu/cpu${_id}/cpufreq/energy_performance_preference" 2>/dev/null
+    done
+    [ -w /sys/firmware/acpi/platform_profile ] && echo "$plat" > /sys/firmware/acpi/platform_profile 2>/dev/null
+    # Route background/foreground to all E-cores (4-11); keep top-app on E-cores under battery/power modes.
+    for _cs in background system-background restricted foreground foreground_window; do
+      [ -w "/dev/cpuset/${_cs}/cpus" ] && echo "$E_CPUSET" > "/dev/cpuset/${_cs}/cpus" 2>/dev/null
+    done
+    for _cs in top-app camera-daemon; do
+      [ -w "/dev/cpuset/${_cs}/cpus" ] && echo "$top_cs" > "/dev/cpuset/${_cs}/cpus" 2>/dev/null
+    done
+    return 0
+  fi
+
   case "$mode" in
     power)
       gov="powersave"
@@ -178,14 +279,21 @@ if [ -w /sys/bus/serial/drivers/surface_serial_hub/bind ]; then
   done
 fi
 
-# Surface Pro 8 (Tiger Lake) supports real s2idle suspend cleanly once ithc is hidraw-only;
+# Surface Pro 8 (Tiger Lake) and Surface Pro 9 (Alder Lake, with pcie_port_pm=off + balanced profile)
+# support real s2idle suspend cleanly once ithc is hidraw-only;
 # only hold gbos_nos2idle on other Surface models (e.g. Surface Laptop 7 Lunar Lake).
 # Only with that driver loaded (kernel/surface/sp8-ithc-hidraw.patch): a kernel without it keeps the wake lock, as before.
 ALLOW_S2IDLE=0
 if grep -qx 'Surface Pro 8' /sys/class/dmi/id/product_name 2>/dev/null && [ -d /sys/module/ithc ]; then
   ALLOW_S2IDLE=1
+elif grep -qx 'Surface Pro 9' /sys/class/dmi/id/product_name 2>/dev/null && [ -d /sys/module/ithc ] && grep -qw 'pcie_port_pm=off' /proc/cmdline 2>/dev/null; then
+  ALLOW_S2IDLE=1
 fi
-[ "$ALLOW_S2IDLE" = "0" ] && echo "gbos_nos2idle" > /sys/power/wake_lock 2>/dev/null
+if [ "$ALLOW_S2IDLE" = "1" ]; then
+  echo "gbos_nos2idle" > /sys/power/wake_unlock 2>/dev/null
+else
+  echo "gbos_nos2idle" > /sys/power/wake_lock 2>/dev/null
+fi
 settings put global lid_behavior 1 2>/dev/null
 
 # Check if User 10 already requested a profile before daemon restart (skip while Battery Saver is active)
@@ -200,10 +308,17 @@ if [ "$_init_bs" != "1" ] && [ -f /data/user/10/com.gbos.surfacepower/files/desi
 fi
 
 active_profile=$(cat "$PROFILE_FILE" 2>/dev/null | tr -d ' \r\n')
-[ -z "$active_profile" ] && active_profile="balance_performance"
+if [ -z "$active_profile" ]; then
+  if [ "$IS_SP9_HYBRID" = "1" ] && [ "$(cat /sys/class/power_supply/ADP1/online 2>/dev/null)" = "0" ]; then
+    active_profile="balance_power"
+  else
+    active_profile="balance_performance"
+  fi
+fi
 sync_app_desired_files "$active_profile"
 apply_cpu_profile "$active_profile"
 last_applied_profile="$active_profile"
+last_ac_online=$(cat /sys/class/power_supply/ADP1/online 2>/dev/null | tr -d ' \r\n')
 
 last_lid="open"
 saved_brt=26786
@@ -348,14 +463,33 @@ while true; do
       last_lid="open"
     else
       cur_sys_epp=$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null | tr -d ' \r\n')
-      if [ "$active_profile" != "$last_applied_profile" ] || [ "$cur_sys_epp" != "$active_profile" ]; then
+      if [ "$IS_SP9_HYBRID" = "1" ]; then
+        _ac_now=$(cat /sys/class/power_supply/ADP1/online 2>/dev/null | tr -d ' \r\n')
+        if [ -n "$_ac_now" ] && [ "$_ac_now" != "$last_ac_online" ]; then
+          last_ac_online="$_ac_now"
+          if [ "$bs_active" != "1" ] && [ "$active_profile" != "power" ] && [ "$active_profile" != "performance" ]; then
+            if [ "$_ac_now" = "0" ]; then
+              active_profile="balance_power"
+            else
+              active_profile="balance_performance"
+            fi
+            echo "$active_profile" > "$PROFILE_FILE" 2>/dev/null
+            sync_app_desired_files "$active_profile"
+          fi
+        fi
+        _want_epp="${EXPECTED_P_EPP:-$active_profile}"
+      else
+        _want_epp="$active_profile"
+      fi
+      if [ "$active_profile" != "$last_applied_profile" ] || [ "$cur_sys_epp" != "$_want_epp" ]; then
         apply_cpu_profile "$active_profile"
         last_applied_profile="$active_profile"
       fi
     fi
   fi
 
-  # Live telemetry export
+  # Live telemetry export (only pay the 12-core sysfs loop if com.gbos.surfacepower is installed)
+  if [ -d /data/user/10/com.gbos.surfacepower/files ] || [ -d /data/user/0/com.gbos.surfacepower/files ]; then
   cur_epp=$(cat /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference 2>/dev/null | tr -d ' \r\n')
   cur_gov=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null | tr -d ' \r\n')
   cur_freq_khz=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null | tr -d ' \r\n')
@@ -405,6 +539,7 @@ EOF_STAT
     chmod 0666 "$stat_tmp" 2>/dev/null
     mv -f "$stat_tmp" "$stat_file" 2>/dev/null
   done
+  fi
 
-  sleep 1
+  sleep 3
 done
