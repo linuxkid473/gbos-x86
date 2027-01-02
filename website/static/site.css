@@ -97,3 +97,6 @@ table.spec td:first-child{white-space:normal}th,td{padding:10px}table.forum .num
 .badge.pending{color:var(--blue);background:rgba(11,95,255,.12)}.badge.no{color:var(--err);background:rgba(192,38,45,.12)}
 @media (prefers-color-scheme:dark){.badge.works{color:#4ac26b}.badge.partial{color:#e3b341}.badge.pending{color:#6ea8ff}.badge.no{color:#ff7b72}}
 @media(max-width:820px){.laptops{grid-template-columns:1fr}}
+.coffee{background:#ffdd00;color:#1f2329;text-align:center;font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;padding:6px 12px}
+.coffee a{color:#1f2329;text-decoration:none}.coffee a:hover{text-decoration:underline}
+.cta{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
