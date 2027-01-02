@@ -120,7 +120,7 @@ often the reason: `sudo tmutil thinlocalsnapshots / 10000000000 4` removes them.
 ### 5. Install
 
 1. Start the Mac with the stick in, holding **Option (⌥)**, and choose **EFI Boot**. If there are two, the right one opens rEFInd's menu.
-2. Start **gbOS86**, then choose **Install or update** and the disk `/dev/nvme0n1`.
+2. Start **gbOS86**, then choose **Install or update** (press **2**, or the arrow keys and Enter) and the disk `/dev/nvme0n1`.
 3. Check the list: two partitions of macOS and the free space. Choose **1 (Dual-Boot)**. *Full clean install* erases macOS.
 4. When it is done, power off and remove the stick.
 
@@ -152,8 +152,8 @@ This Mac has only real sleep (ACPI S3), no "modern standby". Three things were w
 - Twice in 57 sleeps the laptop crashed or reset itself with the lid closed. Before S3 the last devices need 1.7 seconds to switch off.
   Android's clock tick at the full minute came in that time and cancelled the sleep. That cost the Thunderbolt USB controller, once also
   the Wi-Fi card, and the laptop did not survive the next sleep. With patch 9105 a timer, the lid or the power button no longer cancels a
-  sleep that late; 9103 and 9104 save the Wi-Fi card and its driver if something else does. Since then: 20 of 20 sleeps, with the clock
-  tick at the critical moment in three.
+  sleep that late; 9103 and 9104 save the Wi-Fi card and its driver if something else does. Since then: 78 of 78 sleeps, with the clock
+  tick at the critical moment in ten.
 
 So if the lid is opened again in just those 1.7 seconds, the Mac sleeps all the same. Any key wakes it.
 
@@ -175,7 +175,7 @@ lid, the Mac has reset itself.
 | same, `9101-*` to `9105-*` | our five sleep patches (GPL-2.0). `kernel/isa_emu_test/run_t2_s3_qemu.py` tests them in virtual machines |
 | `kernel/t2linux/patch_t2audio_pcm.py` | the T2 takes only 24-bit sound in one layout, and Google's audio HAL fills it differently (very loud, distorted). The driver now offers 16 and 32 bits and converts |
 | `kernel/configure_whl.py` | the T2 drivers, Apple's battery interface (`ACPI_SBS`), and `BRCMFMAC_PCIE=y`: it was set to `m`, which Kconfig ignores for this option, so no PCIe Broadcom card had a driver |
-| `usb/stage0_init.sh`, `kernel/stage0_modules.txt` | keyboard and trackpad drivers in the initramfs, so they work in the start menu and the installer |
+| `usb/stage0_init.sh`, `kernel/stage0_modules.txt` | keyboard and trackpad drivers in the initramfs, so the keyboard works in the start menu and the installer |
 | `usb/hwdetect.sh` | loads the T2 and Broadcom helper modules by hand (busybox `modprobe` and this kernel do not do it), and sets `brcmfmac.feature_disable=0x82000` on T2 Macs only: without it, Wi-Fi does not connect with Android's `wpa_supplicant` |
 | `usb/hook.sh`, `usb/sleepdiag.sh` | sleep, on T2 Macs only; the sleep test, on any laptop |
 | `usb/hook.sh` | the trackpad. While the camera runs, the T2 hands its reports over two or three at a time. Android takes that for a jump to another finger and dropped most of the movement. A settings file (IDC) switches that filter off, for a T2 Mac's own trackpad only |
