@@ -30,7 +30,7 @@ def patch_file(path, marker, replacements, older=None):
         return
     if older and older in s:
         sys.exit(f"t2audio-pcm: {path} was patched by an older version of this script and would keep its code. "
-                 "Start from fresh sources: docker volume rm gbos-ksrc, then kernel/fetch_kernel_sources.sh")
+                 "Put back the pcm.c of patch 1001 in this build's docker volume (GBOS_KERNEL_VOLUME, default gbos-ksrc), or build in a new one.")
     for name, old, new in replacements:
         assert old in s, f"t2audio-pcm: anchor '{name}' not found in {path}"
         s = s.replace(old, new, 1)
