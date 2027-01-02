@@ -66,8 +66,8 @@ stay. They may not be redistributed, so no set can bring them back:
 
 * An update leaves them where they are, and so does a rollback. Only a set that brings a file of the same name replaces it.
 * The app's check does not count them as changes. `sysupdate.sh audit` lists them as `own`.
-* **The update that first brings this rule still deletes them,** because the version installed before makes that update. Put them back
-  once; later updates keep them.
+* The update that first brings this rule is still made by the version installed before, which moves them away. The new version puts
+  them back once Android has started, so Wi-Fi or the webcam is missing until the next restart.
 * The stick's menu 1 replaces these folders as a whole. Keep the files on the stick too.
 * The list is `SU_OWN` in `usb/sysupdate.sh`.
 
@@ -103,6 +103,7 @@ tools/verify_system_update.sh build/system-updates/gbos86-update-...   # the dev
   `usb/out/BOOTX64.EFI` of the commit (`--kernel` overrides).
 * `camera/` is left out unless `--with-dir camera`: it is calibration extracted from one laptop's Windows files. A laptop keeps its
   own `camera/` because a set that does not mention a top-level folder never touches it.
+* [Files of your own](#files-of-your-own) are left out too, also when `--tree` is a stick that holds them.
 * **The Google build** comes from `patched/MANIFEST`'s `# build` line. It must match `lapis/BUILD` and, when the `gbos-erofs` docker
   image exists, `super.img`'s own `build.prop` (`dump.erofs`). The laptop checks `super.img` again before installing it.
 * `--seq N` is the update number (default: UTC `yyyymmddHHMM`); a laptop only takes a higher one. `--tar` also writes one `.tar`

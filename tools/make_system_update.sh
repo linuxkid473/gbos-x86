@@ -112,6 +112,13 @@ compose() {
       | grep -v -e '/\.DS_Store$' -e '/desktop\.ini$' | sort -u | while read -r _p; do printf '%s\t%s\n' "$_p" "$(src_of "$_p")"; done >> "$T/list"
   done
   sort -t "$(printf '\t')" -k1,1 -u "$T/list" -o "$T/list"
+  # a bundle never holds the files only their owner may have (sysupdate.sh SU_OWN); --tree can be an owner's stick
+  _own=; [ "$MODE" = tree ] || _own=$(sed -n "s/^SU_OWN='\(.*\)'\$/\1/p" "$SRC/sysupdate.sh" 2>/dev/null) || :
+  _left=; [ -z "$_own" ] || _left=$(awk -F '\t' -v OWN="$_own" 'tolower($1) ~ OWN { printf " %s", $1 }' "$T/list")
+  if [ -n "$_left" ]; then
+    echo "note: left out, only their owner may have them:$_left" >&2
+    awk -F '\t' -v OWN="$_own" 'tolower($1) !~ OWN' "$T/list" > "$T/list.n" && mv "$T/list.n" "$T/list"
+  fi
   # sysupdate.pub: it must hold a key, or every later update would be refused
   _ps=$(awk -F '\t' '$1 == "sysupdate.pub" { print $2 }' "$T/list")
   if [ "$MODE" != tree ] && ! pub_has_key "$_ps"; then
