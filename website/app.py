@@ -539,7 +539,7 @@ def route_sitemap(req):
 
 
 STATIC_PAGES = {'/hardware': ('Hardware', pages.hardware, 'Supported Intel laptops, Wi-Fi, Bluetooth, audio, touchpad and graphics for gbOS86.'),
-                '/download': ('Get gbOS86', pages.download, 'How to build the gbOS86 image from Google\'s recovery image and flash it.'),
+                '/download': ('Get gbOS86', pages.download, 'Download the gbOS86 USB maker for Windows, Mac or Linux.'),
                 '/faq': ('FAQ', pages.faq, 'Frequently asked questions about gbOS86.'),
                 '/about': ('About', pages.about, 'About gbOS86, who makes it and how it works.')}
 

@@ -73,7 +73,7 @@ NAV = [('docs', 'Install &amp; Docs', '/docs'), ('hardware', 'Hardware', '/hardw
 
 def layout(req, title, body, desc='', nav=''):
     full = 'gbOS86' if title.startswith('gbOS86') else title + ' | gbOS86'
-    desc = desc or 'gbOS86: GooglebookOS for non-Google PCs. Patched, with hardware detection for Intel 6th-gen and newer laptops.'
+    desc = desc or 'gbOS86: GooglebookOS for non-Google PCs. Patched, with hardware detection for Intel and AMD laptops.'
     links = ''.join('<a href="%s"%s>%s</a>' % (u, ' class="on"' if k == nav else '', t) for k, t, u in NAV)
     if req.user:
         acct = ('<a class="user" href="/u/%s">%s</a>%s<form method="post" action="/logout" class="inline">%s<button class="link">Log out</button></form>'
@@ -87,6 +87,7 @@ def layout(req, title, body, desc='', nav=''):
 <meta property="og:image" content="https://gbos86.com/static/og.png"><meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#0b5fff"><link rel="icon" href="/static/favicon.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="stylesheet" href="/static/site.css?v=%s"></head><body>
+<div class="coffee"><a href="https://buymeacoffee.com/vihaannathan" rel="noopener" target="_blank">&#9749; Buy me a coffee</a></div>
 <header class="top"><div class="wrap bar">
 <a class="brand" href="/"><img src="/static/laptop.png" alt="" width="46" height="25"><span>gb<b>OS</b>86</span></a>
 <button class="burger" aria-label="Menu" aria-expanded="false" data-burger>&#9776;</button>
@@ -94,16 +95,16 @@ def layout(req, title, body, desc='', nav=''):
 <div class="acct" id="acct">%s</div></div></header>
 <main class="wrap">%s</main>
 <footer><div class="wrap foot"><div><strong>gbOS86</strong> GooglebookOS for Non-Google PCs<br>
-<span class="mut">Community project. Not affiliated with or endorsed by Google. Android and Chrome are trademarks of Google LLC.</span></div>
+<span class="mut">Community project. Not affiliated with or endorsed by Google. Android and Chrome are trademarks of Google LLC.</span><br><span class="mut">Free and built in spare time. <a href="https://buymeacoffee.com/vihaannathan" rel="noopener" target="_blank">&#9749; Buy me a coffee</a></span></div>
 <div class="flinks"><a href="/docs/install">Install guide</a><a href="/hardware">Hardware</a><a href="/forum">Forum</a><a href="https://discord.gg/h9AD9fSnDT" rel="noopener" target="_blank">Discord</a><a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub</a><a href="/faq">FAQ</a><a href="/contact">Contact</a></div></div></footer>
 <script src="/static/site.js?v=%s" defer></script></body></html>''' % (e(full), e(desc), e(full), e(desc), CSS_V, links, acct, body.replace('<!--CAP-->', captcha()), JS_V)
 
 
 WELCOME_POST = '''Welcome to the gbOS86 community.
 
-gbOS86 runs Google's Googlebook OS on ordinary Intel laptops. It boots from a USB stick (live), installs to the internal SSD, or updates an existing install without touching your data.
+gbOS86 runs Google's Googlebook OS on ordinary Intel and AMD laptops. It boots from a USB stick (live), installs to the internal SSD, or updates an existing install without touching your data.
 
-**What works today:** Intel 6th gen and newer, Intel graphics, boot-time hardware detection for Wi-Fi, Bluetooth, sound, touchpad, brightness and display. Forty-one machines have been tried so far (Dell Latitude 5300, Acer Aspire Lite AL15-52, HP Envy 13, ThinkPad T470, Intel NUC8BEH, MSI Sword 16 HX and Dell Inspiron 14 Plus 7440 work; others partly or not yet): https://gbos86.com/hardware. Your reports matter.
+**What works today:** Intel 4th gen and newer or AMD Ryzen (AVX2 is needed), with Wi-Fi, Bluetooth, sound and touchpad drivers picked at every start. See what people have tried: https://gbos86.com/hardware. Your reports matter.
 
 **How to help**
 - Read the install guide: https://gbos86.com/docs/install
@@ -119,19 +120,24 @@ def home(req, cats, latest, news, st):
     lat = ''.join('<li><a href="/forum/t/%d">%s</a><span>%s &middot; %s &middot; %s</span></li>' % (t['id'], e(t['title']), e(t['ctitle']), e(t['author']), ago(t['last_post'])) for t in latest) \
         or '<li class="mut">No threads yet. Be the first.</li>'
     nw = ''.join('<li><a href="/forum/t/%d">%s</a><span>%s</span></li>' % (n['id'], e(n['title']), ago(n['created'])) for n in news)
-    return '''
+    page = '''
 <section class="hero"><div class="hero-text">
 <p class="eyebrow">GooglebookOS for Non-Google PCs</p>
 <h1>Run Googlebook OS on the laptop you already own.</h1>
-<p class="lead">gbOS86 is a patched, hardware-detecting build of Google's Googlebook OS for Intel 6th-gen and newer laptops. Boot it from a USB stick, or install it to the SSD.</p>
-<div class="cta"><a class="btn" href="/docs/install">Install guide</a><a class="btn ghost" href="/hardware">Is my laptop supported?</a><a class="btn ghost" href="/forum">Community forum</a><a class="btn ghost" href="https://discord.gg/h9AD9fSnDT" rel="noopener" target="_blank">Join Discord</a><a class="btn ghost" href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub</a></div>
-<ul class="chips"><li>SHA-NI / VNNI / GFNI / VAES patched</li><li>Auto-detects Wi-Fi, Bluetooth, sound, touchpad</li><li>Live USB, install or update</li></ul>
+<p class="lead">gbOS86 is a patched, hardware-detecting build of Google's Googlebook OS for Intel and AMD laptops. Make a USB stick with one program, try it live, then install it if you like it.</p>
+<div class="cta"><a class="btn" href="/download">Download the USB maker</a><a class="btn ghost" href="/docs/install">Install guide</a><a class="btn ghost" href="/hardware">Is my laptop supported?</a><a class="btn ghost" href="/forum">Community forum</a><a class="btn ghost" href="https://discord.gg/h9AD9fSnDT" rel="noopener" target="_blank">Join Discord</a><a class="btn ghost" href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub</a></div>
+<ul class="chips"><li>Windows, Mac and Linux image maker</li><li>Secure Boot and touch menu</li><li>Updates from an app, no stick needed</li><li>Live, install or dual boot</li></ul>
 </div><div class="hero-art"><img src="/static/logo.png" alt="gbOS86 logo: a laptop running Googlebook OS" width="420" height="420"></div></section>
 
 <section class="demo card"><div class="demo-text"><p class="eyebrow">Running on a Dell Latitude 5300</p><h2>See it running</h2>
 <p>Googlebook OS running on a Dell Latitude 5300 business laptop (Intel i5-8365U): the desktop and taskbar, the Bluetooth and Wi-Fi quick settings, the touchpad and keyboard.</p>
-<p class="mut">43 seconds, no sound, filmed on the laptop itself. Twenty-one machines have been tried so far, see the <a href="/hardware#tested">list</a>; <a href="/hardware">help us find out about yours</a>.</p></div>
+<p class="mut">43 seconds, no sound, filmed on the laptop itself. See the <a href="/hardware#tested">laptops people have tried</a>, and <a href="/hardware">help us find out about yours</a>.</p></div>
 <video controls preload="metadata" playsinline poster="/static/demo-poster.jpg" width="320" height="568"><source src="/static/demo.mp4" type="video/mp4">Your browser can't play this video. <a href="/static/demo.mp4">Download it</a>.</video></section>
+
+<section class="card"><h2>New: make the stick with one program</h2>
+<p>No Docker, WSL, Python or git. It checks your computer, downloads what it needs, builds the image and writes the stick.</p>
+<div class="cta">@DL@</div>
+<p class="mut">It is new, so <a href="/forum/c/support">tell us</a> if something goes wrong. <a href="/download">What you need</a>.</p></section>
 
 <section class="grid3">
 <div class="card"><h3>Patched for your CPU</h3><p>Google's OS expects instructions older chips lack. gbOS86 emulates them in the kernel and pre-patches the hot libraries, so boot and Play Store installs stay fast.</p></div>
@@ -145,8 +151,9 @@ def home(req, cats, latest, news, st):
 
 <section class="card"><h2>Forums</h2><ul class="catlist">%s</ul></section>
 
-<section class="notice"><strong>Tried so far:</strong> Forty-one machines. Dell Latitude 5300, Acer Aspire Lite AL15-52, Lenovo ThinkPad T470, Intel NUC8BEH, MSI Sword 16 HX, Dell Inspiron 14 5440 and Dell Inspiron 14 Plus 7440 work; HP OmniBook 7 and Dell XPS 16 partly; Framework 13 Pro and the Pixelbook Go have a fix pending; HP 14-ne0013dx does not. See the <a href="/hardware#tested">full list</a>. Post your laptop in
+<section class="notice"><strong>Tried so far:</strong> @SUMMARY@. See the <a href="/hardware#tested">full list</a>. Post your laptop in
 <a href="/forum/c/hardware">Hardware Compatibility</a> and attach <code>hwdetect.txt</code>.</section>''' % (lat, nw, st['members'], st['threads'], st['posts'], cat_rows)
+    return page.replace('@DL@', downloads()).replace('@SUMMARY@', laptops.summary())
 
 
 # ------------------------------------------------------------------ forum
@@ -275,54 +282,64 @@ def admin(req, msgs, users):
 
 
 # ------------------------------------------------------------------ content pages
+REL = 'https://github.com/linuxkid473/gbos-x86/releases/download/usb-maker/'
+
+
+def downloads():
+    return ''.join('<a class="btn%s" href="%s%s">%s</a>' % (c, REL, f, t) for c, f, t in (
+        ('', 'gbos86-builder-windows.zip', 'Windows'), ('', 'gbos86-builder-mac.zip', 'Mac (Apple Silicon)'),
+        ('', 'gbos86-builder-linux.tar.gz', 'Linux (x86-64)')))
+
+
 def guide(req):
     return '''<div class="doc"><h1>Install guide</h1>
-<p class="lead">From a blank USB stick to a running Googlebook OS. Read it through once before you start: step 4 can erase your laptop's drive.</p>
-<div class="toc card"><strong>On this page</strong><a href="#need">What you need</a><a href="#flash">1. Flash the stick</a><a href="#boot">2. Boot it</a><a href="#live">3. Try it live</a><a href="#install">4. Install</a><a href="#update">5. Update later</a><a href="#trouble">If something is wrong</a></div>
+<p class="lead">From a blank USB stick to a running Googlebook OS. Read it through once before you start: installing can erase your laptop's drive.</p>
+<div class="toc card"><strong>On this page</strong><a href="#need">What you need</a><a href="#flash">1. Make the stick</a><a href="#boot">2. Start from it</a><a href="#live">3. Try it live</a><a href="#install">4. Install</a><a href="#update">5. Update later</a><a href="#trouble">If something is wrong</a></div>
 
 <h2 id="need">What you need</h2>
-<ul><li>A laptop with an <strong>Intel 6th-gen (Skylake) or newer CPU with AVX</strong> (many Celeron, Pentium and Atom chips have none and cannot run it) and Intel graphics. See <a href="/hardware">Hardware</a>.</li>
-<li>A <strong>USB stick of 8 GB or more</strong> (it will be erased).</li>
-<li>The gbOS86 image (<a href="/download">how to get it</a>) and a flashing tool: balenaEtcher, Rufus, or <code>dd</code>.</li>
-<li>For installing: a laptop with an <strong>internal NVMe SSD</strong> that you are happy to erase, and a backup of anything on it. Live mode touches nothing and works without NVMe.</li></ul>
+<ul><li>A laptop with a 64-bit processor that has <strong>AVX2</strong>: Intel Core 4th generation or newer, or AMD Ryzen. Most Celeron, Pentium and Atom chips do not have it. See <a href="/hardware">Hardware</a>.</li>
+<li>A <strong>USB stick of 16 GB or more</strong> (it will be erased).</li>
+<li>A Windows, Mac (Apple Silicon) or Linux computer with about <strong>25 GB free</strong> to make the stick.</li>
+<li>For installing: a backup of anything you care about on the laptop. Live mode needs no disk at all.</li></ul>
 
-<h2 id="flash">1. Flash the stick</h2>
-<p>Write the whole <code>.img</code> file to the USB stick (not copy it as a file). With balenaEtcher: Flash from file, select the image, select the stick, Flash. On macOS or Linux:</p>
-<pre><code>sudo dd if=gbOS86.img of=/dev/rdiskN bs=4m   # macOS (check N with diskutil list)
-sudo dd if=gbOS86.img of=/dev/sdX bs=4M status=progress   # Linux</code></pre>
+<h2 id="flash">1. Make the stick</h2>
+<p>Download the USB maker and open it. It builds the image from Google's recovery download (7.7 GB, plus a few hundred MB) and writes it to the stick.</p>
+<div class="cta">@DL@</div>
+<p><a href="/download">If your computer will not open it</a>, or if you prefer the command line.</p>
 
-<h2 id="boot">2. Boot it</h2>
-<ol><li>Plug the stick into the laptop and power on.</li><li>Press the boot-menu key (F12 on Dell and Lenovo, F9 on HP, Esc or F8 on Asus, F12 on Acer) and choose the USB stick (UEFI).</li>
-<li>In firmware settings, turn <strong>Secure Boot off</strong> if the stick will not start.</li></ol>
-<p>The gbOS86 menu appears with a 10 second timer:</p>
-<table class="plain"><tr><td><b>1</b></td><td>Live from USB. Nothing is saved.</td></tr><tr><td><b>2</b></td><td>Install or update on the internal SSD.</td></tr><tr><td><b>3</b></td><td>Boot the installed system (default when one exists).</td></tr></table>
+<h2 id="boot">2. Start from it</h2>
+<ol><li>Plug the stick into the laptop and power on.</li><li>Press the boot-menu key (often F12, F9 or Esc) and choose the USB stick (UEFI).</li>
+<li>Either turn <strong>Secure Boot off</strong> in the firmware settings (simplest), or leave it on and <a href="/docs/secure-boot">approve the gbOS86 key once</a>.</li></ol>
+<p>The gbOS86 menu appears with a countdown. Tap a button, or use the keyboard.</p>
+<table class="plain"><tr><td><b>1</b></td><td>Live from USB.</td></tr><tr><td><b>2</b></td><td>Install or update on the internal disk.</td></tr><tr><td><b>3</b></td><td>Boot the installed system (shown when one exists).</td></tr></table>
 
 <h2 id="live">3. Try it live</h2>
-<p>Choose <b>1</b>. The first boot takes a while because some CPU instructions are emulated. At the first screen your Wi-Fi, Bluetooth, sound, touchpad and brightness should work; if not, see <a href="#trouble">troubleshooting</a>.</p>
+<p>Choose <b>1</b>. The first start takes a while. Check that your Wi-Fi, Bluetooth, sound and touchpad work; if not, see <a href="#trouble">troubleshooting</a>.</p>
 
-<h2 id="install">4. Install to the internal SSD</h2>
-<div class="notice warn"><strong>This erases the internal drive.</strong> The installer will show the drive's model and serial number and make you type that serial number on the laptop before it erases anything. There is no way to skip it.</div>
-<ol><li>Boot the stick and choose <b>2</b>.</li><li>The installer shows the NVMe drive's model, size and serial number and says everything on it will be erased. To continue you type the serial number exactly as shown; anything else cancels.</li>
-<li>It partitions the drive, copies the system and data partitions, verifies every file with a checksum, and tells you when to remove the stick.</li><li>Remove the stick and boot from the internal drive.</li></ol>
+<h2 id="install">4. Install</h2>
+<p>Choose <b>2</b>. You can install <strong>next to Windows or Linux</strong> in unallocated free space (24 GB or more), or give gbOS86 the whole disk.</p>
+<div class="notice warn"><strong>The whole-disk install erases the drive.</strong> The installer shows the drive's model and serial number, and you have to type that serial number on the laptop before it erases anything. There is no way to skip it.</div>
+<ul><li>NVMe, eMMC and SATA disks work. The firmware must show the disk in AHCI mode, not RAID or Intel RST. Windows may not start after that change unless you prepare it first.</li>
+<li>Dual boot needs Secure Boot off.</li></ul>
 
 <h2 id="update">5. Update later</h2>
-<p>Boot a newer stick and choose <b>2</b>. When it finds an existing install it offers <b>1) Update</b> (keeps apps, accounts and settings) or <b>2) Reinstall</b> (erases). Choose 1, wait for "Update done", then remove the stick.</p>
+<p>Installed laptops update from the <strong>gbOS86 Updater</strong> app, without the stick. Apps, accounts and files stay. You can also boot a newer stick, choose <b>2</b>, then <b>Update</b>.</p>
 
 <h2 id="trouble">If something is wrong</h2>
-<ul><li>Black screen or reboot loop on the stick: try another USB port (a USB 2.0 port is often more reliable), and check Secure Boot is off.</li>
-<li>Edit <code>gbos/gbos.cfg</code> on the stick from any computer: <code>HWDETECT=0</code> turns off auto-detection; <code>LOAD_I915=0</code> avoids the graphics driver if the screen freezes right after it loads; <code>RESOLUTION</code> and <code>DENSITY</code> change the UI size.</li>
-<li>Every boot writes logs to <code>gbos/logs/boot-N/</code> on the stick. <code>hwdetect.txt</code> lists your devices, which ones got a driver, and any missing firmware. Post it in the <a href="/forum/c/support">support forum</a>.</li></ul></div>'''
+<ul><li>Black screen, a stuck blinking cursor or a reboot loop: try another USB port (USB 2.0 is often more reliable), and send the logs below.</li>
+<li>Edit <code>gbos/gbos.cfg</code> on the stick from any computer: <code>HWDETECT=0</code> turns off auto-detection; <code>LOAD_I915=0</code> avoids the Intel graphics driver; <code>DENSITY</code> changes the size of everything.</li>
+<li>Every start writes logs to <code>gbos/logs/boot-N/</code> on the stick. <code>hwdetect.txt</code> lists your devices. Zip the newest folder and post it in the <a href="/forum/c/support">support forum</a>.</li></ul></div>'''.replace('@DL@', downloads())
 
 
 def hardware(req):
     return '''<div class="doc"><h1>Hardware</h1>
-<p class="lead">gbOS86 targets <strong>Intel 6th-gen (Skylake) and newer</strong> laptops with Intel graphics. At every boot it reads your devices and loads matching drivers.</p>
-<div class="notice"><strong>Be realistic:</strong> twenty-one machines have been tried, eight of them fully working. Newer chips (Core Ultra, Wi-Fi 7) are the weak spot. Reports from your laptop make this table real: <a href="/forum/c/hardware">post yours</a>.</div>
+<p class="lead">gbOS86 runs on <strong>Intel (4th gen and newer) and AMD Ryzen</strong> laptops; it needs AVX2. At every boot it reads your devices and loads matching drivers.</p>
+<div class="notice"><strong>So far:</strong> ''' + laptops.summary() + '''. Reports from your laptop make this table real: <a href="/forum/c/hardware">post yours</a>.</div>
 <h2 id="tested">Laptops people have tried</h2>
 ''' + laptops.table_html() + '''
 <h2>What the drivers cover</h2>
 <table class="spec"><thead><tr><th>Area</th><th>Supported</th></tr></thead><tbody>
-<tr><td>CPU</td><td>Intel Core, 6th gen and newer, with AVX (check <code>grep avx /proc/cpuinfo</code> on any Linux; many Celeron/Pentium/Atom chips lack it and boot stops with a message). Missing instructions (SHA-NI, AVX-VNNI, GFNI, VAES, VPCLMULQDQ, AVX-IFMA) are emulated in the kernel; the hottest code is pre-patched. Faster on newer CPUs that have them natively.</td></tr>
+<tr><td>CPU</td><td>Intel Core 4th gen and newer, or AMD Ryzen, with AVX2 (check <code>grep avx2 /proc/cpuinfo</code> on any Linux; many Celeron/Pentium/Atom chips lack it and boot stops with a message). Missing instructions (SHA-NI, AVX-VNNI, GFNI, VAES, VPCLMULQDQ, AVX-IFMA) are emulated in the kernel; the hottest code is pre-patched. Faster on newer CPUs that have them natively.</td></tr>
 <tr><td>Graphics, display</td><td>Intel i915 from Skylake to Raptor Lake, eDP panels, HDMI/DP. Newer chips use xe, which needs its own firmware (a Framework 13 Pro stayed black without it); see the list above. Colour fixes apply to i915 only. AMD Radeon: supported. The GPU draws the desktop through a project-built RADV Vulkan driver, with software rendering (slow) as the fallback. Video is decoded by the CPU.</td></tr>
 <tr><td>Brightness</td><td>Backlight class and ACPI video, plus laptop hotkey drivers (Dell, HP, ThinkPad, IdeaPad, Asus, Acer, Samsung, MSI, Sony, Fujitsu, LG, Intel HID).</td></tr>
 <tr><td>Wi-Fi</td><td>Intel 7260/7265, 8265, 9000-series, AX200/201/210/211, BE200 (iwldvm and iwlmvm). Realtek rtw88 and rtw89. MediaTek mt7921/22/25. Qualcomm ath10k and ath11k. Broadcom brcmfmac.</td></tr>
@@ -332,7 +349,7 @@ def hardware(req):
 <tr><td>Storage</td><td><strong>Installing works to an internal NVMe, eMMC or SATA disk</strong> (M.2 SATA or 2.5"; a SATA disk is the target when the laptop has no NVMe or eMMC). The BIOS must show the disk in AHCI mode, not RAID or Intel RST. A USB stick and card readers are never a target. SD card readers (Realtek, SDHCI) are supported.</td></tr>
 <tr><td>Other</td><td>USB webcams (UVC), Ethernet (r8169, e1000e, igc, common USB adapters).</td></tr></tbody></table>
 <h2>Not supported</h2>
-<p>Suspend and resume, fingerprint readers, IPU6 MIPI cameras, NVIDIA and AMD discrete GPUs and ARM. Some security-chip features (Google GSC, Trusty) do not exist on other laptops, so they are replaced in software.</p>
+<p>Most fingerprint readers, some built-in cameras, NVIDIA graphics and ARM. Suspend works on some laptops only. Some security-chip features (Google GSC, Trusty) do not exist on other laptops, so they are replaced in software.</p>
 <h2>The ideal laptop</h2>
 <p>A 2018 to 2022 business laptop: <strong>Intel 8th to 11th gen, Intel UHD or Iris Xe graphics, 8 GB or more of RAM, NVMe SSD, 1080p panel, Intel Wi-Fi and Bluetooth, Intel HDA audio</strong>. Dell Latitude, Lenovo ThinkPad and HP EliteBook of that period are the most predictable.</p>
 <h2>Reporting your laptop</h2>
@@ -341,29 +358,37 @@ def hardware(req):
 
 def download(req):
     return '''<div class="doc"><h1>Get gbOS86</h1>
-<div class="notice warn"><strong>Why there is no download button.</strong> The image contains Google's OS and Google libraries that we patch. Redistributing those is not ours to do, so gbOS86 ships as <em>tools</em>: you build the image yourself from Google's public recovery image. Everything we wrote is in the build tools.</div>
-<h2>Build it in one command</h2>
+<p class="lead">One program that checks your computer, builds the image and writes it to a USB stick. No Docker, WSL, Python or git.</p>
+<div class="cta">@DL@</div>
+<div class="notice">It is new. If something goes wrong, <a href="/forum/c/support">tell us</a>, or use the command line below.</div>
+<h2>Before you start</h2>
+<ul><li>About 25 GB of free disk space.</li><li>A USB stick of 16 GB or more. Everything on it will be erased.</li><li>Time to download 7.7 GB from Google, plus a few hundred MB.</li></ul>
+<h2>If your computer will not open it</h2>
+<p>The program is not signed with a paid developer certificate, so your system asks first.</p>
+<ul><li><strong>Mac:</strong> open it once, then System Settings, Privacy &amp; Security, <b>Open Anyway</b>.</li>
+<li><strong>Windows:</strong> on the SmartScreen box, <b>More info</b>, then <b>Run anyway</b>.</li>
+<li><strong>Linux:</strong> <code>tar -xzf gbos86-builder-linux.tar.gz &amp;&amp; ./gbos86-builder</code></li></ul>
+<h2>Why there is no ready-made image</h2>
+<p>The image contains Google's OS, which is not ours to hand out. The program downloads it from Google and builds the image on your computer.</p>
+<h2>Command line instead</h2>
+<p>On macOS or Linux, with Docker and Python 3:</p>
 <pre><code>git clone https://github.com/linuxkid473/gbos-x86 &amp;&amp; cd gbos-x86
 ./build.sh</code></pre>
-<p>The script asks before downloading anything, then: fetches Google's public recovery image (7.7 GB) and extracts only the six partitions gbOS86 needs, gets a small busybox, the kernel modules and the firmware, and assembles <code>dist/gbOS86-DATE.img</code> (about 6.7 GB). Flash it to a USB stick of 8 GB or more (balenaEtcher, Rufus or <code>dd</code>), boot it, and follow the <a href="/docs/install">install guide</a>. <code>./build.sh --dry-run</code> shows what it would download.</p>
-<p>You need a Mac or Linux machine with Docker (running), Python 3 and about 35 GB free. The tools, the kernel patches and the full build notes are in the <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">open-source repository on GitHub</a>. It does not contain Google's OS images, which you download yourself; it does include the small set of patched Google libraries the build needs. Ask in the <a href="/forum/c/downloads">Downloads &amp; Builds</a> forum or on Discord if you get stuck.</p>
-<h2>What is inside</h2>
-<table class="spec"><tbody><tr><td>Kernel</td><td>Linux 6.18 (Android common), CPU-instruction emulation, Intel i915 with colour fixes, about 400 driver modules.</td></tr>
-<tr><td>Patched</td><td>libz and libcrypto without SHA-NI, bound before the first partition mounts so boot is not slowed by trapped instructions.</td></tr>
-<tr><td>Boot menu</td><td>Live, install or update, boot installed. Install needs the drive serial typed on the laptop.</td></tr>
-<tr><td>Detection</td><td>Boot-time device probing and driver loading, with a per-boot <code>hwdetect.txt</code> report.</td></tr></tbody></table></div>'''
+<p>Source, kernel patches and notes: <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub</a>. Next: the <a href="/docs/install">install guide</a>.</p></div>'''.replace('@DL@', downloads())
 
 
 def faq(req):
     qa = [('Is this official?', 'No. gbOS86 is an independent community project and is not affiliated with or endorsed by Google.'),
-          ('Will it work on my laptop?', 'If it has an Intel 6th-gen or newer CPU and Intel graphics, probably yes; see <a href="/hardware">Hardware</a>. Twenty-one machines have been tried (eight work fully; newer Core Ultra machines are the weak spot), see the <a href="/hardware#tested">list</a>. Try live mode first.'),
-          ('Can I break my laptop?', 'Live mode writes nothing to the internal drive. Installing erases the internal drive, and only after you type its serial number on the laptop. Back up first.'),
+          ('Will it work on my laptop?', 'It needs AVX2: Intel Core 4th generation or newer, or AMD Ryzen. Most such laptops start; sound, camera or Wi-Fi may be missing on some. See the <a href="/hardware#tested">tested list</a> and try live mode first.'),
+          ('Can I break my laptop?', 'Live mode does not write to the internal drive. A whole-disk install erases it, and only after you type its serial number on the laptop. Dual boot writes only into free space. Back up first.'),
           ('Why is the first boot slow?', 'Google\'s OS uses CPU instructions older chips lack. The kernel emulates them, which costs time. gbOS86 patches the worst offenders and loads those patches before they can slow boot.'),
-          ('Does Wi-Fi / Bluetooth / sound work?', 'On the Dell Latitude 5300 and the Acer Aspire Lite AL15-52, yes (the Acer needed firmware fixes that are now in the build). On Core Ultra machines Wi-Fi is the open problem. See the <a href="/hardware#tested">tested list</a> and send us your <code>hwdetect.txt</code>.'),
-          ('Does suspend work?', 'Not yet.'),
-          ('Why can I not download the image?', 'It contains Google\'s OS and patched Google libraries. See <a href="/download">Get gbOS86</a>.'),
-          ('Does it work on AMD or ARM?', 'AMD Ryzen laptops with integrated graphics are supported: an MSI Modern 15 B7M, an HP OmniBook 5 and an Acer Aspire A515-46 are reported working, with AMD graphics drawn by the CPU or by a project-built RADV driver, and some gaps (see the Hardware list). ARM is not supported.'),
-          ('How do I update?', 'Boot a newer stick, choose 2 (install or update), then Update. Your data is kept.'), ('Can I install on a SATA SSD?', 'Yes. A SATA disk (M.2 SATA or 2.5 inch) is the install target when the laptop has no NVMe or eMMC drive; an Intel NUC8BEH has been installed this way. Set the BIOS to AHCI mode, not RAID or Intel RST, or the disk is not visible.')]
+          ('Does Wi-Fi / Bluetooth / sound work?', 'On most laptops, but not all. See the <a href="/hardware#tested">tested list</a> and send us your <code>hwdetect.txt</code>.'),
+          ('How can I support gbOS86?', 'Thanks for asking. The project is free and built in spare time. The most useful help is posting your laptop on the <a href="/hardware">Hardware</a> page and in the forum. If you want to chip in, you can <a href="https://buymeacoffee.com/vihaannathan" rel="noopener" target="_blank">buy me a coffee</a>.'),
+          ('Does suspend work?', 'On some laptops. It is not dependable everywhere yet.'),
+          ('Why can I not download the image?', 'It contains Google\'s OS. The <a href="/download">USB maker</a> builds it on your computer from Google\'s own download.'),
+          ('Can I leave Secure Boot on?', 'Yes, by approving the gbOS86 key once. Dual-boot installs still need it off. It has only been tested in a virtual machine. See <a href="/docs/secure-boot">Secure Boot</a>.'),
+          ('Does it work on AMD or ARM?', 'AMD Ryzen laptops with integrated graphics are supported; see the <a href="/hardware#tested">tested list</a>. ARM is not supported.'),
+          ('How do I update?', 'Installed laptops use the gbOS86 Updater app. You can also boot a newer stick, choose 2, then Update. Your data is kept.'), ('Can I dual boot?', 'Yes, next to Windows or Linux, in at least 24 GB of unallocated space, with Secure Boot off.'), ('Can I install on a SATA SSD?', 'Yes. NVMe, eMMC and SATA disks work. Set the firmware to AHCI mode, not RAID or Intel RST, or the disk is not visible.')]
     return '<div class="doc"><h1>FAQ</h1>' + ''.join('<details class="card"><summary>%s</summary><p>%s</p></details>' % (q, a) for q, a in qa) + '''
 <h2 id="rules">Forum rules</h2><ol><li>Be respectful. No harassment or abuse.</li><li>Attach logs and details when asking for help.</li><li>No spam, ads or off-topic promotion.</li><li>Staff may edit or remove posts and ban accounts that break these rules.</li></ol></div>'''
 
@@ -371,14 +396,15 @@ def faq(req):
 def about(req):
     return '''<div class="doc"><h1>About gbOS86</h1>
 <p class="lead">GooglebookOS for Non-Google PCs.</p>
-<p>Googlebook OS is Google's laptop operating system, built on Android. It is made for Google's own hardware, with its own security chip, firmware and kernel. gbOS86 makes it start and run on ordinary Intel laptops by replacing the parts that depend on that hardware.</p>
+<p>Googlebook OS is Google's laptop operating system, built on Android. It is made for Google's own hardware, with its own security chip, firmware and kernel. gbOS86 makes it start and run on ordinary Intel and AMD laptops by replacing the parts that depend on that hardware.</p>
 <h2>How it works</h2>
-<ul><li><strong>A different kernel.</strong> Linux 6.18 built for generic Intel laptops, with an emulator that handles CPU instructions older chips lack.</li>
+<ul><li><strong>A different kernel.</strong> Linux 6.18 built for ordinary x86 laptops, with an emulator that handles CPU instructions older chips lack.</li>
 <li><strong>Binary patches.</strong> The libraries that execute those instructions most (zlib checksums and SHA-256 in libcrypto) are replaced by versions that do not need them, but only when the original file matches an exact checksum.</li>
 <li><strong>Software stand-ins</strong> for Google-only hardware (security chip, Trusty VM): a software Gatekeeper, hidden or replaced services.</li>
 <li><strong>Hardware detection.</strong> At boot it reads every device ID, loads the matching driver and firmware, and writes a report.</li></ul>
 <h2>Status</h2>
-<p>Boots to the desktop, sign-in, Play Store, persistent data on the internal drive, and updates from a USB stick. Fully working on a Dell Latitude 5300, an Acer Aspire Lite AL15-52 and a ThinkPad T470; partly on newer machines (see the <a href="/hardware#tested">tested list</a>). Broad Intel support is new and needs your reports.</p>
+<p>Boots to the desktop with sign-in and the Play Store, installs to the internal disk or next to another system, and updates itself from an app. How well a laptop works depends on its hardware: see the <a href="/hardware#tested">tested list</a>.</p>
+<h2>Support the project</h2><p>gbOS86 is free and built in spare time. If it helped you, you can <a href="https://buymeacoffee.com/vihaannathan" rel="noopener" target="_blank">buy me a coffee</a>. Reports from your laptop help just as much.</p>
 <h2>Contact</h2><p>Source code: <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">github.com/linuxkid473/gbos-x86</a>. Questions: the <a href="/forum">forum</a>, <a href="https://discord.gg/h9AD9fSnDT" rel="noopener" target="_blank">Discord</a> or the <a href="/contact">contact form</a>.</p></div>'''
 
 

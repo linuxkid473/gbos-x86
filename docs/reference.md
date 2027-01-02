@@ -37,7 +37,7 @@ Then flash the generated `.img` file from `dist/`:
 # Flash with balenaEtcher, Rufus, or dd:
 sudo dd if=dist/gbOS86-*.img of=/dev/rdiskN bs=4m status=progress
 ```
-Boot the laptop from the stick (**F12** at the logo, Secure Boot off).
+Boot the laptop from the stick (**F12** at the logo). Turn Secure Boot off, or [approve the gbOS86 key once](secure-boot.md).
 
 `./build.sh --dry-run` shows what it would download (Google's 7.7 GB image, ~1 MB busybox, 14 MB of kernel modules and 70 MB of firmware
 from this repo's [release](https://github.com/linuxkid473/gbos-x86/releases)). It streams only the six partitions it needs out of
@@ -62,6 +62,8 @@ partitions in `lapis/parts` are reused by later builds, so a second image for an
 | Battery / AC | ACPI battery |
 | Play Store installs | With the patched libcrypto (SHA-256 no longer emulated) |
 | Screen-lock password | Software Gatekeeper (`gatekeeper/soft_gk.c`) |
+| USB maker for Windows, macOS and Linux | Builds the image and writes the stick with no Docker: [downloads](../README.md#get-the-usb-maker) |
+| Secure Boot and touch startup menu | One-time key approval; dual boot still needs Secure Boot off; tested only in a VM: [secure-boot.md](secure-boot.md) |
 | Root for apps (KernelSU) | Built into the kernel; the manager app is installed on first boot, root is granted per app in it |
 | Correct display colours / black levels | Kernel #29: i915 ignores the HWC's gamma tables (see below) |
 | Night Light | Works on i915's client-composition path: SurfaceFlinger applies Android's colour transform during GPU composition, before KMS; verified on a ThinkPad X13 Gen 1 |

@@ -13,7 +13,7 @@ def doc(slug, title, summary):
 @doc('overview', 'Overview', 'What gbOS86 is, what is tested, and how the pieces fit.')
 def overview():
     return '''<h1>Overview</h1>
-<p class="lead">gbOS86 runs Google's Googlebook OS (codename <em>lapis</em>, built on Android) on ordinary Intel x86 laptops.</p>
+<p class="lead">gbOS86 runs Google's Googlebook OS (codename <em>lapis</em>, built on Android) on ordinary Intel and AMD laptops.</p>
 <p>Googlebook OS is made for Google's own hardware: a particular CPU, a security chip (GSC), a protected VM (pKVM/Trusty) and Google's kernel and firmware. gbOS86 keeps Google's userspace as it ships and replaces what is underneath it:</p>
 <ul>
 <li><strong>A different kernel</strong>: Android common kernel 6.18 built for generic Intel laptops, with a CPU-instruction emulator.</li>
@@ -27,9 +27,10 @@ def overview():
 <tr><td>Works (Dell Latitude 5300)</td><td>Boot to desktop, setup and Google sign-in, Play Store installs, Wi-Fi, Bluetooth, sound (speakers, headset jack, internal mic, HDMI), touchpad with gestures, battery/AC, persistent data on the internal NVMe drive, screen-lock password, correct display colours.</td></tr>
 <tr><td>Works on other laptops</td><td>Acer Aspire Lite AL15-52 (i5-1235U), Lenovo ThinkPad T470, an Intel NUC8BEH (installed to its SATA SSD), MSI Sword 16 HX, Dell Inspiron 14 5440 and Dell Inspiron 14 Plus 7440, as reported by the people who tried them. See <a href="/docs/tested-laptops">Tested laptops</a>.</td></tr>
 <tr><td>Partly works</td><td>HP OmniBook 7 (no Wi-Fi) and Dell XPS 16 (screen refresh, Wi-Fi and camera). A Framework Laptop 13 Pro had a black screen, now fixed in the firmware and waiting for confirmation; an HP 14-ne0013dx did not work. Newer Core Ultra machines are the weak spot.</td></tr>
-<tr><td>Not done</td><td>Suspend/resume, Night Light, fingerprint readers, IPU6 cameras, discrete GPUs, OTA updates (manual updates only), Linux Terminal VM, auth-bound keystore keys.</td></tr></tbody></table>
+<tr><td>Not done</td><td>Google's on-device AI features, Google's own system updater (the gbOS86 Updater replaces it), most fingerprint readers, some cameras, NVIDIA graphics.</td></tr></tbody></table>
 <h2>The pages in this section</h2>
 <ol><li><a href="/docs/install">Install</a>: the USB stick, booting, installing and updating.</li>
+<li><a href="/docs/secure-boot">Secure Boot and the touch menu</a>.</li>
 <li><a href="/docs/how-it-works">How it works</a>: the boot chain.</li>
 <li><a href="/docs/cpu-emulation">CPU emulation and patches</a>: why it is slow, and what makes it faster.</li>
 <li><a href="/docs/hardware-detection">Hardware detection</a>: drivers, firmware and the per-boot report.</li>
@@ -45,6 +46,23 @@ def overview():
 @doc('install', 'Install', 'Create the USB stick, boot, try it live, install or update.')
 def install():
     return None  # rendered by pages.guide (kept as the canonical install guide)
+
+
+@doc('secure-boot', 'Secure Boot and the touch menu', 'Starting with Secure Boot on, and the menu you can tap.')
+def secure_boot():
+    return '''<h1>Secure Boot and the touch menu</h1>
+<p class="lead">Sticks made by the current USB maker can start with Secure Boot on. This has been tested in a virtual machine, not yet on a laptop.</p>
+<h2>First start</h2>
+<ol><li>The laptop says <code>bad shim signature</code> and opens a blue screen. Press a key within 10 seconds.</li>
+<li>Choose <b>Enroll key from disk</b>, the <code>GBOS_EFI</code> or <code>EFI</code> volume, then <code>gbos86.cer</code>.</li>
+<li><b>Continue</b>, <b>Yes</b>, <b>Reboot</b>. Once is enough for the stick and the installed system.</li></ol>
+<p>If you miss the blue screen, choose <i>Set up Secure Boot</i> from the menu.</p>
+<h2>What it does not do</h2>
+<p>It lets gbOS86 start with Secure Boot on. It does not make the system verified: the startup files, the scripts on the gbOS86 volume and Android are not checked. Anyone who can write to a gbOS86 stick or disk can run their own code.</p>
+<h2>Limits</h2>
+<ul><li>Dual-boot installs need Secure Boot off.</li><li>Turning Secure Boot off is still the simplest way.</li></ul>
+<h2>Touch menu</h2>
+<p>The startup menu has large buttons, and also works with the arrows, Enter or the number keys. Whether a touchscreen answers this early depends on its driver; it has not been tried on real panels.</p>'''
 
 
 @doc('how-it-works', 'How it works', 'The boot chain from UEFI to Android init.')
@@ -69,7 +87,7 @@ def how_it_works():
 <h2>The Android partitions</h2>
 <p><code>super.img</code> is Google's dynamic-partition image (system, vendor, product, system_ext and the two dlkm partitions, slot A) rebuilt to stay under FAT32's 4 GB file limit. stage0 attaches it as a loop device and maps each logical partition with <code>dm-linear</code>, so Google's own partition layout is used as is. Bind mounts then replace individual files (patched libraries, configs, a hidden service declaration) without altering the images.</p>
 <h2>The boot menu</h2>
-<p>With the stick inserted, a 10 second menu offers <b>1</b> live from USB, <b>2</b> install or update on the internal SSD, <b>3</b> boot the installed system (the default when an install exists, otherwise 1). The <code>MODE</code> setting in <code>gbos.cfg</code> can skip the menu.</p>
+<p>With the stick inserted, a menu with a countdown offers <b>1</b> live from USB, <b>2</b> install or update, <b>3</b> boot the installed system (when one exists). It works by touch or keyboard, and the text menu underneath is still read by the screen reader. The <code>MODE</code> setting in <code>gbos.cfg</code> can skip it.</p>
 <h2>Installed layout (NVMe)</h2>
 <table class="spec"><tbody><tr><td>GBOS_EFI</td><td>512 MB, the EFI system partition with <code>BOOTX64.EFI</code>.</td></tr>
 <tr><td>GBOSSYS</td><td>8 GB FAT32: the <code>gbos/</code> files and the per-boot logs.</td></tr>
@@ -166,7 +184,9 @@ def configuration():
 <table class="spec"><thead><tr><th>Setting</th><th>Values</th><th>What it does</th></tr></thead><tbody>
 <tr><td><code>MODE</code></td><td><code>ask</code> (default), <code>live</code>, <code>install</code>, <code>boot</code></td><td><code>ask</code> shows the boot menu. <code>live</code> runs from the stick without saving. <code>install</code> goes straight to the installer/updater (it still asks before erasing). <code>boot</code> starts the installed system if there is one, else live.</td></tr>
 <tr><td><code>HWDETECT</code></td><td><code>1</code> (default), <code>0</code></td><td>Automatic hardware detection and driver loading. <code>0</code> uses only built-in drivers.</td></tr>
-<tr><td><code>DENSITY</code></td><td>dpi number, e.g. <code>180</code></td><td>Android display density. Unset = Google's stock 260 (too big on most laptops); lower = smaller UI.</td></tr>
+<tr><td><code>DENSITY</code></td><td><code>auto</code> (default) or a dpi number</td><td>Size of everything. <code>auto</code> picks it from the screen's resolution; higher is bigger.</td></tr>
+<tr><td><code>SKIP_SETUP</code></td><td><code>0</code> (default), <code>1</code></td><td><code>0</code> runs Google's setup wizard on first start; <code>1</code> skips it.</td></tr>
+<tr><td><code>NATIVE_BRIDGE</code></td><td><code>auto</code> (default), <code>houdini</code>, <code>ndk</code></td><td>Which translator runs apps made only for ARM phones.</td></tr>
 <tr><td><code>RESOLUTION</code></td><td>e.g. <code>2400x1350</code></td><td>Android renders at this size and the display scales it to the panel. Larger = smaller UI without changing density. Empty = native. Keep the aspect ratio (16:9 for a 1080p panel). If you changed Settings, Display, Display size, set it back to Default.</td></tr>
 <tr><td><code>LOAD_I915</code></td><td><code>1</code> (default), <code>0</code></td><td>Load the Intel graphics driver in stage0. Set <code>0</code> if the screen freezes right after "modprobe i915".</td></tr>
 <tr><td><code>LOAD_WIFI</code></td><td><code>0</code> (default), <code>1</code></td><td>Legacy: load the Intel Wi-Fi driver in stage0. Hardware detection supersedes it.</td></tr>
@@ -208,7 +228,9 @@ def logs():
 @doc('updating', 'Updating', 'Updating gbOS86 on a laptop, and moving to a newer Google build.')
 def updating():
     return '''<h1>Updating</h1>
-<h2>Updating an installed laptop to a newer gbOS86</h2>
+<h2>From the app</h2>
+<p>Open <b>gbOS86 Updater</b> on the installed laptop. It downloads the signed update from GitHub, checks it, and installs it at the next restart. Apps, accounts and files stay. Updates never replace your <code>gbos.cfg</code>. Going back to the previous version after a failed start has not yet been tried on a real laptop.</p>
+<h2>From a stick</h2>
 <ol><li>Write the newer image to a stick (or replace the files on your existing one).</li><li>Boot the stick, choose <b>2</b>. When it finds an installation it offers <b>1) Update</b> and <b>2) Reinstall</b>.</li>
 <li>Choose <b>1</b>. It saves the installed system's last three boots of logs to the stick, copies the new files and kernel to the laptop, verifies each one with sha256, and tells you to remove the stick. Apps, accounts and data are untouched.</li></ol>
 <p>Update copies the system images, scripts, patched libraries, firmware, kernel modules, audio configs, installer tools and the kernel itself, but not your <code>MODE</code> setting.</p>
@@ -223,7 +245,7 @@ def updating():
 @doc('building', 'Building from source', 'The outline of building the kernel, payload and image.')
 def building():
     return '''<h1>Building from source</h1>
-<div class="notice warn">The image contains Google's OS, so it is built locally from Google's public recovery image and is not distributed. The source is on <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub</a>. You need a Mac or Linux machine with Docker, Python 3, QEMU for tests, and about 30 GB free.</div>
+<div class="notice warn">The image contains Google's OS, so it is built on your own computer and is not distributed. Most people need only the <a href="/download">USB maker</a> (Windows, Mac or Linux, no Docker). This page is about building from source; the source is on <a href="https://github.com/linuxkid473/gbos-x86" rel="noopener" target="_blank">GitHub</a>.</div>
 <p>For most people: <code>git clone https://github.com/linuxkid473/gbos-x86 &amp;&amp; cd gbos-x86 &amp;&amp; ./build.sh</code> does steps 1, 2, 8 and 9 below for you (it downloads the prebuilt kernel modules and firmware instead of building them). The full process:</p>
 <ol>
 <li><strong>Google's OS.</strong> Download the Googlebook recovery image from Google's servers and extract the logical partitions (system, vendor, product, system_ext, system_dlkm, vendor_dlkm; slot A) from its <code>super</code> partition.</li>
@@ -242,17 +264,17 @@ def building():
 def safety():
     return '''<h1>Safety and limits</h1>
 <h2>Your data</h2>
-<ul><li><strong>Installing erases the whole internal NVMe drive</strong> (Windows, files, every partition). The only guard is typing the drive's serial number, which appears on the laptop's own screen. There is no way to skip it.</li>
+<ul><li><strong>A whole-disk install erases the internal drive</strong> (Windows, files, every partition). The only guard is typing the drive's serial number on the laptop. There is no way to skip it. A dual-boot install writes only into unallocated space.</li>
 <li>Live mode never writes to the internal drive.</li>
 <li>Update keeps your data but does change the system files; back up anything important first.</li>
 <li>FAT filesystems have no journal. Always shut down from Android's power menu.</li></ul>
 <h2>Security</h2>
 <ul><li>SELinux runs in <strong>permissive</strong> mode and the security services (Gatekeeper, KeyMint) are software stand-ins. <strong>Do not treat this as a secure device</strong>: keys are not hardware-backed and the lock screen is only as strong as its software.</li>
-<li>Secure Boot must be off, so the boot chain is not verified.</li>
+<li>With Secure Boot on, only the kernel and loader are checked, not the rest of the system (see <a href="/docs/secure-boot">Secure Boot</a>).</li>
 <li>The CPU emulator runs inside the kernel; a bug there is a kernel bug.</li></ul>
 <h2>Compatibility limits</h2>
-<ul><li>Built for Intel x86-64. AMD CPUs (Ryzen) and AMD integrated graphics are supported: the desktop is drawn by the GPU through a project-built RADV driver, with software rendering as the fallback (see Tested laptops). ARM is not supported. The CPU must have AVX (many Celeron, Pentium and Atom parts do not): Google's init uses it from its first instruction.</li><li>Installing works to an internal NVMe, eMMC or SATA disk (live mode works without one).</li><li>Suspend and resume, fingerprint readers, IPU6 cameras and discrete GPUs are not supported. On a laptop with AMD Radeon graphics the desktop is drawn by the CPU (experimental).</li>
-<li>Forty-one machines have been tried, nineteen of them fully working; see <a href="/docs/tested-laptops">Tested laptops</a>. Anything not on that list is untested.</li></ul>
+<ul><li>Intel and AMD x86-64 with AVX2 (many Celeron, Pentium and Atom parts do not have it). ARM is not supported.</li><li>Installing works to an NVMe, eMMC or SATA disk; live mode needs none.</li><li>Most fingerprint readers, some cameras and NVIDIA graphics are not supported. Suspend works on some laptops only.</li>
+<li>''' + __import__('laptops').summary() + '''; see <a href="/docs/tested-laptops">Tested laptops</a>. Anything not on that list is untested.</li></ul>
 <h2>Legal</h2>
 <p>gbOS86 is an independent community project, not affiliated with or endorsed by Google. Googlebook OS, Android and Chrome are Google's. The built image contains Google's OS and is not redistributed. The source repository includes a small number of patched Google libraries (a patched libz, libcrypto and a software KeyMint library) that the build requires; Google's own terms apply to them.</p>'''
 
@@ -262,6 +284,9 @@ def changelog():
     return '''<h1>Changelog</h1>
 <p class="lead">Headline milestones. Kernel numbers are the build counter printed in the boot log.</p>
 <table class="spec"><thead><tr><th>Build</th><th>Change</th></tr></thead><tbody>
+<tr><td>2027-01-01</td><td><strong>Secure Boot</strong> with a one-time key approval, and a <strong>touch startup menu</strong>. Google's setup wizard runs by default. (Tested in a virtual machine.)</td></tr>
+<tr><td>2026-12-31</td><td><strong>USB maker</strong> for Windows, macOS and Linux: builds the image and writes the stick, with no Docker.</td></tr>
+<tr><td>2026-12</td><td>System updates from the gbOS86 Updater app.</td></tr>
 <tr><td>2026-11-01</td><td>Android Night Light verified on Intel i915 client composition (ThinkPad X13 Gen 1). SurfaceFlinger/RenderEngine applies the colour transform during GPU composition, upstream of the KMS colour properties neutralized by kernel #29.</td></tr>
 <tr><td>#32</td><td><strong>Generic Intel gen 6+ support.</strong> About 400 driver modules, boot-time hardware detection with a per-boot report, firmware for Intel, Realtek, MediaTek, Qualcomm and Broadcom Wi-Fi and Bluetooth, SOF audio, generated audio configs. HDA versus SOF is now chosen by the kernel. Early binding of the patched libraries.</td></tr>
 <tr><td>#30</td><td>gbOS86 boot menu (live / install or update / boot installed) and branding; flashable live and installer USB image.</td></tr>
