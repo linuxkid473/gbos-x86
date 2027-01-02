@@ -72,6 +72,7 @@ mk_src() { # DIR BUILD TAG: a usb/-like source with install.sh's FILES/DIRS
   echo "lib $3" > "$_s/patched/system.libz.so"
   echo fw-a > "$_s/firmware/a.bin"; echo fw-b > "$_s/firmware/intel/b.bin"; echo "fw-c $3" > "$_s/firmware/c.bin"
   echo audio > "$_s/audio/mixer.xml"; echo tool > "$_s/installer/bin/sfdisk"; echo ko > "$_s/kmod/btusb.ko"; echo true > "$_s/surface/x.sh"; echo ksud > "$_s/ksu/ksud"
+  mkdir -p "$_s/ipu7hal"; echo true > "$_s/ipu7hal/ipu7-camera-bridge.sh"   # in every real set; the pack beside it never is
   echo "kernel $3" > "$_s/out/BOOTX64.EFI"
   printf 'BOARD=lapis\nBUILD_ID=%s\n' "$2" > "$1/lapis/BUILD"
 }
@@ -165,6 +166,24 @@ check "4th boot rolls back (exit 0)" "[ \$(boot) = 0 ] && [ ! -f '$G/update/stat
 check "rollback restores the old set exactly" "[ \"\$(snap)\" = \"\$S1\" ]"
 check "rollback leaves a reason in update.rejected" "grep -rq 'rolled back' '$G/update.rejected'"
 check "SYSUPDATE_ATTEMPTS=1 rolls back after one failed boot" "install_set '$B1' && echo SYSUPDATE_ATTEMPTS=1 >> '$G/gbos.cfg' && inbox '$B2' && boot >/dev/null && [ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && cmp -s '$B1/files/hook.sh' '$G/hook.sh'"
+
+# --- files the owner had to add because no set may carry them (SU_OWN): updates keep them, other added files go as before
+OWN="firmware/brcm/brcmfmac0000x0-pcie.apple,example.bin firmware/brcm/brcmfmac0000x0-pcie.Apple,Example-m-1.0.txt ipu7hal/root.tgz"
+STRAY="firmware/brcm/brcmfmac0000x0-pcie.bin firmware/apple,stray.bin ipu7hal/old.tgz ipu7hal/sub/root.tgz"
+add_files() { mkdir -p "$G/firmware/brcm" "$G/ipu7hal/sub"; for _f in $OWN $STRAY; do echo "added $_f" > "$G/$_f"; done; }
+own_ok() { for _f in $OWN; do [ "$(cat "$G/$_f" 2>/dev/null)" = "added $_f" ] || { echo "  gone or changed: $_f"; return 1; }; done; }
+stray_gone() { for _f in $STRAY; do [ ! -e "$G/$_f" ] || { echo "  still there: $_f"; return 1; }; done; }
+install_set "$B1"; add_files; So=$(snap); inbox "$B2"
+check "own files: an update keeps them" "[ \$(boot) = 0 ] && [ \"\$(st phase)\" = trying ] && own_ok"
+check "own files: every other added file is still removed" "stray_gone"
+boot >/dev/null; boot >/dev/null
+check "own files: a rollback restores the rest around them" "[ \$(boot) = 0 ] && [ ! -f '$G/update/state' ] && [ \"\$(snap)\" = \"\$So\" ]"
+install_set "$B1"; rm "$G/system.manifest"; add_files; inbox "$B2"; boot >/dev/null; android_ok
+check "own files: kept without a system.manifest too (installed from a stick), and after the commit" "[ ! -f '$G/update/state' ] && [ ! -e '$G/update.prev' ] && [ -f '$G/system.manifest' ] && own_ok && stray_gone"
+mk_src "$T/so" 16000001 v1; echo "the set's" > "$T/so/usb/ipu7hal/root.tgz"
+Bw=$(build own "$T/so" "$T/t1" 205) || bad "build own"
+install_set "$B1"; add_files; inbox "$Bw"; boot >/dev/null
+check "own files: a set that brings a file of that name replaces it" "[ \"\$(cat '$G/ipu7hal/root.tgz')\" = \"the set's\" ] && [ \"\$(cat '$G/update.prev/ipu7hal/root.tgz')\" = 'added ipu7hal/root.tgz' ]"
 
 # --- refusals: nothing changes, the bundle goes to update.rejected
 refused() { # NAME BUNDLE: installs v1, puts BUNDLE in the inbox, one boot
@@ -377,6 +396,10 @@ echo 'MODE=ask' >> "$G/gbos.cfg"; mkdir -p "$G/logs/boot-9"; echo x > "$G/logs/b
 check "audit: gbos.cfg and logs are not modifications" "AU | grep -qx 'modified=no'"
 echo '# my change' >> "$G/hook.sh"; rm "$G/firmware/a.bin"; echo extra > "$G/firmware/intel/extra.bin"
 check "audit: a changed, a missing and an added file are reported" "AU | grep -qx 'modified=yes' && AU | grep -qx 'changed hook.sh' && AU | grep -qx 'missing firmware/a.bin' && AU | grep -qx 'added firmware/intel/extra.bin'"
+install_set "$B1"; add_files
+check "audit: own files are listed, but only the other added files are modifications" "AU > '$T/o'; grep -qx 'own=3' '$T/o' && grep -qx 'own ipu7hal/root.tgz' '$T/o' && grep -qx 'added=4' '$T/o' && grep -qx 'added firmware/apple,stray.bin' '$T/o' && ! grep -q '^added .*pple,[Ee]xample' '$T/o' && grep -qx 'modified=yes' '$T/o'"
+for _f in $STRAY; do rm "$G/$_f"; done
+check "audit: a system with own files only is not modified" "AU | grep -qx 'modified=no'"
 install_set "$B1"; truncate -s 70000000 "$G/super.img"
 sed -i "s/^f [0-9a-f]* [0-9]* super.img\$/f $(sha256sum "$G/super.img" | cut -c1-64) 70000000 super.img/" "$G/system.manifest"
 printf 'y' | dd of="$G/super.img" bs=1 seek=69000000 conv=notrunc 2>/dev/null
