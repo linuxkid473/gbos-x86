@@ -54,6 +54,24 @@ the logs off and delete them yourself, or update with the stick's menu 1. Nothin
 **Settings in `gbos.cfg`:** `SYSUPDATE=0` stops the laptop from looking at `update.inbox` (an update already in progress still finishes
 or rolls back); `SYSUPDATE_ATTEMPTS=N` (default 3).
 
+### Files of your own
+
+After an update the set's folders hold exactly what the set names, so a file you added to one of them is deleted. Two kinds of files
+stay. They may not be redistributed, so no set can bring them back:
+
+| File in `gbos/` | What it is |
+|---|---|
+| `firmware/brcm/*apple,*` | Wi-Fi and Bluetooth firmware of an Apple laptop, copied from its macOS |
+| `ipu7hal/root.tgz` | the webcam pack for laptops with Intel IPU7 ([ipu7-webcam.md](./ipu7-webcam.md)) |
+
+* An update leaves them where they are, and so does a rollback. Only a set that brings a file of the same name replaces it.
+* The app's check does not count them as changes. `sysupdate.sh audit` lists them as `own`. Only a list made from your own stick
+  (`make_system_update.sh manifest`) names them, and then a later change to them counts.
+* The update that first brings this rule is still made by the version installed before, which moves them away. The new version puts
+  them back once Android has started, so Wi-Fi or the webcam is missing until the next restart.
+* The stick's menu 1 replaces these folders as a whole. Keep the files on the stick too.
+* The list is `SU_OWN` in `usb/sysupdate.sh`.
+
 ## The signing key (maintainer)
 
 ```sh
@@ -86,6 +104,7 @@ tools/verify_system_update.sh build/system-updates/gbos86-update-...   # the dev
   `usb/out/BOOTX64.EFI` of the commit (`--kernel` overrides).
 * `camera/` is left out unless `--with-dir camera`: it is calibration extracted from one laptop's Windows files. A laptop keeps its
   own `camera/` because a set that does not mention a top-level folder never touches it.
+* [Files of your own](#files-of-your-own) are left out too, also when `--tree` is a stick that holds them.
 * **The Google build** comes from `patched/MANIFEST`'s `# build` line. It must match `lapis/BUILD` and, when the `gbos-erofs` docker
   image exists, `super.img`'s own `build.prop` (`dump.erofs`). The laptop checks `super.img` again before installing it.
 * `--seq N` is the update number (default: UTC `yyyymmddHHMM`); a laptop only takes a higher one. `--tar` also writes one `.tar`
@@ -223,8 +242,9 @@ The app's default update source is the project's main repository (`REPO` in `too
 * **One restart.** After **Restart now** the update is installed during the start and confirmed about a minute after Android has
   started (`boot-ok`, below); meanwhile the app says **Finishing the update ...** and looks again every 15 s.
 * **The modification check.** The app asks the root service for `sysupdate.sh audit`: every file of the installed set against
-  `gbos/system.manifest` (changed, missing, and files added to the set's folders; `gbos.cfg` and logs never count; files over 64 MiB,
-  i.e. `super.img`, by size unless you tap **Full check**). It also looks at the set's commit: `-dirty` means it was built from changed
+  `gbos/system.manifest` (changed, missing, and files added to the set's folders; `gbos.cfg`, logs and added [files of
+  your own](#files-of-your-own) never count; files over 64 MiB, i.e. `super.img`, by size unless you tap **Full check**).
+  It also looks at the set's commit: `-dirty` means it was built from changed
   sources, and a clean commit is looked up on GitHub (`api.github.com/repos/OWNER/NAME/commits/<sha>`) to tell the project's published
   sources from a local or forked build. **Unless the system is exactly a published set**, the app shows an orange warning and asks
   again (**Install anyway** / **Copy anyway**) before installing. It warns when: the files differ from the record; the set was built
@@ -398,7 +418,8 @@ stage0's variables. Kernels built after 2026-11-20 also have a 4-line fallback i
    * big files are renamed to `update.prev/`, then the new one renamed in;
    * the kernel is saved to `update/kernel.prev` on GBOSSYS, then `BOOTX64.NEW` is renamed over `BOOTX64.EFI`. On FAT that rewrites
      one directory entry, so the firmware always finds a whole old or a whole new kernel;
-   * files of the set's own folders that the new set does not list go to `update.prev/`; `.stamps` is deleted.
+   * files of the set's own folders that the new set does not list go to `update.prev/`, except [files of your
+     own](#files-of-your-own); `.stamps` is deleted.
 9. `phase=trying`. If the kernel changed, the laptop restarts at once (the new kernel must not run with the old modules); otherwise
    this start continues with the new set and counts as try 1.
 

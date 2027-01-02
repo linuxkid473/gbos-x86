@@ -72,13 +72,13 @@ Expected behavior:
 
 ## 4. Persistence Across OTA System Updates
 
-Public OTA system updates from `gbOS86` Updater do not ship `ipu7hal/root.tgz`. To keep your webcam pack across updates:
+Public OTA system updates from `gbOS86` Updater do not ship `ipu7hal/root.tgz`. They leave the one on your laptop in place ([Files of your own](./system-update.md#files-of-your-own)). Only the first update that has this rule moves it away until Android has started: the webcam is back after one more restart. To be safe, keep a copy:
 
 1. Back up `root.tgz` on `/data` (untouched by system updates):
    ```sh
    su -c 'mkdir -p /data/gbos-persist && cp -f /dev/gbos-rw/stick/gbos/ipu7hal/root.tgz /data/gbos-persist/ipu7hal-root.tgz'
    ```
-2. After installing an OTA update, restore it if needed:
+2. If it is missing after an update, restore it and restart:
    ```sh
    su -c 'mkdir -p /dev/gbos-rw/stick/gbos/ipu7hal && cp -f /data/gbos-persist/ipu7hal-root.tgz /dev/gbos-rw/stick/gbos/ipu7hal/root.tgz && sync'
    ```

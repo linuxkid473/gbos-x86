@@ -38,6 +38,11 @@ SU_KEEP_LOG_BOOTS=3              # --prune-logs never deletes the newest boots' 
 SU_CHUNK_MB=32                   # stage writes big files in chunks of this size, each flushed before the next (see su_copy_checked)
 SU_CHECKED=staged.checked        # stage's record of the big files it hashed after copying them (see su_skip_checked)
 SU_CHECKED_MIN=$SU_SMALL         # ... files over this size
+# The owner's own files: they may not be redistributed, so no set has them (make_system_update.sh leaves them out), and the laptop has no
+# Wi-Fi or webcam without them. An update keeps them unless the set brings a file of that name. Lower-case regex (FAT ignores case): Apple
+# laptops' Wi-Fi and Bluetooth firmware from their macOS, and the IPU7 webcam pack (docs/ipu7-webcam.md). See "Files of your own" in
+# docs/system-update.md.
+SU_OWN='^(firmware/brcm/[^/]*apple,[^/]*|ipu7hal/root[.]tgz)$'
 if [ -n "$SU_TEST" ]; then SU_CHUNK_MB=${SYSUPDATE_TEST_CHUNK_MB:-$SU_CHUNK_MB}; SU_CHECKED_MIN=${SYSUPDATE_TEST_CHECKED_MIN:-$SU_CHECKED_MIN}; fi
 SU_TEST=${SYSUPDATE_TEST:-}      # tests only (stage0 runs this with env -i, so it is never set there)
 SU_KMSG=${SYSUPDATE_KMSG:-/dev/kmsg}
@@ -496,13 +501,14 @@ su_undo_plan() {
 # su_make_plan: from the verified staging folder ($ST, parsed in $ST/p) and the files on disk.
 su_make_plan() {
   : > "$W/disk"
-  # files on disk under the set's top-level folders (they are the set's: unlisted ones there are removed, as menu 1's rm -rf did)
+  # files on disk under the set's top-level folders (they are the set's: unlisted ones there are removed, as menu 1's rm -rf did, except
+  # the owner's own)
   while read -r _t; do [ -d "$G/$_t" ] && (cd "$G" && find "$_t" -type f) >> "$W/disk"; done < "$U/p/top"
   # top-level files of the previous set that the new one drops
   [ -f "$G/system.manifest" ] && awk '$1 == "f" && $4 !~ /\// { print $4 }' "$G/system.manifest" >> "$W/disk"
   { echo "gbos86-plan 1"; echo "set $NEWID"
-    awk 'FILENAME == ARGV[1] { want[tolower($3)] = 1; next }
-         { if (!(tolower($0) in want) && !seen[$0]++) print "D " $0 }' "$U/p/f" "$W/disk" > "$W/plan.d"
+    awk -v OWN="$SU_OWN" 'FILENAME == ARGV[1] { want[tolower($3)] = 1; next }
+         { p = tolower($0); if (!(p in want) && p !~ OWN && !seen[$0]++) print "D " $0 }' "$U/p/f" "$W/disk" > "$W/plan.d"
     while read -r _p; do if [ -e "$G/$_p" ]; then echo "R $_p"; else echo "A $_p"; fi; done < "$U/p/delivered"
     cat "$W/plan.d"
     [ -n "$SU_KCHANGE" ] && echo "K"
@@ -601,6 +607,13 @@ su_state_clear() {
   rm -rf "$PREV" "$U/p"; sync
 }
 
+# The update that brings SU_OWN is still made by the version before it, which moves the owner's files to update.prev: put them back.
+su_own_back() {
+  [ -d "$PREV" ] || return 0
+  (cd "$PREV" && find . -type f) | awk -v OWN="$SU_OWN" '{ p = substr($0, 3) } tolower(p) ~ OWN { print p }' | while IFS= read -r _p; do
+    [ -e "$G/$_p" ] || { mkdir -p "$G/$(dirname "$_p")" && mv "$PREV/$_p" "$G/$_p" && sync && su_log "put back $_p"; }
+  done
+}
 su_commit() {
   su_state_set phase committing
   _s=$(su_st set); _q=$(su_st seq)
@@ -857,9 +870,10 @@ cmd_cancel() {
 }
 
 # audit [G] [--deep]: is the installed system exactly the set its system.manifest names? The app's "modifications" check.
-# Prints key=value lines, then up to 60 "changed|missing|added PATH" lines. Files over 64 MiB (super.img) are compared by size
+# Prints key=value lines, then up to 60 "changed|missing|added|own PATH" lines. Files over 64 MiB (super.img) are compared by size
 # unless --deep. gbos.cfg, logs and update folders are never part of a set, so editing gbos.cfg is not a modification. "added" files sit
-# in the set's own folders: an update deletes them. The kernel on the EFI partition is not checked from Android.
+# in the set's own folders: an update deletes them. "own" ones it keeps (SU_OWN): no modification, the app does not show them. The kernel
+# on the EFI partition is not checked from Android.
 cmd_audit() {
   _ag=; _deep=0
   while [ $# -gt 0 ]; do case "$1" in --deep) _deep=1; shift;; -*) su_die "audit: unknown option $1";; *) _ag=$1; shift;; esac; done
@@ -884,9 +898,10 @@ cmd_audit() {
   done < "$W/a/f"
   [ -s "$W/a/chk" ] && (cd "$G" && sha256sum -c "$W/a/chk" 2>/dev/null) | sed -n 's/^\(.*\): FAILED$/changed \1/p' >> "$W/a/res"
   while read -r _t; do [ -d "$G/$_t" ] && (cd "$G" && find "$_t" -type f); done < "$W/a/top" \
-    | awk 'FILENAME == ARGV[1] { split($0, a, " "); w[a[3]] = 1; next } !($0 in w) { print "added " $0 }' "$W/a/f" - >> "$W/a/res"
+    | awk -v OWN="$SU_OWN" 'FILENAME == ARGV[1] { split($0, a, " "); w[a[3]] = 1; next }
+        !($0 in w) { print (tolower($0) ~ OWN ? "own " : "added ") $0 }' "$W/a/f" - >> "$W/a/res"
   _ch=$(grep -c '^changed ' "$W/a/res"); _mi=$(grep -c '^missing ' "$W/a/res"); _ad=$(grep -c '^added ' "$W/a/res")
-  echo "checked=$(wc -l < "$W/a/f")"; echo "changed=$_ch"; echo "missing=$_mi"; echo "added=$_ad"; echo "deep=$_deep"
+  echo "checked=$(wc -l < "$W/a/f")"; echo "changed=$_ch"; echo "missing=$_mi"; echo "added=$_ad"; echo "own=$(grep -c '^own ' "$W/a/res")"; echo "deep=$_deep"
   if [ $((_ch + _mi + _ad)) = 0 ]; then echo "modified=no"; else echo "modified=yes"; fi
   sort "$W/a/res" | head -n 60
   return 0
@@ -1133,6 +1148,7 @@ cmd_boot_ok() {
   su_gbos "${1:-}"
   [ -f "$U/state" ] || exit 0
   _s=$(su_st set); [ -n "$_s" ] || exit 0
+  su_own_back   # before the wait: switched off during it, the next start commits with the older version's engine, which deletes them
   [ -n "$SU_TEST" ] || sleep 60
   [ -n "$SU_TEST" ] || [ "$(getprop sys.boot_completed 2>/dev/null)" = 1 ] || exit 0
   su_rw_check "$G"
