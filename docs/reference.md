@@ -45,6 +45,10 @@ Google's zip, so the 19 GB disk image inside is never unpacked. Allow 30 to 60 m
 tried (see [Tested laptops](#tested-laptops)); if you try another, please post its `gbos/logs/boot-N/hwdetect.txt` in an issue.
 Fedora/RHEL with SELinux enforcing: the scripts add `:z` to the docker bind mounts of this repo's own folders automatically; don't disable SELinux.
 
+**Already have Google's recovery image?** Save it as `lapis/recovery.zip` (it must be the build named in `lapis/BUILD`) and
+`build.sh` does not download it again. With `KEEP_ZIP=1 ./build.sh` the file is also kept after extraction. The extracted
+partitions in `lapis/parts` are reused by later builds, so a second image for another machine downloads nothing.
+
 ## Status
 
 | Works | Notes |
@@ -196,6 +200,8 @@ Reports from people who booted the stick (updated 2027-01-01). A row says what w
 | Lenovo ThinkBook 15 G2 ARE | Ryzen 5 4500U | **Works** | Desktop (AMD, RADV build), Wi-Fi, Bluetooth, sound, touchpad (live) | Needs RADV: with SwiftShader SystemUI stops responding. Sleep, camera not tested. |
 | Lenovo ThinkPad X380 Yoga | Core i5-8250U | **Works** | Display, touchscreen and pen, Wi-Fi, Bluetooth, sound, keyboard, touchpad (two-finger scrolling) and TrackPoint, camera, sleep, tablet mode (on-screen keyboard, touchpad off) (live) | Two-finger scrolling needs the Elantech driver (#101, kernel #70+), touchpad off in tablet mode needs #100. Auto-rotate (sensors not passed to Android), fingerprint (Validity `138a:009d`). LTE not tested |
 | Microsoft Surface Laptop 3 (Intel) | Core i5-1035G7 | **Works** | Display, touchscreen, Wi-Fi, Bluetooth, sound, keyboard, touchpad, battery, camera (live) | Touchscreen needs the Ice Lake `mei_me` id (#89, kernel #68+). Sleep, pen not tested |
+| Microsoft Surface Pro 6 (1796) | Core i5-8250U, 8 GB | **Works** | Install to NVMe, display (2736x1824), touchscreen + stylus (`iptsd`), Wi-Fi, Bluetooth, Type Cover, sound, front (`OV5693`) and rear (`OV8865` + AF) cameras at 1080p, sleep guard | Windows Hello IR camera (`OV7251`, ignored). Needs IPU3 kernel build + `tools/build_surface_tools.sh` |
+| Dell XPS 13 9350 | Core Ultra 7 258V (Lunar Lake), 32 GB | **Works** | Display (Xe2 120 Hz OLED HDR10, PSR2, Extra Dim/Night Light), Wi-Fi 7 (BE201), Bluetooth, SoundWire speakers & mics, touchpad, touchscreen, keyboard backlight, Goodix fingerprint (`27c6:633c`), IPU7 webcam (`OV02C10` + USBIO/CVS), `s2idle` sleep (~0.37 W `S0i2.2`), Intel NPU 4 (installed to NVMe) | Needs SoundWire/ISH/Goodix/NPU/IPU7/Xe2 patches (#201–#203, #205–#208, #211–#213) and locally built `ipu7hal/root.tgz` for the camera; see [`docs/xps-13-9350.md`](xps-13-9350.md) |
 | Apple MacBook Air 2018 (T2) | Core i5-8210Y, 8 GB | **Works** | Display and brightness, keyboard, trackpad, Wi-Fi, Bluetooth, speakers, battery, sleep, webcam (installed next to macOS) | Needs a kernel with `kernel/t2linux`, rEFInd and Wi-Fi firmware from its own macOS: [guide](apple-t2.md). Headphone jack and microphone not tried |
 | Dell Latitude 3380 | Core i5-7200U, 8 GB | Partly | Wi-Fi, sound, touchpad, keyboard, brightness, display, webcam (installed) | Bluetooth (Qualcomm 0cf3:e007: firmware loads, `hci0` up, cause unknown; needs `logcat.txt`). Kernel #42 |
 | HP OmniBook 7 | Core Ultra 5 225U, 16 GB | Partly | Touchpad, keyboard, brightness, display | Wi-Fi (Intel BE201). Sound, webcam, Bluetooth not tested |
@@ -381,6 +387,10 @@ Creates a full portable install directly inside the flash drive image, matching 
 > - **16 GB stick**: `--data-size 6`
 > - **32 GB stick**: `--data-size 20`
 > - **64 GB+ stick**: `--data-size 64` (default)
+
+**Stick no longer boots after being plugged into Windows** (`FATAL: no GBOS (USB) or GBOSSYS (NVMe) volume`, and Linux
+sees the stick with no partitions): Windows can "repair" the partition table of an image that is smaller than the stick
+(issue 144). Write the image to the stick again, and do not let Windows repair or initialize it.
 
 ### Install to the internal disk (NVMe, eMMC or SATA)
 Boot the stick and select option 2 ("Install or update gbOS86 on this laptop's internal SSD"), or set `MODE=install` in `gbos/gbos.cfg`.

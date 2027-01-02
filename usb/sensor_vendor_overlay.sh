@@ -16,7 +16,8 @@ gbos_prepare_sensor_vendor_overlay() {
   _s_match=0
   if [ "$_s_vend" = "Dell Inc." ] && [ "$_s_prod" = "Latitude 7320 Detachable" ] && [ "$_s_board" = "0TNW0H" ]; then
     _s_match=1
-  elif [ "$_s_vend" = "Microsoft Corporation" ] && [ "$_s_prod" = "Surface Pro 8" ]; then
+  elif { [ "$_s_vend" = "Microsoft Corporation" ] && [ "$_s_prod" = "Surface Pro 8" ]; } ||
+       { [ "$_s_vend" = "LENOVO" ] && [ "$_s_prod" = "83JQ" ]; }; then
     _s_match=1
   fi
   if [ "${SENSOR_HAL:-0}" != 1 ] ||

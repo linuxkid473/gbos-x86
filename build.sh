@@ -221,7 +221,7 @@ SWR=gbos86-swr-r1.tar.xz;                                  SWR_SHA=7faaa84e34535
 REL_RADV=https://github.com/linuxkid473/gbos-x86/releases/download/v41
 RADV=gbos86-radv-r1.tar.xz;                                RADV_SHA=
 # The Google build comes from lapis/BUILD (one place to change when moving to a new build: see porting.md)
-. lapis/BUILD; GOOGLE=$URL
+. lapis/BUILD; GOOGLE=$(printf %s "$URL" | tr -d '\r')
 PARTS="system_a vendor_a product_a system_ext_a system_dlkm_a vendor_dlkm_a"
 
 say() { printf '\n== %s\n' "$*"; }
@@ -316,7 +316,7 @@ fi
 if [ "$OPEN_ALPHA" = 1 ]; then
   echo "Open-Source Reimplementation (Alpha): on ($OPEN_ALPHA_CFG in this image; --no-open-source-alpha to leave it out). Not tested on hardware yet."
 else echo "Open-Source Reimplementation (Alpha): off ($OPEN_ALPHA_CFG in this image; it is on by default, drop --no-open-source-alpha or GBOS_OPEN_SOURCE_ALPHA=0 to include it)."; fi
-echo "Goodix fingerprint HAL: will build from the local Android image if the kernel build setup is there (else left out with a warning), enabled only for USB 27c6:6384 (set FINGERPRINT=0 to opt out at boot)."
+echo "USB fingerprint HAL: will build from the local Android image if the kernel build setup is there (else left out with a warning), enabled for the supported Goodix, FocalTech, Validity 9x and ChromeOS sensors (set FINGERPRINT=0 to opt out at boot)."
 # Latitude 7320 cameras (IPU6 bridge, DMI-gated, so other laptops are unaffected): on in images built here.
 # usb/gbos.cfg keeps CAMERA_BRIDGE=0; GBOS_IPU6_CAMERA_BRIDGE=0 ./build.sh builds without it. Left unset, a kernel/module/firmware
 # payload that lacks the IPU6 parts (release firmware r4) only turns them off with a warning; =1 makes it an error.
@@ -328,7 +328,7 @@ else echo "Latitude 7320 cameras: off (GBOS_IPU6_CAMERA_BRIDGE=0)."; fi
 
 FREE_KB=$(df -k . | awk 'NR==2{print $4}'); [ "$FREE_KB" -gt 36000000 ] || printf '\nWARNING: only %d GB free here; about 35 GB are needed.\n' $((FREE_KB / 1000000))
 [ $DRY = 1 ] && { echo "(dry run: nothing changed)"; exit 0; }
-if [ -n "$NEED" ] && [ $YES = 0 ]; then printf '\nContinue? [y/N] '; read -r a; case $a in y|Y|yes) ;; *) exit 1;; esac; fi
+if [ -n "$NEED" ] && [ $YES = 0 ]; then printf '\nContinue? [y/N] '; read -r a; case $a in y|Y|yes) ;; *) echo 'Stopped, nothing changed (answer y to continue, or pass -y).'; exit 1;; esac; fi
 
 if ! have_parts; then
   say "1/4 Google's OS image"
@@ -434,12 +434,12 @@ if [ "$OPEN_ALPHA" = 1 ]; then
   [ -x usb/gbos_thermal_hal ] || die "usb/gbos_thermal_hal is missing"
 fi
 
-say "Building Goodix 27c6:6384 fingerprint HAL"
+say "Building USB fingerprint HAL"
 # It needs the kernel build setup (docker images gbos-erofs and gbos-kbuild, volume gbos-ksrc with clang), which an image build from
 # the release kernel does not have (issue 65). Without it the image just has no gbos_fp (make_gbos86_image.sh copies it only if
-# present), which only matters on laptops with the USB reader 27c6:6384.
+# present), which only matters on laptops with Goodix 27c6:6384 or Validity 9x USB readers.
 if ! sh fingerprint/build_image.sh lapis/parts; then
-  printf '\nWARNING: no Goodix fingerprint HAL in this image (needs the kernel build setup, see above); only USB reader 27c6:6384 is affected.\n'
+  printf '\nWARNING: no USB fingerprint HAL in this image (needs the kernel build setup, see above); only Goodix 27c6:6384 and Validity 9x readers are affected.\n'
 fi
 
 if [ "$BUILD_TYPE" = "dualboot" ]; then

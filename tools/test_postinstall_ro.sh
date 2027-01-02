@@ -219,7 +219,8 @@ grep -q '^        FPLOG=$(gbos_system_log fingerprint.txt)$' "$H" && grep -q '^s
 # the Android-side scripts' log variables point into logs/boot-N
 for d in 'ksu/install.sh:^LOG=\$G/logs/boot-\$N/' 'surface/iptsd-run.sh:^L=\$G/logs/boot-\$N$' 'audio/mixdiag.sh:^L=\${GBOS_AUDIO_DIAG_LOG_ROOT:-\$G/logs/boot-\$N}$' \
          'aidiag.sh:^L=/postinstall/gbos/logs/boot-\$N$' 'native_zygote.sh:^L=\${GBOS_NZ_LOGDIR:-/postinstall/gbos/logs/boot-\$N}$' \
-         'installer/bin/ipu6-camera-bridge.sh:^LOGDIR=/postinstall/gbos/logs/boot-\$BOOT_ID$'; do
+         'installer/bin/ipu6-camera-bridge.sh:^LOGDIR=/postinstall/gbos/logs/boot-\$BOOT_ID$' \
+         'surface/ipu3-camera.sh:^LOGDIR=/postinstall/gbos/logs/boot-\$BOOT_ID$'; do
   grep -qE "${d#*:}" "$ROOT/usb/${d%%:*}" && ok "${d%%:*} logs into logs/boot-N" || bad "${d%%:*}: log path changed (${d#*:})"
 done
 # audio-profile.sh is the one root tool that writes the stick outside the logs: it must use a private namespace

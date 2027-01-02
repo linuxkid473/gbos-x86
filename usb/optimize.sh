@@ -27,7 +27,7 @@ gbos_cpu_power() {
         if [ "$1" = performance ]; then
             echo performance > "$_p/scaling_governor" 2>/dev/null
             [ -f "$_p/energy_performance_preference" ] && echo performance > "$_p/energy_performance_preference" 2>/dev/null
-        elif [ -f "$_p/energy_performance_preference" ]; then
+        elif [ -f "$_p/energy_performance_preference" ] && [ "$(cat "$_p/scaling_driver" 2>/dev/null)" != intel_cpufreq ]; then
             if [ "$1" = balanced ]; then
                 # The governor first: intel_pstate refuses any other EPP (EBUSY) while the policy is "performance".
                 [ "$_gov" = performance ] && echo powersave > "$_p/scaling_governor" 2>/dev/null
@@ -40,7 +40,9 @@ gbos_cpu_power() {
                     for _g in schedutil ondemand; do
                         grep -qw "$_g" "$_p/scaling_available_governors" 2>/dev/null \
                             && { echo "$_g" > "$_p/scaling_governor" 2>/dev/null; break; }
-                    done;;
+                    done
+                    [ -f "$_p/energy_performance_preference" ] && [ "$(cat "$_p/energy_performance_preference" 2>/dev/null)" = performance ] \
+                        && echo balance_performance > "$_p/energy_performance_preference" 2>/dev/null ;;
             esac
         fi
         _epp=-; [ -f "$_p/energy_performance_preference" ] && _epp=$(cat "$_p/energy_performance_preference" 2>/dev/null)
@@ -69,9 +71,42 @@ gbos_touchpad_defaults() {
     echo "gbos-touchpad: defaults set:${_set:- none (already set)}" > "${KMSG:-/dev/kmsg}" 2>/dev/null
 }
 # --- end touchpad defaults ---
+# --- sound defaults (tested by tools/test_sound_defaults.sh) ---
+# Google's lapis build sets config_show_notification_sound_preference=true (FrameworkDesktopOverlay), making
+# AudioService$SettingsObserver read Settings.System.notification_sound_enabled with default 0 (RINGER_MODE_SILENT)
+# on login/settings changes, while SettingsGoogle omits the notification_sound_enabled switch from sound_settings.xml
+# and hides the Ring volume slider on non-voice hardware — leaving STREAM_NOTIFICATION muted ("Unavailable because
+# ring is muted"). Seed notification_sound_enabled=1 when unset, disable the one-way Power+VolUp hush shortcut on
+# non-voice hardware, and restore NORMAL ringer mode when DND is off and notification_sound_enabled=1.
+gbos_sound_defaults() {
+    [ "$(getprop ro.voice.capable 2>/dev/null)" = true ] && return 0
+    _set=
+    for _u in $(pm list users 2>/dev/null | sed -n 's/.*UserInfo{\([0-9]*\):.*/\1/p'); do
+        if [ "$(settings get --user "$_u" system notification_sound_enabled 2>/dev/null)" = null ]; then
+            settings put --user "$_u" system notification_sound_enabled 1 2>/dev/null && _set="$_set $_u:notification_sound_enabled"
+        fi
+        if [ "$(settings get --user "$_u" secure volume_hush_gesture 2>/dev/null)" != 0 ]; then
+            settings put --user "$_u" secure volume_hush_gesture 0 2>/dev/null && _set="$_set $_u:volume_hush_gesture=0"
+        fi
+    done
+    _cu=$(cmd activity get-current-user 2>/dev/null)
+    case "$_cu" in ''|*[!0-9]*) _cu=0 ;; esac
+    if [ "$(settings get --user "$_cu" system notification_sound_enabled 2>/dev/null)" = 1 ] \
+        && [ "$(settings get global zen_mode 2>/dev/null)" = 0 ] \
+        && [ "$(settings get global mode_ringer 2>/dev/null)" != 2 ]; then
+        cmd audio set-ringer-mode NORMAL >/dev/null 2>&1 && _set="$_set ringer=NORMAL"
+    fi
+    echo "gbos-sound: defaults set:${_set:- none (already set)}" > "${KMSG:-/dev/kmsg}" 2>/dev/null
+}
+# --- end sound defaults ---
 # --- power save (tested by tools/test_power.sh) ---
 # Opt-in (POWER_SAVE=1 in gbos.cfg -> ro.gbos.power_save=1): sets PCIe ASPM policy to powersupersave and enables PCI/USB runtime PM
-# (power/control=auto), skipping ath11k_pci (hook.sh keeps it on). SYSFS= and KMSG= are only for tests.
+# (power/control=auto), skipping ath11k_pci (hook.sh keeps it on). For Intel LPSS I2C controllers (intel-lpss -> i2c_designware.*),
+# raise the child autosuspend delay from Linux's 1000 ms default to 15000 ms (15 s) before enabling PCI D3hot: a 1 s delay drops the
+# LPSS PCI parent into D3hot between normal typing/pointing pauses and can glitch asynchronous wake-up I2C-HID reports (setting bit 0 =
+# BTN_LEFT of HID Report 0x54 without piezo actuation on ELAN 04F3:31D1 haptic touchpads), whereas 15 s keeps LPSS in D0 during active
+# interaction and still power-gates LPSS_PGD0 (-0.20 W on Lunar Lake) when idle. If phantom clicks ever recur, skip intel-lpss here.
+# SYSFS= and KMSG= are only for tests.
 gbos_power_save() {
     [ "${POWER_SAVE_FORCE:-$(getprop ro.gbos.power_save 2>/dev/null)}" = 1 ] || return 0
     _sys=${SYSFS:-/sys}
@@ -84,12 +119,16 @@ gbos_power_save() {
             _aspm=powersave
         fi
     fi
-    _pci=0; _usb=0; _skip=0
+    _pci=0; _usb=0; _skip=0; _lpss=0
     for _d in "$_sys"/bus/pci/devices/*; do
         [ -w "$_d/power/control" ] || continue
         _drv=$(readlink "$_d/driver" 2>/dev/null)
         case "${_drv##*/}" in
             ath11k_pci) _skip=$((_skip + 1)); continue ;;
+            intel-lpss|i2c_designware_pci)
+                for _c in "$_d"/i2c_designware.*/power/autosuspend_delay_ms; do
+                    [ -w "$_c" ] && echo "${LPSS_AUTOSUSPEND_MS:-15000}" > "$_c" 2>/dev/null && _lpss=$((_lpss + 1))
+                done ;;
         esac
         echo auto > "$_d/power/control" 2>/dev/null && _pci=$((_pci + 1))
     done
@@ -97,11 +136,37 @@ gbos_power_save() {
         [ -w "$_d/power/control" ] || continue
         echo auto > "$_d/power/control" 2>/dev/null && _usb=$((_usb + 1))
     done
-    echo "gbos-power-save: aspm=$_aspm pci_auto=$_pci usb_auto=$_usb skipped=$_skip" > "${KMSG:-/dev/kmsg}" 2>/dev/null
+    echo "gbos-power-save: aspm=$_aspm pci_auto=$_pci usb_auto=$_usb lpss_delay_15s=$_lpss skipped=$_skip" > "${KMSG:-/dev/kmsg}" 2>/dev/null
 }
 # --- end power save ---
+# --- hybrid eas (tested by tools/test_power.sh) ---
+# Enable Linux Energy Aware Scheduling (EAS) on SMT-less Intel hybrid CPUs (e.g. Lunar Lake) when
+# CONFIG_ENERGY_MODEL=y is built in: Linux cpufreq_ready_for_eas() requires schedutil, which runs on top of HWP
+# (intel_cpufreq_adjust_perf + hardware EPP) when intel_pstate is switched from active to passive mode.
+# Symmetric CPUs, SMT hybrid CPUs (Alder/Raptor Lake), and AMD CPUs return early untouched.
+gbos_hybrid_eas() {
+    _proc=${PROCFS:-/proc}
+    _cpu=${CPUROOT:-/sys/devices/system/cpu}
+    [ -e "$_proc/sys/kernel/sched_energy_aware" ] || return 0
+    [ -w "$_cpu/intel_pstate/status" ] || return 0
+    [ "$(cat "$_cpu/smt/active" 2>/dev/null)" = 0 ] || return 0
+    _caps=$(cat "$_cpu"/cpu*/cpu_capacity 2>/dev/null | sort -u | wc -l)
+    [ "${_caps:-0}" -gt 1 ] || return 0
+    if [ "$(cat "$_cpu/intel_pstate/status" 2>/dev/null)" = active ]; then
+        echo passive > "$_cpu/intel_pstate/status" 2>/dev/null || return 0
+    fi
+    for _p in "$_cpu"/cpufreq/policy*; do
+        [ -w "$_p/scaling_governor" ] && echo schedutil > "$_p/scaling_governor" 2>/dev/null
+        if [ -w "$_p/energy_performance_preference" ] && [ "$(cat "$_p/energy_performance_preference" 2>/dev/null)" = performance ]; then
+            echo balance_performance > "$_p/energy_performance_preference" 2>/dev/null
+        fi
+    done
+    echo "gbos-eas: intel_cpufreq/schedutil active (sched_energy_aware=$(cat "$_proc/sys/kernel/sched_energy_aware" 2>/dev/null))" > "${KMSG:-/dev/kmsg}" 2>/dev/null
+}
+# --- end hybrid eas ---
 if [ "$1" = touchpad ]; then
     gbos_touchpad_defaults
+    gbos_sound_defaults
     exit 0
 fi
 if [ "$1" = cpu ]; then
@@ -118,9 +183,11 @@ while [ "$(getprop vendor.powertool.init)" != 1 ] && [ $_w -lt 15 ]; do sleep 1;
 if [ "$(getprop ro.gbos.cpu_performance)" = 1 ]; then
     gbos_cpu_power performance
 else
+    gbos_hybrid_eas
     gbos_cpu_power guard
 fi
 gbos_touchpad_defaults
+gbos_sound_defaults
 gbos_power_save
 
 # ==============================================================================

@@ -6,16 +6,33 @@
 # Hardware sensor streaming is gated on-demand (LED only lights when an app uses the camera).
 
 # The Latitude 7320 uses a separate, opt-in IPU6 bridge.
-if grep -qx 'Latitude 7320 Detachable' /sys/class/dmi/id/product_name 2>/dev/null; then
+DMI_PROD=${GBOS_DMI_PRODUCT_FILE:-/sys/class/dmi/id/product_name}
+PCI_SYS=${GBOS_PCI_SYS:-/sys/bus/pci/devices}
+IPU3_SCRIPT=${GBOS_IPU3_SCRIPT:-/postinstall/gbos/surface/ipu3-camera.sh}
+SH_BIN=/system/bin/sh
+[ -x "$SH_BIN" ] || SH_BIN=/bin/sh
+if grep -qx 'Latitude 7320 Detachable' "$DMI_PROD" 2>/dev/null; then
     . /postinstall/gbos/gbos.cfg
     if [ "${CAMERA_BRIDGE:-0}" = 1 ]; then
-        exec /system/bin/sh /postinstall/gbos/installer/bin/ipu6-camera-bridge.sh "$1"
+        exec "$SH_BIN" /postinstall/gbos/installer/bin/ipu6-camera-bridge.sh "$1"
     fi
     exit 0
 fi
 
-# A media node alone does not identify this Surface-specific sensor or pipeline.
-if ! grep -qi 'Surface' /sys/class/dmi/id/product_name 2>/dev/null || [ ! -e /dev/media0 ]; then
+# Intel IPU3 CIO2 tablets/2-in-1s (Surface Pro 4/5/6/7, Surface Go, Latitude 5290 2-in-1): PCI 8086:9d32 / 8086:1919
+for _pci in "$PCI_SYS"/*; do
+    [ -f "$_pci/vendor" ] && [ "$(cat "$_pci/vendor" 2>/dev/null)" = "0x8086" ] || continue
+    case "$(cat "$_pci/device" 2>/dev/null)" in
+        0x9d32|0x1919)
+            if [ -f "$IPU3_SCRIPT" ]; then
+                exec "$SH_BIN" "$IPU3_SCRIPT" "$1"
+            fi
+            ;;
+    esac
+done
+
+# Surface Laptop 7 IPU7 bridge: restrict strictly to Surface Laptop 7th Edition so other Surfaces do not run IPU7 code.
+if ! grep -qi 'Surface Laptop.*7th Edition' "$DMI_PROD" 2>/dev/null || [ ! -e /dev/media0 ]; then
     exit 0
 fi
 

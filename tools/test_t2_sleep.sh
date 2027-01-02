@@ -49,7 +49,7 @@ add_pci() {
 add_s3_fix() { mkdir -p "$T/sys/module/button/parameters"; echo N > "$T/sys/module/button/parameters/user_wake_only"; }
 
 # The order of hook.sh: the wake switch, Android's input exclusions, the sleep mode.
-run() { rm -f "$T/log"; : > "$T/log"; gbos_t2_s3_wake; gbos_ignore_input_devices; gbos_t2_sleep_config; }
+run() { rm -f "$T/log"; : > "$T/log"; ACPI_POWER_BUTTON=; gbos_t2_s3_wake; gbos_ignore_input_devices; gbos_t2_sleep_config; }
 wake_switch() { cat "$T/sys/module/button/parameters/user_wake_only"; }
 
 # 1. Non-T2 PC: completely untouched regardless of T2_SLEEP.

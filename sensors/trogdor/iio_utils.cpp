@@ -238,7 +238,8 @@ bool isLatitude7320Dmi(const std::string& sys_vendor, const std::string& product
                        const std::string& board_name) {
     return (sys_vendor == "Dell Inc." && product_name == "Latitude 7320 Detachable" &&
             board_name == "0TNW0H") ||
-           (sys_vendor == "Microsoft Corporation" && product_name == "Surface Pro 8");
+           (sys_vendor == "Microsoft Corporation" && product_name == "Surface Pro 8") ||
+           (sys_vendor == "LENOVO" && product_name == "83JQ");
 }
 
 bool isLatitude7320System() {

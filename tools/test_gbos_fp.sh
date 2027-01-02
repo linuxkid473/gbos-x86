@@ -24,6 +24,18 @@ $HOSTCC -std=c11 -O2 -Wall -Wextra -Werror -I"$ROOT/fingerprint" \
 "$W/focaltech_test" | grep -q '^FOCALTECH_UNIT_TEST_PASS$' \
   && ok "FocalTech packet, descriptor, and template-table tests" \
   || bad "FocalTech unit tests"
+$HOSTCC -std=c11 -O2 -Wall -Wextra -Werror -I"$ROOT/fingerprint" \
+  -o "$W/crosfp_test" "$ROOT/fingerprint/crosfp_test.c"
+"$W/crosfp_test" | grep -q '^CROSFP_UNIT_TEST_PASS$' \
+  && ok "ChromeOS FPMCU (/dev/cros_fp) protocol, enroll, match, update, cancel, and no-IRQ tests" \
+  || bad "CrosFP unit tests"
+CRYPTO_FLAGS=$(pkg-config --cflags --libs libcrypto 2>/dev/null || printf '%s' '-lcrypto')
+# shellcheck disable=SC2086
+$HOSTCC -std=c11 -O2 -Wall -Wextra -Werror -I"$ROOT/fingerprint" \
+  -o "$W/validity_test" "$ROOT/fingerprint/validity_test.c" $CRYPTO_FLAGS
+"$W/validity_test" | grep -q '^VALIDITY_PROTOCOL_TEST_PASS$' \
+  && ok "Validity 9x protocol, python-validity vectors, TLS 1.2 handshake, and simulated sensor tests" \
+  || bad "Validity protocol tests"
 
 sh -n "$ROOT/usb/hook.sh" "$ROOT/usb/install.sh" "$ROOT/fingerprint/build.sh" \
   "$ROOT/fingerprint/build_image.sh" \
@@ -32,6 +44,8 @@ sh -n "$ROOT/usb/hook.sh" "$ROOT/usb/install.sh" "$ROOT/fingerprint/build.sh" \
 
 awk '/^gbos_goodix_fp\(\)/ { emit=1 } emit { print } emit && /^}/ { exit }' \
   "$ROOT/usb/hook.sh" > "$W/detect.sh"
+awk '/^gbos_cros_fp\(\)/ { emit=1 } emit { print } emit && /^}/ { exit }' \
+  "$ROOT/usb/hook.sh" >> "$W/detect.sh"
 awk '/^gbos_system_log\(\)/ { emit=1 } emit { print } emit && /^}/ { exit }' \
   "$ROOT/usb/hook.sh" >> "$W/detect.sh"
 awk '/^  FPRC=$/ { emit=1 } emit && /^  cat > \/tmp\/sysinit\/gbos.rc/ { exit } emit { sub(/^  /, ""); print }' \
@@ -46,7 +60,9 @@ run_service() (
   G="$W/gbos"
   USBDEVS="$W/usb"
   N=7
-  export G USBDEVS N
+  CROSFP_DEV="${CROSFP_DEV:-$W/no_cros_fp}"
+  CROSFP_VER="${CROSFP_VER:-$W/no_cros_fp_ver}"
+  export G USBDEVS N CROSFP_DEV CROSFP_VER
   if [ "$1" = default ]; then unset FINGERPRINT; else FINGERPRINT=$1; export FINGERPRINT; fi
   log() { :; }
   findfs() { [ -n "${FAKE_GBOSSYS:-}" ] && echo "$FAKE_GBOSSYS"; }
@@ -135,7 +151,7 @@ run_service default | grep -q 'service gbos_fp /postinstall/gbos/gbos_fp' \
 printf '6f94\n' > "$W/usb/1-1/idProduct"
 RC=$(run_service default)
 printf '%s\n' "$RC" | grep -q '^service gbos_fp /postinstall/gbos/gbos_fp' &&
-  printf '%s\n' "$RC" | grep -q 'exact USB sensor 27c6:6f94' \
+  printf '%s\n' "$RC" | grep -q 'fingerprint HAL for 27c6:6f94' \
   && ok "Goodix 27c6:6f94 (MagicBook 14 2026) selects the same HAL" || bad "Goodix 6f94 selection"
 
 printf '2808\n' > "$W/usb/1-1/idVendor"
@@ -148,6 +164,28 @@ printf '%s\n' "$(run_service 1)" | grep -q 'service gbos_fp /postinstall/gbos/gb
 printf 'a999\n' > "$W/usb/1-1/idProduct"
 [ -z "$(run_service 1)" ] && ok "unmatched FocalTech product does not start HAL" || bad "FocalTech USB product scoping"
 
+printf 'RO version: dartmonkey_ro\nFirmware copy: RW\n' > "$W/cros_fp_ver_rw"
+printf 'RO version: dartmonkey_ro\nFirmware copy: RO\n' > "$W/cros_fp_ver_ro"
+RC=$(CROSFP_DEV=/dev/null CROSFP_VER="$W/cros_fp_ver_rw" run_service default)
+printf '%s\n' "$RC" | grep -q 'service gbos_fp /postinstall/gbos/gbos_fp' \
+  && ok "ChromeOS /dev/cros_fp in RW firmware starts gbos_fp HAL" || bad "CrosFP RW service selection"
+[ -z "$(CROSFP_DEV=/dev/null CROSFP_VER="$W/cros_fp_ver_ro" run_service default)" ] \
+  && ok "ChromeOS /dev/cros_fp in RO firmware does not start gbos_fp HAL" || bad "CrosFP RO rejection"
+
+# Validity 9x ThinkPad sensors (T470 138a:0097, plus 138a:0090, 138a:009d, 06cb:009a)
+mkdir -p "$W/dmi" "$W/vdev"
+printf '20HD000MUS\n' > "$W/dmi/product_name"
+printf 'PF0ABCDE\n' > "$W/dmi/product_serial"
+printf '138a\n' > "$W/usb/1-1/idVendor"
+printf '0097\n' > "$W/usb/1-1/idProduct"
+RC=$(GBOS_DMI="$W/dmi" GBOS_DEV="$W/vdev"; export GBOS_DMI GBOS_DEV; chown() { :; }; run_service default)
+printf '%s\n' "$RC" | grep -q 'service gbos_fp /postinstall/gbos/gbos_fp' &&
+  [ -f "$W/vdev/gbos-fp-dmi" ] &&
+  [ "$(cat "$W/vdev/gbos-fp-dmi")" = "$(printf '20HD000MUS\nPF0ABCDE')" ] \
+  && ok "Validity 138a:0097 (ThinkPad T470) starts HAL and passes DMI product/serial" \
+  || bad "Validity 138a:0097 service or DMI file"
+printf '0099\n' > "$W/usb/1-1/idProduct"
+[ -z "$(run_service 1)" ] && ok "unmatched Validity USB product does not start HAL" || bad "Validity USB scoping"
 printf '27c6\n' > "$W/usb/1-1/idVendor"
 printf '6384\n' > "$W/usb/1-1/idProduct"
 mv "$W/gbos/gbos_fp" "$W/gbos/gbos_fp.missing"

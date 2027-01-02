@@ -2,7 +2,7 @@
 
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -140,11 +140,18 @@ pub fn untar(stream: impl Read, dest: &Path, strip: usize) -> Result<(), String>
     let mut links = Vec::new();
     for entry in archive.entries().map_err(|e| e.to_string())? {
         let mut entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+        let sparse = sparse_entry(&mut entry)?;
+        let path = match &sparse {
+            Some((name, _)) => name.clone(),
+            None => entry.path().map_err(|e| e.to_string())?.into_owned(),
+        };
         let Some(rel) = inside(&path, strip) else { continue };
         let target = dest.join(&rel);
         let kind = entry.header().entry_type();
-        if kind.is_dir() {
+        if let Some((_, size)) = sparse {
+            fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
+            unpack_sparse(&mut entry, &target, size).map_err(|e| format!("{}: {e}", target.display()))?;
+        } else if kind.is_dir() {
             fs::create_dir_all(&target).map_err(|e| e.to_string())?;
         } else if kind.is_file() {
             fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -176,6 +183,76 @@ pub fn untar(stream: impl Read, dest: &Path, strip: usize) -> Result<(), String>
             return Ok(());
         }
     }
+}
+
+/// GNU tar's sparse files in PAX archives (format 1.0): the entry is stored as `.../GNUSparseFile.N/name`, its real
+/// name and size are PAX records, and its data starts with a map of the stretches that are not zero. The `tar`
+/// crate does not know them. Returns the real name and size.
+fn sparse_entry<R: Read>(entry: &mut tar::Entry<R>) -> Result<Option<(PathBuf, u64)>, String> {
+    let Some(records) = entry.pax_extensions().map_err(|e| e.to_string())? else { return Ok(None) };
+    let (mut name, mut size, mut major, mut old) = (None, None, None, false);
+    for record in records {
+        let record = record.map_err(|e| e.to_string())?;
+        let value = String::from_utf8_lossy(record.value_bytes()).into_owned();
+        match record.key_bytes() {
+            b"GNU.sparse.name" => name = Some(PathBuf::from(value)),
+            b"GNU.sparse.realsize" => size = value.parse::<u64>().ok(),
+            b"GNU.sparse.major" => major = Some(value),
+            b"GNU.sparse.size" => old = true,
+            _ => {}
+        }
+    }
+    match (major.as_deref(), name, size) {
+        (Some("1"), Some(name), Some(size)) => Ok(Some((name, size))),
+        (None, ..) if !old => Ok(None),
+        _ => Err("unsupported sparse file in the archive".into()),
+    }
+}
+
+/// Writes a sparse 1.0 entry: decimal lines (the number of stretches, then offset and length of each), padding to
+/// 512 bytes, then the stretches themselves.
+fn unpack_sparse(data: &mut impl Read, target: &Path, size: u64) -> io::Result<()> {
+    let bad = || io::Error::new(io::ErrorKind::InvalidData, "bad sparse map");
+    let mut used = 0u64;
+    let mut number = |data: &mut dyn Read| -> io::Result<u64> {
+        let mut value: Option<u64> = None;
+        loop {
+            let mut byte = [0u8];
+            data.read_exact(&mut byte)?;
+            used += 1;
+            match byte[0] {
+                b'\n' => return value.ok_or_else(bad),
+                d @ b'0'..=b'9' => {
+                    let next = value.unwrap_or(0).checked_mul(10).and_then(|v| v.checked_add((d - b'0') as u64));
+                    value = Some(next.ok_or_else(bad)?);
+                }
+                _ => return Err(bad()),
+            }
+        }
+    };
+    let count = number(data)?;
+    if count > 1_000_000 {
+        return Err(bad());
+    }
+    let mut map = Vec::new();
+    for _ in 0..count {
+        let offset = number(data)?;
+        let length = number(data)?;
+        if offset.checked_add(length).is_none_or(|end| end > size) {
+            return Err(bad());
+        }
+        map.push((offset, length));
+    }
+    io::copy(&mut data.by_ref().take((512 - used % 512) % 512), &mut io::sink())?;
+    let mut out = File::create(target)?;
+    out.set_len(size)?;
+    for (offset, length) in map {
+        out.seek(SeekFrom::Start(offset))?;
+        if io::copy(&mut data.by_ref().take(length), &mut out)? != length {
+            return Err(bad());
+        }
+    }
+    Ok(())
 }
 
 /// `to` seen from `dir`, or None when it leaves the archive's root.
@@ -236,4 +313,40 @@ pub fn from_deb(deb: &[u8], suffix: &str) -> Result<Vec<u8>, String> {
         at += 60 + size + size % 2;
     }
     Err(format!("no {suffix} in the package"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A PAX sparse 1.0 entry, as GNU tar writes one: 2000 bytes with "abc" at 1000, the rest zero.
+    #[test]
+    fn sparse_files_land_at_their_real_name() {
+        let mut builder = tar::Builder::new(Vec::new());
+        builder
+            .append_pax_extensions([
+                ("GNU.sparse.major", b"1".as_slice()),
+                ("GNU.sparse.minor", b"0".as_slice()),
+                ("GNU.sparse.name", b"top/fw/blob.bin".as_slice()),
+                ("GNU.sparse.realsize", b"2000".as_slice()),
+            ])
+            .unwrap();
+        let mut data = b"1\n1000\n3\n".to_vec();
+        data.resize(512, 0);
+        data.extend_from_slice(b"abc");
+        let mut header = tar::Header::new_ustar();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        builder.append_data(&mut header, "top/GNUSparseFile.0/blob.bin", data.as_slice()).unwrap();
+        let archive = builder.into_inner().unwrap();
+
+        let dir = std::env::temp_dir().join(format!("gbos-sparse-test-{}", std::process::id()));
+        untar(archive.as_slice(), &dir, 1).unwrap();
+        let out = fs::read(dir.join("fw/blob.bin")).unwrap();
+        assert!(!dir.join("GNUSparseFile.0").exists());
+        fs::remove_dir_all(&dir).unwrap();
+        let mut want = vec![0u8; 2000];
+        want[1000..1003].copy_from_slice(b"abc");
+        assert_eq!(out, want);
+    }
 }

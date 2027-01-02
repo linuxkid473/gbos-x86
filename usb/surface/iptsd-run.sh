@@ -8,6 +8,7 @@
 #   Surface Pro 5 (2017): the touchscreen and pen are an IPTS device of the ipts driver (kernel/surface/apply.sh). Without iptsd the
 #     screen does not react to touch at all. This driver registers it as 045E:001F (hidraw HID_ID=0000:0000045E:0000001F, seen on an
 #     SP5 on 2026-11-24); iptsd's own preset still names the older N-trig id 1B96:001F, which is kept as a second entry.
+#   Surface Pro 6 (1796): as the Surface Pro 5 (045E:001F, seen 2026-12-02); 045E:0020 / 1B96:0020 are its variants in iptsd's presets.
 #   Surface Laptop 3 (Intel, Ice Lake): touchscreen and pen, the same ipts driver (needs the mei_me id 0x34E4 from apply.sh), as
 #     045E:0984 (seen 2026-11-27). Its IPTS (EDS v2) reports the screen size itself, so its config file has no settings.
 #   Surface Pro 9 (Intel, Alder Lake): touchscreen and pen on the Intel Touch Host Controller, through the ithc driver
@@ -33,6 +34,7 @@ LOG=$L/iptsd.txt
 # vendor:product as in the uevent's HID_ID, iptsd-check-device --type, iptsd config file in surface/
 DEVICES="0000045E:00000C9F,touchpad,iptsd.conf 0000045E:0000001F,touchscreen,iptsd-surface-pro-5.conf
          00001B96:0000001F,touchscreen,iptsd-surface-pro-5.conf
+         0000045E:00000020,touchscreen,iptsd-surface-pro-5.conf 00001B96:00000020,touchscreen,iptsd-surface-pro-5.conf
          00001B96:00000979,touchscreen,iptsd-surface-laptop-1.conf
          0000045E:00000984,touchscreen,iptsd-surface-laptop-3.conf
          0000045E:00000C52,touchscreen,iptsd.conf

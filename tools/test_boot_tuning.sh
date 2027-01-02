@@ -12,6 +12,7 @@ sed -n '/^gbos_configure_boot_debug() {/,/^}/p' "$HOOK" > "$TMP/functions.sh"
 sed -n '/^gbos_configure_kvm_trace() {/,/^}/p' "$HOOK" >> "$TMP/functions.sh"
 sed -n '/^gbos_hide_boot_usb_from_vold() {/,/^}/p' "$HOOK" >> "$TMP/functions.sh"
 sed -n '/^gbos_vold_boot_disk() {/,/^}/p' "$HOOK" >> "$TMP/functions.sh"
+sed -n '/^gbos_stage0_data_blk() {/,/^}/p' "$HOOK" >> "$TMP/functions.sh"
 sed -n '/^gbos_stage0_fstab_overlay() {/,/^}/p' "$HOOK" >> "$TMP/functions.sh"
 . "$TMP/functions.sh"
 
@@ -68,6 +69,29 @@ LABEL=gbos-data-mounted-by-stage0 /data ext4 noatime,nosuid,nodev wait,check,enc
 EOF
 gbos_stage0_fstab_overlay "$TMP/fstab" 1 > "$TMP/actual"
 diff -u "$TMP/expected-usb" "$TMP/actual"
+cat > "$TMP/expected-datablk" <<'EOF'
+/dev/block/by-name/system /system erofs ro wait,first_stage_mount
+/dev/block/nvme0n1p4 /data ext4 noatime,nosuid,nodev first_stage_mount,quota,reservedsize=128M
+/dev/block/by-name/metadata /metadata ext4 noatime,nosuid,nodev wait,first_stage_mount
+/devices/*/usb* auto auto defaults voldmanaged=usb:auto
+EOF
+gbos_stage0_fstab_overlay "$TMP/fstab" 1 0 /dev/block/nvme0n1p4 > "$TMP/actual"
+diff -u "$TMP/expected-datablk" "$TMP/actual"
+mkdir -p "$TMP/blksys/class/block/nvme0n1/nvme0n1p2" "$TMP/blksys/class/block/nvme0n1/nvme0n1p4" "$TMP/blksys/class/block/loop1"
+ln -s nvme0n1/nvme0n1p2 "$TMP/blksys/class/block/nvme0n1p2"
+ln -s nvme0n1/nvme0n1p4 "$TMP/blksys/class/block/nvme0n1p4"
+: > "$TMP/blksys/class/block/nvme0n1/nvme0n1p2/partition"
+: > "$TMP/blksys/class/block/nvme0n1/nvme0n1p4/partition"
+printf 'PARTNAME=GBOS_DATA\n' > "$TMP/blksys/class/block/nvme0n1/nvme0n1p4/uevent"
+printf '/dev/nvme0n1p4 /new/data ext4 rw,noatime 0 0\n' > "$TMP/mounts-nvme"
+printf '/dev/loop1 /new/data ext4 rw,noatime 0 0\n' > "$TMP/mounts-loop"
+printf 'tmpfs /new/data tmpfs rw,nosuid,nodev 0 0\n' > "$TMP/mounts-tmpfs"
+: > "$TMP/mounts-empty"
+[ "$(PROC_MOUNTS="$TMP/mounts-nvme" GBOS_SYSFS_ROOT="$TMP/blksys" SYS=/dev/nvme0n1p2 gbos_stage0_data_blk)" = /dev/block/nvme0n1p4 ]
+[ "$(PROC_MOUNTS="$TMP/mounts-loop" GBOS_SYSFS_ROOT="$TMP/blksys" SYS=/dev/nvme0n1p2 gbos_stage0_data_blk)" = /dev/block/loop1 ]
+[ -z "$(PROC_MOUNTS="$TMP/mounts-tmpfs" GBOS_SYSFS_ROOT="$TMP/blksys" SYS=/dev/nvme0n1p2 FROM=nvme DEV=/dev/nvme0n1p2 GBOS_DEV_ROOT="$TMP" GBOS_FINDFS=0 gbos_stage0_data_blk)" ]
+[ "$(PROC_MOUNTS="$TMP/mounts-empty" GBOS_SYSFS_ROOT="$TMP/blksys" SYS=/dev/nvme0n1p2 FROM=nvme DEV=/dev/nvme0n1p2 GBOS_DEV_ROOT="$TMP" GBOS_FINDFS=0 gbos_stage0_data_blk)" = /dev/block/nvme0n1p4 ]
+[ -z "$(PROC_MOUNTS="$TMP/mounts-empty" GBOS_SYSFS_ROOT="$TMP/blksys" SYS=/dev/nvme0n1p2 FROM=stick DEV=/dev/nvme0n1p2 GBOS_DEV_ROOT="$TMP" GBOS_FINDFS=0 gbos_stage0_data_blk)" ]
 
 BOOT_PART_SYS=$TMP/sys/devices/pci0000:00/usb1/1-2/1-2:1.0/host0/target0:0:0/0:0:0:0/block/sda/sda2
 EXTERNAL_PART_SYS=$TMP/sys/devices/pci0000:00/usb1/1-3/1-3:1.0/host1/target1:0:0/1:0:0:0/block/sdb/sdb1
@@ -367,8 +391,8 @@ for s in d["Sensors"]:
     t = s.get("HotThreshold")
     if t: assert len(t) == 7 and t[6] == "NaN", s["Name"]
 assert "CoolingDevices" not in d' "$CFGJ"
-grep -q 'for d in patched audio installer kmod ksu a11y surface thermal[ a-z]*; do' "$ROOT/tools/deploy_stick.sh"
-grep -q 'surface ksu thermal[ a-z]*; do' "$ROOT/tools/make_gbos86_image.sh"
+grep -q 'for d in patched audio installer kmod ksu a11y surface thermal[ a-z0-9]*; do' "$ROOT/tools/deploy_stick.sh"
+grep -q 'surface ksu thermal[ a-z0-9]*; do' "$ROOT/tools/make_gbos86_image.sh"
 
 # RAPL report: firmware power limits recorded before Android.
 P="$TMP/thermsys/class/powercap/intel-rapl:0"

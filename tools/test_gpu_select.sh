@@ -153,4 +153,43 @@ sr() { # name GPU_SW GPU_VK expected-count
 sr "AMD + SwiftShader (CPU renders)" 1 swiftshader 1
 sr "AMD + RADV (GPU renders)" 1 radv 0
 sr "Intel" 0 "" 0
+# HDR display EDID detection (xe + CTA-861 / DisplayID 0x81 HDR Static Metadata). HDR is opt-in (HDR_DISPLAY in gbos.cfg).
+unset HDR_DISPLAY
+n=$((n+1)); if ! gbos_gpu_has_hdr_display; then echo "ok   HDR: unset HDR_DISPLAY stays SDR"; else echo "FAIL HDR: must be opt-in"; fails=$((fails+1)); fi
+HDR_DISPLAY=auto
+mk "card0:xe" "$INTEL"; SYSFS=$T/sys; GPU_SW=0
+dd if=/dev/zero of="$T/sys/class/drm/card0-eDP-1/edid" bs=256 count=1 2>/dev/null
+echo connected > "$T/sys/class/drm/card0-eDP-1/status"
+n=$((n+1)); if ! gbos_gpu_has_hdr_display; then echo "ok   HDR: xe + sRGB EDID -> false"; else echo "FAIL HDR: sRGB EDID false positive"; fails=$((fails+1)); fi
+bp "xe + sRGB EDID disables color_pipeline" 0 false
+# Write DisplayID 0x70 extension at offset 128 with CTA 0x81 data block containing ExtTag 0x06 + ST2084 (eotf=0x04)
+python3 -c '
+b = bytearray(256)
+b[128] = 0x70; b[129] = 0x20; b[130] = 8
+b[133] = 0x81; b[134] = 0x00; b[135] = 4
+b[136] = (7 << 5) | 3; b[137] = 0x06; b[138] = 0x04; b[139] = 0x00
+open("'"$T"'/sys/class/drm/card0-eDP-1/edid", "wb").write(b)
+'
+n=$((n+1)); if gbos_gpu_has_hdr_display; then echo "ok   HDR: xe + DisplayID 0x81 HDR10 EDID -> true"; else echo "FAIL HDR: DisplayID 0x81 HDR10 missed"; fails=$((fails+1)); fi
+mkdir -p "$T/newroot/vendor/etc/displayconfig"
+NEWROOT="$T/newroot" GBOS_HDR_DC_TMP="$T/hdrdc" bp "xe + DisplayID HDR10 enables color_pipeline" 0 true
+n=$((n+1)); if grep -q '^ro.surface_flinger.has_HDR_display=true$' "$T/out.prop" && grep -q '<highBrightnessMode enabled="true">' "$T/hdrdc/display_port_0.xml"; then echo "ok   HDR: has_HDR_display=true + display_port_0.xml staged"; else echo "FAIL HDR: properties or display_port_0.xml missing"; fails=$((fails+1)); fi
+mk "card0:i915" "$INTEL"; SYSFS=$T/sys; GPU_SW=0
+python3 -c '
+b = bytearray(256)
+b[128] = 0x02; b[129] = 0x03; b[130] = 8
+b[132] = (7 << 5) | 3; b[133] = 0x06; b[134] = 0x04; b[135] = 0x00
+open("'"$T"'/sys/class/drm/card0-eDP-1/edid", "wb").write(b)
+'
+echo connected > "$T/sys/class/drm/card0-eDP-1/status"
+n=$((n+1)); if ! gbos_gpu_has_hdr_display; then echo "ok   HDR: legacy i915 ignores HDR EDID -> false"; else echo "FAIL HDR: legacy i915 should stay false"; fails=$((fails+1)); fi
+mk "card0:xe" "$INTEL"; SYSFS=$T/sys; GPU_SW=0
+python3 -c '
+b = bytearray(256)
+b[128] = 0x02; b[129] = 0x03; b[130] = 8
+b[132] = (7 << 5) | 3; b[133] = 0x06; b[134] = 0x04; b[135] = 0x00
+open("'"$T"'/sys/class/drm/card0-eDP-1/edid", "wb").write(b)
+'
+echo connected > "$T/sys/class/drm/card0-eDP-1/status"
+n=$((n+1)); if gbos_gpu_has_hdr_display; then echo "ok   HDR: xe + CTA-861 HDR10 EDID -> true"; else echo "FAIL HDR: CTA-861 HDR10 missed"; fails=$((fails+1)); fi
 [ $fails = 0 ] && echo "GPU_SELECT_TEST_PASS ($n checks)" || { echo "$fails FAILED"; exit 1; }

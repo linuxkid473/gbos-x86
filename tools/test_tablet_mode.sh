@@ -128,10 +128,12 @@ settings() {
   [ "$1" = --user ] || { echo "settings without --user: $*" >> "$T/errors"; return 1; }
   case "$2" in ''|*[!0-9]*) [ "$2" = current ] || { echo "bad user: $*" >> "$T/errors"; return 1; } ;; esac
   _su=$2; shift 2
+  _sf=$T/setting.$3.$_su
+  [ "$3" = show_ime_with_hard_keyboard ] && _sf=$T/ime.$_su
   case "$1" in
-    get) cat "$T/ime.$_su" 2>/dev/null || echo null ;;
-    put) echo "$4" > "$T/ime.$_su" ;;
-    delete) rm -f "$T/ime.$_su"; echo "Deleted 1 rows" ;;
+    get) cat "$_sf" 2>/dev/null || echo null ;;
+    put) echo "$4" > "$_sf" ;;
+    delete) rm -f "$_sf"; echo "Deleted 1 rows" ;;
   esac
 }
 # Device state: cmd device_state state N|reset; dumpsys shows the committed state (3 = TABLET, the switch's base state).
@@ -178,6 +180,86 @@ GETEVENT_BITS=0000; tm_apply_mode attach
 echo 1 > "$T/ime.0"; echo 0 > "$T/state/ime_saved"; rm -f "$T/run/mode"
 tm_apply_mode start
 [ "$(cat "$T/ime.0")" = 0 ] && [ ! -e "$T/state/ime_saved" ] || fail "stale tablet setting not restored at start"
+
+# Posture-aware rotation lock/unlock save-restore, one-time QS tile injection, and post-s2idle accel kick.
+(
+  TM_STATE=$T/rot_state TM_RUN=$T/rot_run TM_SYS=$T/rot_sys TM_OUT=$T/rot.log TM_ROTATION=1 USERS=0
+  mkdir -p "$TM_STATE" "$TM_RUN" "$TM_SYS/power/suspend_stats" "$TM_SYS/bus/iio/devices" \
+    "$TM_SYS/bus/serio/devices/serio0" "$TM_SYS/bus/serio/drivers/atkbd"
+  echo 0 > "$TM_SYS/power/suspend_stats/success"
+  echo 0 > "$TM_RUN/suspend_count"
+  rm -f "$T/setting.accelerometer_rotation.0" "$T/setting.sysui_qs_tiles.0" "$T/rot.cmd"
+  am() { echo 0; }
+  cmd() {
+    case "$1 $2" in
+      "window fixed-to-user-rotation") echo disabled ;;
+      "window user-rotation")
+        if [ $# -gt 2 ]; then shift 2; echo "$*" >> "$T/rot.cmd"; else echo lock 0; fi ;;
+    esac
+    return 0
+  }
+
+  # Laptop start locks upright; first fold to tablet unlocks.
+  GETEVENT_BITS=0000; tm_apply_mode start || fail "rot: laptop start not applied"
+  [ "$(cat "$T/setting.accelerometer_rotation.0")" = 0 ] || fail "rot: laptop start did not set accelerometer_rotation=0"
+  [ "$(tail -n 1 "$T/rot.cmd")" = "lock 0" ] || fail "rot: laptop start did not lock upright"
+  GETEVENT_BITS=0002; tm_apply_mode fold || fail "rot: first fold not applied"
+  [ "$(cat "$T/setting.accelerometer_rotation.0")" = 1 ] || fail "rot: first fold did not enable auto-rotate"
+  [ "$(tail -n 1 "$T/rot.cmd")" = "free" ] || fail "rot: first fold did not unlock user-rotation"
+
+  # User disables auto-rotate in tablet mode -> preserved across unfold/refold.
+  echo 0 > "$T/setting.accelerometer_rotation.0"
+  GETEVENT_BITS=0000; tm_apply_mode unfold || fail "rot: unfold not applied"
+  [ "$(cat "$TM_STATE/tablet_rot.0")" = 0 ] || fail "rot: tablet_rot=0 not saved on unfold"
+  [ "$(cat "$T/setting.accelerometer_rotation.0")" = 0 ] || fail "rot: unfold did not lock"
+  GETEVENT_BITS=0002; tm_apply_mode refold || fail "rot: refold not applied"
+  [ "$(cat "$T/setting.accelerometer_rotation.0")" = 0 ] || fail "rot: saved tablet_rot=0 not kept on refold"
+
+  # User re-enables auto-rotate in tablet mode -> restored after next unfold/refold.
+  echo 1 > "$T/setting.accelerometer_rotation.0"
+  GETEVENT_BITS=0000; tm_apply_mode unfold2 || fail "rot: second unfold not applied"
+  [ "$(cat "$TM_STATE/tablet_rot.0")" = 1 ] || fail "rot: tablet_rot=1 not saved on unfold"
+  [ "$(cat "$T/setting.accelerometer_rotation.0")" = 0 ] || fail "rot: second unfold did not lock"
+  GETEVENT_BITS=0002; tm_apply_mode refold2 || fail "rot: second refold not applied"
+  [ "$(cat "$T/setting.accelerometer_rotation.0")" = 1 ] || fail "rot: saved tablet_rot=1 not restored on refold"
+
+  # Quick Settings rotation tile added once per user; manual removal is respected.
+  echo "wifi,bt" > "$T/setting.sysui_qs_tiles.0"
+  tm_qs_ensure_rotation
+  [ "$(cat "$T/setting.sysui_qs_tiles.0")" = "wifi,bt,rotation" ] || fail "rot: QS rotation tile not added"
+  echo "wifi,bt" > "$T/setting.sysui_qs_tiles.0"
+  tm_qs_ensure_rotation
+  [ "$(cat "$T/setting.sysui_qs_tiles.0")" = "wifi,bt" ] || fail "rot: QS rotation tile re-added after removal"
+
+  # Post-s2idle accel_3d kick runs only when suspend_stats/success advances and restores PM + buffer settings.
+  _pdev="$TM_SYS/devices/HID-SENSOR-200073.17.auto"
+  _iio="$_pdev/iio:device3"
+  mkdir -p "$_pdev/power" "$_iio/buffer"
+  ln -s "$_iio" "$TM_SYS/bus/iio/devices/iio:device3"
+  echo accel_3d > "$_iio/name"
+  echo 1 > "$_iio/buffer/enable"
+  echo 10.000000 > "$_iio/in_accel_sampling_frequency"
+  echo on > "$_pdev/power/control"
+  echo 3000 > "$_pdev/power/autosuspend_delay_ms"
+  echo suspended > "$_pdev/power/runtime_status"
+  echo 0 > "$_pdev/power/runtime_usage"
+
+  : > "$TM_OUT"; tm_check_resume_kick "no-sleep"
+  [ ! -s "$TM_OUT" ] || fail "rot: kicked without s2idle increment"
+
+  echo 1 > "$TM_SYS/power/suspend_stats/success"
+  tm_check_resume_kick "poll-after-s2idle"
+  grep -q 'kicked iio:device3 (poll-after-s2idle; s2idle=1 pdev=HID-SENSOR-200073.17.auto ' "$TM_OUT" ||
+    fail "rot: s2idle kick not logged: $(cat "$TM_OUT")"
+  [ "$(cat "$_iio/buffer/enable")" = 1 ] || fail "rot: buffer/enable not restored to 1"
+  [ "$(cat "$_iio/in_accel_sampling_frequency")" = "10.000000" ] || fail "rot: sampling frequency not restored"
+  [ "$(cat "$_pdev/power/autosuspend_delay_ms")" = 3000 ] || fail "rot: autosuspend_delay_ms not restored"
+  [ "$(cat "$_pdev/power/control")" = on ] || fail "rot: power/control not restored"
+  [ "$(cat "$TM_RUN/suspend_count")" = 1 ] || fail "rot: suspend_count not updated"
+
+  : > "$TM_OUT"; tm_check_resume_kick "poll-after-s2idle"
+  [ ! -s "$TM_OUT" ] || fail "rot: kicked twice for the same s2idle"
+)
 
 # External keyboard -> desktop mode. USB keyboard and a Bluetooth one count; a USB mouse, a consumer-control device
 # (kbd handler, no letters) and the pen do not; the EC's i8042 keyboard does not.

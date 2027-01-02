@@ -1,0 +1,5 @@
+# Scripts run by sh on Linux and Android must keep LF line endings, also when cloned on Windows.
+*.sh text eol=lf
+lapis/BUILD text eol=lf
+lapis/*.sha256 text eol=lf
+usb/gbos.cfg text eol=lf

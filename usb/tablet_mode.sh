@@ -388,6 +388,109 @@ tm_override_off() {
 }
 
 # Act only on a change of mode (the last applied one lives in $TM_RUN, a per-boot tmpfs). $1 = why.
+tm_suspend_count() {
+  cat "$TM_SYS/power/suspend_stats/success" 2>/dev/null || echo 0
+}
+
+tm_accel_kick() {
+  [ "$TM_ROTATION" = 1 ] || return 0
+  _s2=$(tm_suspend_count)
+  for _d in "$TM_SYS"/bus/iio/devices/iio:device*; do
+    [ -f "$_d/name" ] || continue
+    [ "$(cat "$_d/name" 2>/dev/null)" = "accel_3d" ] || continue
+    _real=$(readlink -f "$_d" 2>/dev/null || true)
+    _pdev=${_real%/*}
+    _en=$(cat "$_d/buffer/enable" 2>/dev/null || echo "?")
+    _freq=$(cat "$_d/in_accel_sampling_frequency" 2>/dev/null || true)
+    _pm0=$(cat "$_pdev/power/runtime_status" 2>/dev/null || echo "?")
+    _use0=$(cat "$_pdev/power/runtime_usage" 2>/dev/null || echo "?")
+    _ctrl=$(cat "$_pdev/power/control" 2>/dev/null || true)
+    _delay=$(cat "$_pdev/power/autosuspend_delay_ms" 2>/dev/null || true)
+    [ -w "$_pdev/power/control" ] && echo auto > "$_pdev/power/control" 2>/dev/null || true
+    [ -w "$_pdev/power/autosuspend_delay_ms" ] && echo 0 > "$_pdev/power/autosuspend_delay_ms" 2>/dev/null || true
+    [ "$_en" = "1" ] && echo 0 > "$_d/buffer/enable" 2>/dev/null || true
+    _i=0
+    while [ "$_i" -lt 20 ]; do
+      [ "$(cat "$_pdev/power/runtime_status" 2>/dev/null)" = "suspended" ] && break
+      sleep 0.2 2>/dev/null || sleep 1
+      _i=$((_i + 1))
+    done
+    _pm1=$(cat "$_pdev/power/runtime_status" 2>/dev/null || echo "?")
+    _use1=$(cat "$_pdev/power/runtime_usage" 2>/dev/null || echo "?")
+    [ -n "$_delay" ] && [ -w "$_pdev/power/autosuspend_delay_ms" ] && echo "$_delay" > "$_pdev/power/autosuspend_delay_ms" 2>/dev/null || true
+    [ -n "$_ctrl" ] && [ -w "$_pdev/power/control" ] && echo "$_ctrl" > "$_pdev/power/control" 2>/dev/null || true
+    if [ "$_en" = "1" ]; then
+      echo 1 > "$_d/buffer/enable" 2>/dev/null || true
+      [ -n "$_freq" ] && echo "$_freq" > "$_d/in_accel_sampling_frequency" 2>/dev/null || true
+    fi
+    _pm2=$(cat "$_pdev/power/runtime_status" 2>/dev/null || echo "?")
+    tm_log "rotation: kicked ${_d##*/} ($1; s2idle=$_s2 pdev=${_pdev##*/} en=$_en pm=${_pm0}->${_pm1}->${_pm2} use=${_use0}->${_use1} now=$(cat "$_d/buffer/enable" 2>/dev/null))"
+  done
+  echo "$_s2" > "$TM_RUN/suspend_count"
+}
+
+tm_check_resume_kick() {
+  [ "$TM_ROTATION" = 1 ] || return 0
+  _s2=$(tm_suspend_count)
+  _prev=$(cat "$TM_RUN/suspend_count" 2>/dev/null || echo "$_s2")
+  if [ "$_s2" != "$_prev" ]; then
+    tm_accel_kick "$1"
+  fi
+}
+
+tm_qs_ensure_rotation() {
+  [ "$TM_ROTATION" = 1 ] || return 0
+  for _u in $(tm_users); do
+    [ -f "$TM_STATE/qs_rot_added.$_u" ] && continue
+    _tiles=$(settings --user "$_u" get secure sysui_qs_tiles 2>/dev/null || true)
+    [ -n "$_tiles" ] && [ "$_tiles" != "null" ] || continue
+    case ",$_tiles," in
+      *,rotation,*) ;;
+      *)
+        settings --user "$_u" put secure sysui_qs_tiles "$_tiles,rotation" >/dev/null 2>&1 || true
+        tm_log "rotation: added 'rotation' tile to user $_u sysui_qs_tiles"
+        ;;
+    esac
+    touch "$TM_STATE/qs_rot_added.$_u"
+  done
+}
+
+tm_rotation_lock() {
+  [ "$TM_ROTATION" = 1 ] || return 0
+  _from=$2
+  _ar=
+  rm -f "$TM_RUN"/rot_nudged.* "$TM_RUN"/rot_nudge_pending.*
+  if [ "$_from" = "tablet" ]; then
+    _cu=$(am get-current-user 2>/dev/null || echo 0)
+    _ar=$(settings --user "$_cu" get system accelerometer_rotation 2>/dev/null || true)
+    case "$_ar" in
+      0|1) echo "$_ar" > "$TM_STATE/tablet_rot.$_cu" ;;
+    esac
+  fi
+  cmd window user-rotation lock 0 >/dev/null 2>&1 || true
+  for _u in $(tm_users); do
+    settings --user "$_u" put system accelerometer_rotation 0 >/dev/null 2>&1 || true
+  done
+  tm_log "rotation: locked upright ($1; saved tablet_rot=${_ar:-unchanged})"
+}
+
+tm_rotation_unlock() {
+  [ "$TM_ROTATION" = 1 ] || return 0
+  rm -f "$TM_RUN"/rot_nudged.* "$TM_RUN"/rot_nudge_pending.*
+  tm_check_resume_kick "tablet-after-s2idle"
+  _cu=$(am get-current-user 2>/dev/null || echo 0)
+  _want=$(cat "$TM_STATE/tablet_rot.$_cu" 2>/dev/null || echo 1)
+  if [ "$_want" = "0" ]; then
+    tm_log "rotation: kept locked in tablet mode (saved tablet_rot=0 for user $_cu)"
+    return 0
+  fi
+  cmd window user-rotation free >/dev/null 2>&1 || true
+  for _u in $(tm_users); do
+    settings --user "$_u" put system accelerometer_rotation 1 >/dev/null 2>&1 || true
+  done
+  tm_log "rotation: unlocked free (tablet; restored tablet_rot=1 for user $_cu)"
+}
+
 tm_apply_mode() {
   _st=$(tm_mode)
   [ "$_st" = unknown ] && return 1
@@ -397,9 +500,9 @@ tm_apply_mode() {
   _kb=$(tm_typed_keyboards | tm_names)
   tm_log "switch: mode $_st (was ${_last:-unset}, $1); ${TM_SRC:-SW_TABLET_MODE}=$(tm_tablet_state "$TM_DEV"); external keyboards: ${_kb:-none}; device_state: $(tm_device_state)"
   case "$_st" in
-    laptop) tm_override_off; tm_keyboard_laptop laptop; tm_pointer_laptop laptop ;;
-    tablet) tm_override_off; tm_keyboard_tablet; tm_pointer_tablet ;;
-    desktop) tm_keyboard_laptop desktop; tm_pointer_laptop desktop; tm_override_on ;;
+    laptop) tm_override_off; tm_keyboard_laptop laptop; tm_pointer_laptop laptop; tm_rotation_lock laptop "$_last" ;;
+    tablet) tm_override_off; tm_keyboard_tablet; tm_pointer_tablet; tm_rotation_unlock ;;
+    desktop) tm_keyboard_laptop desktop; tm_pointer_laptop desktop; tm_override_on; tm_rotation_lock desktop "$_last" ;;
   esac
   return 0
 }
@@ -455,6 +558,8 @@ tm_watch() {
 tm_main() {
   mkdir -p "${TM_OUT%/*}" "$TM_STATE" "$TM_RUN" || exit 1
   tm_report >> "$TM_OUT" 2>&1
+  tm_suspend_count > "$TM_RUN/suspend_count"
+  tm_qs_ensure_rotation
   TM_DEV=$(tm_tablet_device)
   TM_SRC=SW_TABLET_MODE
   if [ -z "$TM_DEV" ] && [ "$TM_KEYBOARD" != 0 ] && tm_is_slate; then
@@ -486,6 +591,7 @@ tm_main() {
       tm_rotation_check "poll"
     else
       sleep "$TM_MODE_POLL"; _t=$((_t + TM_MODE_POLL))
+      tm_check_resume_kick "poll-after-s2idle"
       [ -n "$TM_DEV" ] && { tm_kbd_watch; tm_apply_mode "poll"; }
       if [ "$_t" -ge "$TM_POLL" ]; then
         _t=0

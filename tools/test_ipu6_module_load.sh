@@ -220,13 +220,10 @@ grep -q '^service gbos_cameradiag .*gbos_report_camera_media_graph.*camera.txt' 
 ! grep '^service gbos_cameradiag ' "$ROOT/usb/hook.sh" | grep -q 'sleep 90'
 grep -q '^    start gbos_cameradiag$' "$ROOT/usb/hook.sh"
 
-# Simulate a non-Surface machine with /dev/media0 present. No bridge side effects
-# should run; the first echo after the guard fails this isolated shell.
-bash -c '
-    grep() { return 1; }
-    function [ {
-        case "$*" in "! -e /dev/media0 ]") return 1;; *) exit 98;; esac
-    }
+# Simulate another machine: no bridge side effects should run; any echo (the first is the start banner) fails this shell.
+mkdir -p "$TMP/nopci"
+printf 'Other model\n' > "$TMP/product_name"
+GBOS_DMI_PRODUCT_FILE=$TMP/product_name GBOS_PCI_SYS=$TMP/nopci bash -c '
     echo() { exit 99; }
     . "$1"
 ' sh "$ROOT/usb/surface/surface-camera.sh"

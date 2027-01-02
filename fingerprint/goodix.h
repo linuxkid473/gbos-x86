@@ -27,6 +27,7 @@
 #define GOODIX_USB_BULK 0xc0185502
 #define GOODIX_USB_CLAIMINTERFACE 0x8004550f
 #define GOODIX_USB_RELEASEINTERFACE 0x80045510
+#define GOODIX_USB_RESET 0x00005514
 #define GOODIX_INTERFACE 0
 #define GOODIX_CFG_SIZE 128
 #define GOODIX_CFG_CRC_OFFSET 124
@@ -66,6 +67,22 @@ struct goodix {
 	uint8_t ft_ep_in;
 	uint8_t ft_ep_out;
 	uint8_t ft_enroll_stages;
+	bool is_crosfp;
+	uint32_t crosfp_vendor_id;
+	uint32_t crosfp_product_id;
+	uint32_t crosfp_template_size;
+	uint32_t crosfp_template_version;
+	uint16_t crosfp_template_max;
+	uint16_t crosfp_max_in_chunk;
+	uint16_t crosfp_max_out_chunk;
+	uint32_t crosfp_ctx_ver_mask;
+	uint32_t crosfp_info_ver_mask;
+	bool crosfp_irq_seen;
+	bool crosfp_seed_ready;
+	uint8_t crosfp_seed[32];
+	uint32_t crosfp_loaded_userid[8];
+	size_t crosfp_loaded_count;
+	char crosfp_loaded_uids[GOODIX_MAX_TEMPLATES][GOODIX_MAX_UID + 1];
 };
 
 struct goodix_usb_bulk {
@@ -398,12 +415,20 @@ static inline void goodix_make_config(struct goodix *s, uint8_t out[GOODIX_CFG_S
 	s->config[6] = GOODIX_ENROLL_STAGES;
 }
 
+static inline void crosfp_close(struct goodix *s);
+static inline int crosfp_find(struct goodix *s);
+static inline int crosfp_open(struct goodix *s);
+
 static inline void goodix_close(struct goodix *s)
 {
 	unsigned int interface = GOODIX_INTERFACE;
 
 	if (s->fd < 0)
 		return;
+	if (s->is_crosfp) {
+		crosfp_close(s);
+		return;
+	}
 	(void)ioctl(s->fd, (int)GOODIX_USB_RELEASEINTERFACE, &interface);
 	close(s->fd);
 	s->fd = -1;
@@ -426,9 +451,12 @@ static inline int goodix_open_once(struct goodix *s)
 	if ((r = goodix_find(s)) < 0) {
 		if (ft_find(s) == 0)
 			return ft_open(s);
+		if (crosfp_find(s) == 0)
+			return crosfp_open(s);
 		return r;
 	}
 	s->is_focaltech = false;
+	s->is_crosfp = false;
 	s->fd = open(s->path, O_RDWR | O_CLOEXEC);
 	if (s->fd < 0)
 		return -GOODIX_ERRNO;
@@ -438,7 +466,8 @@ static inline int goodix_open_once(struct goodix *s)
 		goto fail;
 	}
 	s->need_reset = false;
-	if ((r = goodix_command(s, GOODIX_CMD_VERSION, 0, &zero, 1, false, &response)) < 0)
+	if ((r = goodix_command_timeout(s, GOODIX_CMD_VERSION, 0, &zero, 1, false,
+					s->pid == GOODIX_PID_633C ? 400 : 2000, 5000, &response)) < 0)
 		goto fail;
 	if (response.result != GOODIX_SUCCESS || response.len < 18 ||
 	    memcmp(response.data + 2, "APP", 3) != 0) {
@@ -490,12 +519,47 @@ fail:
 #ifndef GOODIX_WAKE_PAUSE_MS
 #define GOODIX_WAKE_PAUSE_MS 600
 #endif
+#ifndef GOODIX_RESET_PAUSE_MS
+#define GOODIX_RESET_PAUSE_MS 80
+#endif
+static inline int goodix_usb_reset_node(const char *path)
+{
+	int fd = open(path, O_RDWR | O_CLOEXEC);
+	int r;
+
+	if (fd < 0)
+		return -GOODIX_ERRNO;
+	r = ioctl(fd, (int)GOODIX_USB_RESET, 0) < 0 ? -GOODIX_ERRNO : 0;
+	close(fd);
+	return r;
+}
+
 static inline int goodix_open(struct goodix *s)
 {
 	int r = goodix_open_once(s);
 
 	if (r != -ETIMEDOUT)
 		return r;
+	/*
+	 * 27c6:633c (Dell XPS 13 9350 MOC B0): when USB runtime PM (power/control=auto) puts the port into
+	 * selective suspend (allowing Lunar Lake xhci_hcd to enter D3hot and save ~0.40 W), the bulk endpoint
+	 * stalls across autoresume until USBDEVFS_RESET runs, after which d0:00 answers in ~2 ms.
+	 */
+	if (s->pid == GOODIX_PID_633C) {
+		GOODIX_LOGW("Goodix 27c6:633c did not answer after USB suspend; resetting USB port and reopening");
+		if (goodix_cancel_requested(s))
+			return -ECANCELED;
+		(void)goodix_usb_reset_node(s->path);
+		for (int waited = 0; waited < GOODIX_RESET_PAUSE_MS; waited += 20) {
+			if (goodix_cancel_requested(s))
+				return -ECANCELED;
+			usleep(20 * 1000);
+		}
+		r = goodix_open_once(s);
+		if (r == 0)
+			GOODIX_LOGI("Goodix 27c6:633c answered after USB reset");
+		return r;
+	}
 	GOODIX_LOGW("Goodix sensor did not answer (asleep after suspend or idle?); reopening it in %d ms",
 		    GOODIX_WAKE_PAUSE_MS);
 	for (int waited = 0; waited < GOODIX_WAKE_PAUSE_MS; waited += 100) {
@@ -524,6 +588,7 @@ static inline void goodix_emit(const struct goodix_ev *ev, int kind, int value)
 }
 
 #include "focaltech.h"
+#include "crosfp.h"
 
 static inline int goodix_power_shield(struct goodix *s, uint8_t enabled)
 {
@@ -551,6 +616,8 @@ static inline int goodix_settle(struct goodix *s)
 		return -ENODEV;
 	if (s->is_focaltech)
 		return ft_settle(s);
+	if (s->is_crosfp)
+		return crosfp_settle(s);
 	goodix_clear_cancel(s);
 	r = goodix_command_timeout(s, GOODIX_CMD_POWER_BUTTON_SHIELD, GOODIX_CMD_SHIELD_OFF,
 				   NULL, 0, false, 500, 1000, &response);
@@ -570,6 +637,8 @@ static inline int goodix_list_templates(struct goodix *s, struct goodix_template
 
 	if (s->is_focaltech)
 		return ft_list_templates(s, templates, count, fail);
+	if (s->is_crosfp)
+		return crosfp_list_templates(s, templates, count, fail);
 
 	if ((r = goodix_command(s, GOODIX_CMD_LIST, 0, &zero, 1, false, &response)) < 0)
 		return r;
@@ -710,6 +779,8 @@ static inline int goodix_enroll(struct goodix *s, const char *uid,
 		return -EINVAL;
 	if (s->is_focaltech)
 		return ft_enroll(s, uid, ev, fail, duplicate);
+	if (s->is_crosfp)
+		return crosfp_enroll(s, uid, ev, fail, duplicate);
 	if ((r = goodix_list_templates(s, templates, &count, fail)) != GOODIX_OK)
 		return r;
 	if (count >= GOODIX_MAX_TEMPLATES) {
@@ -825,6 +896,8 @@ static inline int goodix_identify(struct goodix *s, const char *const *uids, int
 		return -EINVAL;
 	if (s->is_focaltech)
 		return ft_identify(s, uids, count, ev, matched, fail);
+	if (s->is_crosfp)
+		return crosfp_identify(s, uids, count, ev, matched, fail);
 	if ((r = goodix_power_shield(s, GOODIX_CMD_SHIELD_ON)) < 0)
 		return r;
 	shield = true;
@@ -1000,6 +1073,8 @@ static inline int goodix_delete_template(struct goodix *s, const struct goodix_t
 		return -EINVAL;
 	if (s->is_focaltech)
 		return ft_delete_template(s, t, fail);
+	if (s->is_crosfp)
+		return crosfp_delete_template(s, t, fail);
 	if (s->delete_blocked) {
 		GOODIX_LOGW("delete %s not sent: an earlier delete removed other templates", t->uid);
 		*fail = GOODIX_FAILED;
@@ -1068,6 +1143,8 @@ static inline int goodix_delete(struct goodix *s, const char *uid, int *fail)
 
 	if (s->is_focaltech)
 		return ft_delete(s, uid, fail);
+	if (s->is_crosfp)
+		return crosfp_delete(s, uid, fail);
 	if ((r = goodix_list_templates(s, templates, &count, fail)) != GOODIX_OK)
 		return r;
 	for (size_t i = 0; i < count; i++) {

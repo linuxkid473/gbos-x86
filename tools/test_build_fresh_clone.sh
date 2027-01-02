@@ -18,7 +18,7 @@ bad() { n=$((n+1)); fail=$((fail+1)); echo "FAIL $*"; }
 c=$(grep -n 'Latitude 7320 cameras: checking the kernel, modules and firmware' "$B" | cut -d: -f1)
 [ -n "$c" ] && ok "build.sh has the camera check step" || { bad "camera check step missing"; exit 1; }
 awk -v s=$((c - 1)) 'NR >= s { print } NR > s && /^fi$/ { exit }' "$B" > $W/camera.sh
-f=$(grep -n '^say "Building Goodix' "$B" | cut -d: -f1)
+f=$(grep -n '^say "Building USB fingerprint' "$B" | cut -d: -f1)
 awk -v s="$f" 'NR >= s { print } NR > s && /^fi$/ { exit }' "$B" > $W/fp.sh
 
 # order: the check comes after step 3/4 (module tree + firmware), and nowhere before it
@@ -50,7 +50,7 @@ cam 1 0 1; rc=$?
 
 fp() { ( cd $W/t; FP_RC=$1; export FP_RC; say() { echo "== $*"; }; . $W/fp.sh; echo after ) > $W/out 2>&1; }
 fp 1; rc=$?
-[ $rc = 0 ] && grep -q '^after$' $W/out && grep -q 'WARNING: no Goodix fingerprint HAL' $W/out \
+[ $rc = 0 ] && grep -q '^after$' $W/out && grep -q 'WARNING: no USB fingerprint HAL' $W/out \
   && ok "fingerprint HAL without the toolchain: warning, build goes on" || bad "fp fail: rc=$rc $(cat $W/out)"
 fp 0; rc=$?
 [ $rc = 0 ] && ! grep -q WARNING $W/out && ok "fingerprint HAL built: no warning" || bad "fp ok: $(cat $W/out)"

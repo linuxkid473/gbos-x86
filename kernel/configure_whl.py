@@ -68,6 +68,9 @@ def _m(*names):
 def _y(*names):
     for n in names:
         GENERIC[n] = 'y'
+def _n(*names):
+    for n in names:
+        GENERIC[n] = 'n'
 # Screen reader for the stage0 boot menu and installer (usb/a11y/, tools/fetch_a11y_tools.sh): Speakup built in with the userspace
 # "soft" synthesizer (/dev/softsynth, driven by espeakup); selected by speakup.synth=soft on the command line. Needs the console (VT).
 _y('ACCESSIBILITY', 'SPEAKUP', 'SPEAKUP_SYNTH_SOFT')
@@ -150,7 +153,9 @@ _m('INTEL_VSEC', 'INTEL_PMT_TELEMETRY', 'INTEL_PMT_CLASS')
 # USB-C ports through the firmware's UCSI interface (ACPI USBC000/PNP0CA0; TYPEC_UCSI is built in): /sys/class/typec port roles,
 # partner and power data for Android's USB HAL. HDCP 2.x over the ME firmware (MEI client b638ab7e...) for i915 on external displays.
 # Both were absent through kernel #66 (Latitude 7320 boot 49: USBC000 and the HDCP MEI client had no driver).
-_m('UCSI_ACPI', 'INTEL_MEI_HDCP')
+_m('UCSI_ACPI', 'INTEL_MEI_HDCP', 'INTEL_MEI_PXP', 'INTEL_MEI_GSC_PROXY')
+_y('ENERGY_MODEL')
+_n('THERMAL_GOV_POWER_ALLOCATOR', 'DRM_I915_PXP')
 # Side buttons of tablets and detachables that the firmware describes as a Windows button array (ACPI INT33D2/PNP0C40, GPIO
 # keys: volume up/down, rotation lock). Latitude 7320 Detachable: ueventd logged "Unable to find a module for acpi:INT33D2" through
 # kernel #68, so its volume buttons had no driver. gpio-keys (KEYBOARD_GPIO, built in) reports press and release, so a held key repeats.
@@ -163,11 +168,17 @@ _m('DELL_LAPTOP', 'DELL_WMI', 'DELL_SMBIOS', 'DELL_WMI_DESCRIPTOR', 'THINKPAD_AC
 # /dev/cpu/N/msr for root tools (issue 120: firmware asserts BD PROCHOT and holds the CPU at 800 MHz; clearing bit 0 of MSR 0x1FC
 # needs MSR access from userspace). Built in: msr.ko has no device table, so modalias coldplug would never load it.
 _y('X86_MSR')
+# Goodix I2C touchscreens (ACPI GDIX1001/1002: Chuwi MiniBook X, issue 220) and UFS storage on PCI (Intel N-series laptops with
+# UFS instead of NVMe or eMMC, issue 191). UFS is built in: the installed system boots from it.
+_m('TOUCHSCREEN_GOODIX')
+_y('SCSI_UFSHCD', 'SCSI_UFSHCD_PCI')
 # ChromeOS platforms & EC keyboard backlight (Chromebooks with UEFI, e.g. ASUS C436 / hatch).
 # CHROME_PLATFORMS is a boolean menuconfig symbol, so it must be =y (setting =m caused olddefconfig to drop it).
 _y('CHROME_PLATFORMS')
-_m('CROS_EC', 'CROS_EC_LPC', 'MFD_CROS_EC_DEV', 'CROS_KBD_LED_BACKLIGHT', 'CROS_EC_CHARDEV',
-   'LEDS_CROS_EC', 'CHROMEOS_TBMC', 'CHROMEOS_ACPI')
+_m('CROS_EC', 'CROS_EC_LPC', 'CROS_EC_SPI', 'MFD_CROS_EC_DEV', 'CROS_KBD_LED_BACKLIGHT', 'CROS_EC_CHARDEV',
+   'LEDS_CROS_EC', 'CHROMEOS_TBMC', 'CHROMEOS_ACPI',
+   'IIO_CROS_EC_SENSORS_CORE', 'IIO_CROS_EC_SENSORS', 'IIO_CROS_EC_SENSORS_LID_ANGLE',
+   'IIO_CROS_EC_LIGHT_PROX', 'IIO_CROS_EC_ACTIVITY', 'IIO_CROS_EC_ACCEL_LEGACY', 'IIO_CROS_EC_BARO')
 # AMD s2idle: without amd_pmc the SoC never reaches S0i3 during suspend (amdgpu logs "Power consumption will be higher as the kernel
 # has not been compiled with CONFIG_AMD_PMC", ~40% battery overnight; issue 51). Binds by ACPI id (AMDI0005..) through coldplug.
 # AMD_PMF is left out: it needs AMDTEE + AMD_SFH_HID and is not required for S0i3.
@@ -184,6 +195,8 @@ _y('MEDIA_PCI_SUPPORT', 'STAGING', 'STAGING_MEDIA')
 _m('IPU_BRIDGE', 'VIDEO_INTEL_IPU6', 'VIDEO_INTEL_IPU7', 'USB_USBIO', 'GPIO_USBIO', 'I2C_USBIO',
    'VIDEO_OV5675', 'VIDEO_OV8856', 'VIDEO_OV02C10', 'VIDEO_DW9714', 'VIDEO_VD55G', 'INTEL_SKL_INT3472',
    'GPIO_TPS68470', 'REGULATOR_TPS68470', 'COMMON_CLK_TPS68470')
+# Intel IPU3 cameras (Surface Pro 4/5/6/7, Latitude 5290 2-in-1: PCI 8086:9d32/1919; front OV5693, rear OV8865 + DW9719 AF, IR OV7251).
+_m('VIDEO_IPU3_CIO2', 'VIDEO_IPU3_IMGU', 'VIDEO_OV5693', 'VIDEO_OV8865', 'VIDEO_OV7251', 'VIDEO_DW9719')
 # Audio: every common HDA codec, plus SOF for machines with DMIC/SoundWire (HDA is still preferred when it works).
 _m('SND_HDA_CODEC_CIRRUS', 'SND_HDA_CODEC_CS420X', 'SND_HDA_CODEC_CS421X', 'SND_HDA_CODEC_CS8409', 'SND_HDA_CODEC_CONEXANT',
    'SND_HDA_CODEC_SIGMATEL', 'SND_HDA_CODEC_VIA', 'SND_HDA_CODEC_ANALOG', 'SND_HDA_CODEC_CMEDIA', 'SND_HDA_CODEC_SI3054',
@@ -228,7 +241,8 @@ _m('SND_AMD_ACP_CONFIG', 'SND_SOC_AMD_RENOIR', 'SND_SOC_AMD_RENOIR_MACH', 'SND_S
 
 # These must come out exactly as requested after olddefconfig.
 REQUIRED = ['DRM_I915', 'TRIM_UNUSED_KSYMS', 'MODULE_SIG_PROTECT', 'ANDROID_BINDER_IPC', 'BLK_DEV_NVME',
-            'KSU', 'VMD', 'IPU_BRIDGE', 'VIDEO_INTEL_IPU6', 'VIDEO_OV5675', 'VIDEO_OV8856', 'VIDEO_DW9714',
+            'KSU', 'VMD', 'IPU_BRIDGE', 'VIDEO_INTEL_IPU6', 'VIDEO_IPU3_CIO2',
+            'VIDEO_OV5675', 'VIDEO_OV8856', 'VIDEO_DW9714', 'VIDEO_OV5693', 'VIDEO_OV8865', 'VIDEO_DW9719',
             'INTEL_SKL_INT3472', 'GPIO_TPS68470', 'REGULATOR_TPS68470', 'COMMON_CLK_TPS68470',
             'SND_SOC_AMD_RENOIR_MACH', 'SND_SOC_AMD_YC_MACH', 'SND_SOC_AMD_PS', 'SND_SOC_AMD_PS_MACH',
             'SND_SOC_AMD_ACP_PCI', 'SND_AMD_ASOC_ACP70', 'SND_SOC_AMD_LEGACY_MACH', 'SERIAL_MULTI_INSTANTIATE',
@@ -236,6 +250,7 @@ REQUIRED = ['DRM_I915', 'TRIM_UNUSED_KSYMS', 'MODULE_SIG_PROTECT', 'ANDROID_BIND
             'SND_HDA_SCODEC_MAX98390_I2C', 'SURFACE_KBD',
             'INTEL_VSEC', 'INTEL_PMT_TELEMETRY', 'INTEL_PMC_CORE',
             'UCSI_ACPI', 'INTEL_MEI_HDCP', 'X86_MSR', 'HID_ITHC',
+            'VIDEO_IPU3_CIO2', 'VIDEO_OV5693', 'VIDEO_OV8865', 'VIDEO_DW9719',
             'T2BCE_CORE', 'T2BCE_VHCI', 'T2BCE_AUDIO', 'BRCMFMAC_PCIE', 'SENSORS_APPLESMC', 'ACPI_SBS']
 
 

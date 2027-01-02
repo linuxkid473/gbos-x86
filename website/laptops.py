@@ -106,6 +106,13 @@ LAPTOPS = [
          notes='Live USB, BIOS 1.35, kernel #70. Two-finger scrolling needs <code>MOUSE_PS2_ELANTECH</code> (#101): without it the pad is a plain '
                'PS/2 mouse (pointer only). Switching the touchpad off in tablet mode needs the tablet-mode helper from #100. '
                'The LTE modem (Fibocom L830, cdc_mbim) was not tested.'),
+    dict(name='Microsoft Surface Pro 6 (model 1796)', cpu='Core i5-8250U (Kaby Lake R), UHD Graphics 620, 8 GB, 256 GB Toshiba BG3 NVMe', status='works',
+         works='Install to the internal NVMe; display (i915, 2736x1824), touchscreen and virtual stylus (IPTS 045E:001F + iptsd), '
+               'Wi-Fi and Bluetooth (Marvell 88W8897), Type Cover keyboard and touchpad (045E:09C0), sound and microphone (ALC298), '
+               'front camera (OV5693) and rear camera with autofocus (OV8865 + DW9719) at 1080p through the IPU3 CIO2 bridge, sleep guard, hardware Vulkan and VA-API',
+         broken='Windows Hello IR camera (OV7251: bound, ignored on purpose)',
+         notes='Installed to NVMe on kernel #68 (R5 build). Needs a kernel built with the Surface patches and IPU3 sensor/CIO2 modules '
+               '(<code>kernel/build_kernel.sh</code>) plus <code>tools/build_surface_tools.sh</code> (<code>iptsd</code> and <code>ipu3-webcam</code>).'),
     dict(name='Apple MacBook Air 2018 (MacBookAir8,1, T2 chip)', cpu='Core i5-8210Y (Amber Lake Y), UHD 615, 8 GB', status='works',
          works='Display (2560x1600, i915) and brightness, keyboard, trackpad and media keys, Wi-Fi 2.4 and 5 GHz (Broadcom BCM4355), Bluetooth, '
                'speakers and volume, battery level, sleep (S3) and wake by lid or key, webcam (camera app), Play Store',

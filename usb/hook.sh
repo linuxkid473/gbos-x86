@@ -233,8 +233,9 @@ gbos_enable_latitude7320_sensors() {
   _s_prod=$(cat "$_sensor_sysfs/class/dmi/id/product_name" 2>/dev/null)
   _s_board=$(cat "$_sensor_sysfs/class/dmi/id/board_name" 2>/dev/null)
   if ! { [ "$_s_vend" = "Dell Inc." ] && [ "$_s_prod" = "Latitude 7320 Detachable" ] && [ "$_s_board" = "0TNW0H" ]; } &&
-     ! { [ "$_s_vend" = "Microsoft Corporation" ] && [ "$_s_prod" = "Surface Pro 8" ]; }; then
-    log "hook: experimental Sensors HAL not selected (DMI is not Latitude 7320 Detachable / Surface Pro 8)"
+     ! { [ "$_s_vend" = "Microsoft Corporation" ] && [ "$_s_prod" = "Surface Pro 8" ]; } &&
+     ! { [ "$_s_vend" = "LENOVO" ] && [ "$_s_prod" = "83JQ" ]; }; then
+    log "hook: experimental Sensors HAL not selected (DMI is not Latitude 7320 Detachable / Surface Pro 8 / Lenovo 83JQ)"
     return 0
   fi
   if [ ! -s "$_sensor_source" ]; then
@@ -281,14 +282,20 @@ gbos_enable_latitude7320_sensors() {
     log "hook: experimental Latitude 7320 Sensors HAL not selected (cannot stage display policy overlay)"
     return 1
   fi
+  _sensor_perm_target=$_sensor_vendor/etc/permissions/android.hardware.sensor.accelerometer.xml
+  if ! mkdir -p "$_sensor_vendor/etc/permissions" ||
+     ! printf '<?xml version="1.0" encoding="utf-8"?>\n<permissions>\n    <feature name="android.hardware.sensor.accelerometer" />\n</permissions>\n' > "$_sensor_perm_target" ||
+     ! chmod 0644 "$_sensor_perm_target"; then
+    log "hook: warning: cannot stage accelerometer feature permission XML"
+  fi
   if [ -n "$(tail -c 1 "$_sensor_hals" 2>/dev/null)" ] &&
      ! printf '\n' >> "$_sensor_hals"; then
-    rm -f "$_sensor_vendor/lib64/$_sensor_hal_name" "$_sensor_policy_target"
+    rm -f "$_sensor_vendor/lib64/$_sensor_hal_name" "$_sensor_policy_target" "$_sensor_perm_target"
     log "hook: experimental Latitude 7320 Sensors HAL library staged but not selected (cannot update hals.conf)"
     return 1
   fi
   if ! printf '%s\n' "$_sensor_hal_path" >> "$_sensor_hals"; then
-    rm -f "$_sensor_vendor/lib64/$_sensor_hal_name" "$_sensor_policy_target"
+    rm -f "$_sensor_vendor/lib64/$_sensor_hal_name" "$_sensor_policy_target" "$_sensor_perm_target"
     log "hook: experimental Latitude 7320 Sensors HAL library staged but not selected (cannot update hals.conf)"
     return 1
   fi
@@ -374,6 +381,49 @@ gbos_settings_updater_entry() {
 }
 gbos_settings_updater_entry
 
+# ChromeOS EC accelerometers (cros-ec-accel* via IIO_CROS_EC_SENSORS): Google's stock Desktop-IIO-Subhal
+# handles them natively, but Lapis sets config_supportAutoRotation=false by default. Stage the signed static
+# rotation-policy RRO into /vendor/overlay and mark GBOS_SENSOR_ROTATION_POLICY_SELECTED=1 so tablet_mode.sh
+# unlocks auto-rotation.
+gbos_enable_cros_ec_rotation_policy() {
+  [ "${GBOS_SENSOR_ROTATION_POLICY_SELECTED:-0}" = 1 ] && return 0
+  _cr_sys=${SYSFS:-/sys}
+  _cr_found=
+  for _cr_f in "$_cr_sys"/bus/iio/devices/iio:device*/name; do
+    [ -f "$_cr_f" ] || continue
+    case "$(cat "$_cr_f" 2>/dev/null)" in
+      cros-ec-accel*) _cr_found=$(cat "$_cr_f" 2>/dev/null); break ;;
+    esac
+  done
+  [ -n "$_cr_found" ] || return 0
+  _cr_dir=${NEWROOT:-/new}/vendor/overlay
+  _cr_apk=gbos-latitude7320-rotation-policy.apk
+  _cr_src=$G/display/$_cr_apk
+  if [ ! -s "$_cr_src" ]; then
+    log "hook: ChromeOS EC accelerometer ($_cr_found) found, but missing $_cr_src"
+    return 0
+  fi
+  if ! cmp -s "$_cr_src" "$_cr_dir/$_cr_apk" 2>/dev/null; then
+    if ! { cp "$_cr_src" "$_cr_dir/$_cr_apk.part" 2>/dev/null && mv -f "$_cr_dir/$_cr_apk.part" "$_cr_dir/$_cr_apk"; }; then
+      rm -f "$_cr_dir/$_cr_apk.part" 2>/dev/null
+      if ! { mkdir -p /tmp/vovl-rot && mount --bind "$_cr_dir" /tmp/vovl-rot && mount -t tmpfs -o mode=0755 tmpfs "$_cr_dir"; }; then
+        log "hook: ChromeOS EC auto-rotation overlay NOT added (cannot make /vendor/overlay writable)"
+        return 1
+      fi
+      for _cr_o in /tmp/vovl-rot/*; do
+        [ -f "$_cr_o" ] || continue
+        touch "$_cr_dir/${_cr_o##*/}" && mount --bind "$_cr_o" "$_cr_dir/${_cr_o##*/}" \
+          || log "hook: ChromeOS EC auto-rotation overlay: could not keep Google's overlay ${_cr_o##*/}"
+      done
+      cp "$_cr_src" "$_cr_dir/$_cr_apk" || { log "hook: ChromeOS EC auto-rotation overlay NOT added (copy failed)"; return 1; }
+    fi
+    chmod 0644 "$_cr_dir/$_cr_apk"
+  fi
+  GBOS_SENSOR_ROTATION_POLICY_SELECTED=1
+  log "hook: ChromeOS EC accelerometer ($_cr_found) detected; auto-rotation policy overlay staged ($_cr_apk)"
+}
+gbos_enable_cros_ec_rotation_policy
+
 # True on an Apple T2 Mac (PCI 106b:1801, e.g. MacBookAir8,1).
 gbos_t2_mac() {
   for _t2_d in "${SYSFS:-/sys}"/bus/pci/devices/*; do
@@ -387,9 +437,9 @@ gbos_t2_mac() {
 
 # Real sleep on such a Mac (T2_SLEEP=auto or s3): what turns the screen on after S3. The kernel's "Power Button" input devices send
 # KEY_WAKEUP after every sleep, and Google's list makes Android ignore them (its own laptops report the button twice). Here they are the
-# only thing that tells Android about a wake, so gbos_ignore_input_devices takes them off the list; but first the kernel has to keep quiet
-# when only an alarm of Android's woke it (many times an hour): button.user_wake_only, kernel/t2linux/patches/9102. Sets
-# GBOS_T2_S3_WAKE=1 when it does.
+# only thing that tells Android about a wake, so they come off the list (ACPI_POWER_BUTTON=1, unless gbos.cfg itself names the button in
+# IGNORE_INPUT_DEVICES); but first the kernel has to keep quiet when only an alarm of Android's woke it (many times an hour):
+# button.user_wake_only, kernel/t2linux/patches/9102. Sets GBOS_T2_S3_WAKE=1 when it does.
 gbos_t2_s3_wake() {
   GBOS_T2_S3_WAKE=
   case "${T2_SLEEP:-auto}" in auto|s3|deep) ;; *) return 0 ;; esac
@@ -397,7 +447,8 @@ gbos_t2_s3_wake() {
   _t2w=${SYSFS:-/sys}/module/button/parameters/user_wake_only
   [ -w "$_t2w" ] || return 0
   echo 1 > "$_t2w" 2>/dev/null || true
-  case "$(cat "$_t2w" 2>/dev/null)" in Y|1) GBOS_T2_S3_WAKE=1 ;; esac
+  case "$(cat "$_t2w" 2>/dev/null)" in Y|1) GBOS_T2_S3_WAKE=1 ;; *) return 0 ;; esac
+  case "${IGNORE_INPUT_DEVICES:-}" in *"Power Button"*) ;; *) ACPI_POWER_BUTTON=1 ;; esac
 }
 gbos_t2_s3_wake
 
@@ -406,11 +457,11 @@ gbos_t2_s3_wake
 # on the Latitude 7320 owner's mouse): Gboard then stays in its physical-keyboard mode and shows no on-screen keyboard,
 # whatever show_ime_with_hard_keyboard says (boots 28 and 32, 2026-11-27). Google's /vendor/etc/excluded-input-devices.xml
 # (InputManagerService reads it at start; Google lists "Power Button") gets a copy with the names added, bind-mounted
-# from /dev (initramfs /tmp is gone after switch_root). GBOS_T2_S3_WAKE=1 (above) takes Google's "Power Button" off the list.
+# from /dev (initramfs /tmp is gone after switch_root).
+# ACPI_POWER_BUTTON=1 takes Google's "Power Button" entry out of that copy, for laptops whose power key only arrives on
+# the ACPI button (PNP0C0C), such as the Yoga 7 2-in-1 14ILL10: without it the button does nothing.
 gbos_ignore_input_devices() {
-  _ii_allow=
-  [ "${GBOS_T2_S3_WAKE:-}" != 1 ] || _ii_allow="Power Button"
-  [ -n "${IGNORE_INPUT_DEVICES:-}$_ii_allow" ] || return 0
+  [ -n "${IGNORE_INPUT_DEVICES:-}" ] || [ "${ACPI_POWER_BUTTON:-0}" = 1 ] || return 0
   _ii_dst=${NEWROOT:-/new}/vendor/etc/excluded-input-devices.xml
   _ii_dir=${GBOS_INPUT_IGNORE_DIR:-/dev/.gbos-input}
   if [ ! -f "$_ii_dst" ] || ! grep -q '</devices>' "$_ii_dst"; then
@@ -427,7 +478,9 @@ gbos_ignore_input_devices() {
   sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g; s/.*/    <device name="&"\/>/' "$_ii_dir/names" > "$_ii_dir/entries" || return 0
   # Only edit the known line-oriented vendor format. A new layout must
   # never result in a partial file being bound over the original.
-  if ! awk -v f="$_ii_dir/entries" -v allow="$_ii_allow" '
+  _ii_keep=0
+  [ "${ACPI_POWER_BUTTON:-0}" = 1 ] && _ii_keep=1
+  if ! awk -v f="$_ii_dir/entries" -v keep="$_ii_keep" '
     /^[[:space:]]*<devices>[[:space:]]*$/ { if (opened++) exit 1 }
     /^[[:space:]]*<\/devices>[[:space:]]*$/ {
       if (!opened || closed++) exit 1
@@ -439,9 +492,9 @@ gbos_ignore_input_devices() {
       sub(/^[[:space:]]*/, "    ", item)
       sub(/[[:space:]]*$/, "", item)
       sub(/[[:space:]]*\/>$/, "/>", item)
-      if (allow != "" && item == "    <device name=\"" allow "\"/>") next
       seen[item]=1
     }
+    keep && opened && !closed && /^[[:space:]]*<device[[:space:]]+name="Power Button"[[:space:]]*\/>[[:space:]]*$/ { next }
     { print }
     END { if (opened != 1 || closed != 1) exit 1 }
   ' "$_ii_dst" > "$_ii_new"; then
@@ -452,13 +505,49 @@ gbos_ignore_input_devices() {
   chmod 0644 "$_ii_new" || return 0
   mv -f "$_ii_new" "$_ii_dir/excluded-input-devices.xml" || return 0
   if mount --bind "$_ii_dir/excluded-input-devices.xml" "$_ii_dst"; then
-    [ -z "$_ii_list" ] || log "hook: input devices ignored by Android: $_ii_list"
-    [ -z "$_ii_allow" ] || log "hook: \"$_ii_allow\" taken off Android's ignore list"
+    log "hook: input devices ignored by Android: ${_ii_list:-none added}"
+    [ "$_ii_keep" = 0 ] || log "hook: ACPI power button no longer excluded"
   else
-    log "hook: IGNORE_INPUT_DEVICES NOT applied (bind mount failed)"
+    log "hook: input exclusions NOT applied (bind mount failed)"
   fi
 }
 gbos_ignore_input_devices
+
+# --- driverless NVIDIA GPU (tested by tools/test_nvidia_sleep.sh) ---
+# gbOS86 has no NVIDIA driver, so a hybrid laptop's dGPU stays powered in D0: a Legion 5 Pro idled at ~38 W instead of ~19 W
+# (issue 178). For an NVIDIA display device with no driver: unbind its HDMI audio function (its outputs cannot be driven anyway)
+# and enable runtime PM on both functions and the port above. NVIDIA_SLEEP in gbos.cfg: auto (default, laptops only), 1, 0.
+# SYSFS= and DEVSND= are only for tests.
+gbos_nvidia_sleep() {
+  _nv_sys=${SYSFS:-/sys}; _nv_snd=${DEVSND:-/dev/snd}
+  case "${NVIDIA_SLEEP:-auto}" in
+    0) return 0 ;;
+    1) ;;
+    *) case "$(cat "$_nv_sys/class/dmi/id/chassis_type" 2>/dev/null)" in 8|9|10|14|31|32) ;; *) return 0 ;; esac ;;
+  esac
+  for _nv_g in "$_nv_sys"/bus/pci/devices/*; do
+    [ "$(cat "$_nv_g/vendor" 2>/dev/null)" = 0x10de ] || continue
+    case "$(cat "$_nv_g/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+    [ -e "$_nv_g/driver" ] && continue
+    for _nv_f in "${_nv_g%.*}".*; do
+      case "$(cat "$_nv_f/class" 2>/dev/null)" in
+        0x04*)
+          for _nv_c in "$_nv_f"/sound/card*; do
+            [ -e "$_nv_c" ] && [ -e "$_nv_f/driver" ] || continue
+            _nv_n=${_nv_c##*card}
+            echo "${_nv_f##*/}" > "$_nv_f/driver/unbind" 2>/dev/null \
+              && rm -f "$_nv_snd/controlC$_nv_n" "$_nv_snd/pcmC${_nv_n}D"* "$_nv_snd/hwC${_nv_n}D"*
+          done ;;
+      esac
+      [ -w "$_nv_f/power/control" ] && echo auto > "$_nv_f/power/control"
+    done
+    _nv_up=$(readlink -f "$_nv_g" 2>/dev/null); _nv_up=${_nv_up%/*}
+    [ -w "$_nv_up/power/control" ] && echo auto > "$_nv_up/power/control"
+    log "hook: NVIDIA GPU ${_nv_g##*/} has no driver: runtime power saving on (NVIDIA_SLEEP=0 to leave it)"
+  done
+}
+# --- end driverless NVIDIA GPU ---
+gbos_nvidia_sleep
 
 gbos_sensor_ueventd
 
@@ -770,6 +859,547 @@ gbos_gpu_enable() {
   if [ -z "$GPU_VK" ]; then
     gbos_gpu_bind "Vulkan driver (SwiftShader, CPU)" vulkan.swiftshader.so $V/lib64/hw/vulkan.intel.so "$GBOS_VKINTEL_SHA" && GPU_VK=swiftshader || GPU_SW=0
   fi
+}
+# Detect whether an active DRM connector on an xe-driven GPU advertises HDR10 (ST.2084) or HLG in its EDID
+# (handles both standard CTA-861 0x02 extension blocks and DisplayID 0x70 -> CTA 0x81 blocks, e.g. OLED eDP panels).
+# HDR_DISPLAY in gbos.cfg: 0 (default, SDR as before), auto (HDR when the EDID advertises it), 1 (force persistent HDR),
+# dynamic (on-demand SDR<->HDR). Opt-in: persistent HDR washes out SDR content on some panels and needs the xe patches in the kernel.
+gbos_edid_has_hdr() {
+  [ -r "$1" ] || return 1
+  od -An -v -tu1 "$1" 2>/dev/null | awk '
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    function check_cta(s, e,   p, tag, len, eotf) {
+      p = s
+      while (p < e) {
+        tag = int(b[p] / 32); len = b[p] % 32
+        if (len == 0 && b[p] == 0) break
+        if (tag == 7 && len >= 2 && p + 2 < e && b[p + 1] == 6) {
+          eotf = b[p + 2]
+          if (int(eotf / 4) % 4 != 0) return 1
+        }
+        p += 1 + len
+      }
+      return 0
+    }
+    END {
+      if (n < 256) exit 1
+      for (blk = 128; blk + 128 <= n; blk += 128) {
+        if (b[blk] == 2 && b[blk + 2] >= 4 && b[blk + 2] <= 127) {
+          if (check_cta(blk + 4, blk + b[blk + 2])) exit 0
+        } else if (b[blk] == 112) {
+          dend = blk + 5 + b[blk + 2]
+          if (dend > blk + 127) dend = blk + 127
+          d = blk + 5
+          while (d + 3 <= dend) {
+            dtag = b[d]; dlen = b[d + 2]
+            if (dtag == 129 && d + 3 + dlen <= dend) {
+              if (check_cta(d + 3, d + 3 + dlen)) exit 0
+            }
+            if (dtag == 0 && dlen == 0) break
+            d += 3 + dlen
+          }
+        }
+      }
+      exit 1
+    }
+  '
+}
+gbos_xe_connected_edids() { # [--edp-only]
+  _xe_edp_only=0
+  [ "${1:-}" = "--edp-only" ] && _xe_edp_only=1
+  for _hc in $(gbos_gpu_cards | awk '$2 == "xe" { print $1 }'); do
+    for _hconn in ${SYSFS:-/sys}/class/drm/${_hc}-eDP-* ${SYSFS:-/sys}/class/drm/${_hc}-*; do
+      [ -e "$_hconn/edid" ] || continue
+      case "${_hconn##*/}" in
+        *-eDP-*) ;;
+        *) [ "$_xe_edp_only" = 1 ] && continue ;;
+      esac
+      if [ -f "$_hconn/status" ] && [ "$(cat "$_hconn/status" 2>/dev/null)" != connected ]; then
+        continue
+      fi
+      echo "$_hconn/edid"
+    done
+  done | awk '!seen[$0]++'
+}
+gbos_gpu_has_hdr_display() {
+  [ "${GPU_SW:-0}" = 1 ] && return 1
+  case "${HDR_DISPLAY:-0}" in
+    0|false) return 1;;
+    1|true|dynamic)
+      gbos_gpu_cards 2>/dev/null | awk '$2 == "xe" { found=1 } END { exit !found }'
+      return $?;;
+  esac
+  for _hed in $(gbos_xe_connected_edids); do
+    if gbos_edid_has_hdr "$_hed"; then
+      return 0
+    fi
+  done
+  return 1
+}
+# Shared AWK library: Bradford chromatic adaptation to D65 and 3x3 linear BT.2020 -> Panel Primaries CTM
+# formatted as 9 comma-separated 1e-6 micro-unit integers (each row summing to 1000000 for neutral white).
+gbos_bt2020_to_panel_awk_lib() {
+  cat <<'EOF_HDR_AWK'
+    function mat3_mul(A, B, C,   r, c, k) {
+      for (r = 0; r < 3; r++)
+        for (c = 0; c < 3; c++)
+          C[r*3+c] = A[r*3]*B[c] + A[r*3+1]*B[3+c] + A[r*3+2]*B[6+c]
+    }
+    function mat3_vec(A, v, o,   r) {
+      for (r = 0; r < 3; r++)
+        o[r] = A[r*3]*v[0] + A[r*3+1]*v[1] + A[r*3+2]*v[2]
+    }
+    function mat3_inv(A, Inv,   det) {
+      Inv[0] =  (A[4]*A[8] - A[5]*A[7])
+      Inv[1] = -(A[1]*A[8] - A[2]*A[7])
+      Inv[2] =  (A[1]*A[5] - A[2]*A[4])
+      Inv[3] = -(A[3]*A[8] - A[5]*A[6])
+      Inv[4] =  (A[0]*A[8] - A[2]*A[6])
+      Inv[5] = -(A[0]*A[5] - A[2]*A[3])
+      Inv[6] =  (A[3]*A[7] - A[4]*A[6])
+      Inv[7] = -(A[0]*A[7] - A[1]*A[6])
+      Inv[8] =  (A[0]*A[4] - A[1]*A[3])
+      det = A[0]*Inv[0] + A[1]*Inv[3] + A[2]*Inv[6]
+      if (det > -1e-9 && det < 1e-9) return 0
+      for (r = 0; r < 9; r++) Inv[r] /= det
+      return 1
+    }
+    function bradford_to_d65(Msrc, Ws, Md65,   B, Bi, Wd, cs, cd, D, T1, BA, i) {
+      B[0]= 0.8951; B[1]= 0.2664; B[2]=-0.1614
+      B[3]=-0.7502; B[4]= 1.7135; B[5]= 0.0367
+      B[6]= 0.0389; B[7]=-0.0685; B[8]= 1.0296
+      if (!mat3_inv(B, Bi)) return 0
+      Wd[0] = 0.3127 / 0.3290; Wd[1] = 1.0; Wd[2] = (1.0 - 0.3127 - 0.3290) / 0.3290
+      mat3_vec(B, Ws, cs)
+      mat3_vec(B, Wd, cd)
+      if (cs[0] <= 1e-6 || cs[1] <= 1e-6 || cs[2] <= 1e-6) return 0
+      for (i = 0; i < 9; i++) D[i] = 0
+      D[0] = cd[0] / cs[0]; D[4] = cd[1] / cs[1]; D[8] = cd[2] / cs[2]
+      mat3_mul(Bi, D, T1)
+      mat3_mul(T1, B, BA)
+      mat3_mul(BA, Msrc, Md65)
+      return 1
+    }
+    function primaries_to_xyz(rx, ry, gx, gy, bx, by, wx, wy, M, Ws,   V, Vi, S) {
+      if (ry <= 0.02 || gy <= 0.02 || by <= 0.02 || wy <= 0.02) return 0
+      V[0] = rx / ry; V[1] = gx / gy; V[2] = bx / by
+      V[3] = 1.0;     V[4] = 1.0;     V[5] = 1.0
+      V[6] = (1.0 - rx - ry) / ry; V[7] = (1.0 - gx - gy) / gy; V[8] = (1.0 - bx - by) / by
+      Ws[0] = wx / wy; Ws[1] = 1.0; Ws[2] = (1.0 - wx - wy) / wy
+      if (!mat3_inv(V, Vi)) return 0
+      mat3_vec(Vi, Ws, S)
+      if (S[0] <= 0.01 || S[1] <= 0.01 || S[2] <= 0.01) return 0
+      M[0] = V[0]*S[0]; M[1] = V[1]*S[1]; M[2] = V[2]*S[2]
+      M[3] = V[3]*S[0]; M[4] = V[4]*S[1]; M[5] = V[5]*S[2]
+      M[6] = V[6]*S[0]; M[7] = V[7]*S[1]; M[8] = V[8]*S[2]
+      return 1
+    }
+    function bt2020_to_panel_micro(Mp_d65,   M2020, W2, Mpi, C, q, i, r, s) {
+      if (!primaries_to_xyz(0.708, 0.292, 0.170, 0.797, 0.131, 0.046, 0.3127, 0.3290, M2020, W2)) return ""
+      if (!mat3_inv(Mp_d65, Mpi)) return ""
+      mat3_mul(Mpi, M2020, C)
+      for (i = 0; i < 9; i++) {
+        if (C[i] < -4.0 || C[i] > 4.0) return ""
+        q[i] = int(C[i] * 1000000.0 + (C[i] >= 0 ? 0.5 : -0.5))
+      }
+      for (r = 0; r < 3; r++) {
+        s = q[r*3] + q[r*3+1] + q[r*3+2]
+        q[r*3+r] += (1000000 - s)
+      }
+      return sprintf("%d,%d,%d,%d,%d,%d,%d,%d,%d", q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8])
+    }
+EOF_HDR_AWK
+}
+# Compute 3x3 BT.2020 -> EDID Block 0 native primaries matrix (9 micro-unit ints) from a binary EDID file.
+gbos_edid_bt2020_ctm() {
+  [ -r "$1" ] || return 1
+  od -An -v -tu1 "$1" 2>/dev/null | awk "$(gbos_bt2020_to_panel_awk_lib)"'
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    END {
+      if (n < 128) exit 1
+      if (b[0] != 0 || b[1] != 255 || b[2] != 255 || b[3] != 255 ||
+          b[4] != 255 || b[5] != 255 || b[6] != 255 || b[7] != 0) exit 1
+      rx = (b[27] * 4 + int(b[25] / 64) % 4) / 1024.0
+      ry = (b[28] * 4 + int(b[25] / 16) % 4) / 1024.0
+      gx = (b[29] * 4 + int(b[25] /  4) % 4) / 1024.0
+      gy = (b[30] * 4 + (b[25] % 4))         / 1024.0
+      bx = (b[31] * 4 + int(b[26] / 64) % 4) / 1024.0
+      by = (b[32] * 4 + int(b[26] / 16) % 4) / 1024.0
+      wx = (b[33] * 4 + int(b[26] /  4) % 4) / 1024.0
+      wy = (b[34] * 4 + (b[26] % 4))         / 1024.0
+      area = (rx - bx) * (gy - by) - (gx - bx) * (ry - by)
+      if (area < 0) area = -area
+      if (area < 0.04) exit 1
+      if (!primaries_to_xyz(rx, ry, gx, gy, bx, by, wx, wy, Msrc, Ws)) exit 1
+      if (!bradford_to_d65(Msrc, Ws, Md65)) exit 1
+      out = bt2020_to_panel_micro(Md65)
+      if (out == "") exit 1
+      print out
+    }
+  '
+}
+# Parse an ICC v2/v4 or Windows Advanced Color (MHC2) .icc/.icm profile into shell-safe lines:
+#   CTM=<9 comma-separated micro-ints>
+#   MAX_NITS=<float>
+#   SDR_NITS=<float>
+gbos_icc_parse() {
+  [ -r "$1" ] || return 1
+  od -An -v -tu1 "$1" 2>/dev/null | awk "$(gbos_bt2020_to_panel_awk_lib)"'
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    function u32(p) {
+      return ((b[p] * 256 + b[p+1]) * 256 + b[p+2]) * 256 + b[p+3]
+    }
+    function s15f16(p,   v) {
+      v = u32(p)
+      if (v >= 2147483648.0) v -= 4294967296.0
+      return v / 65536.0
+    }
+    function sig4(p) {
+      return sprintf("%c%c%c%c", b[p], b[p+1], b[p+2], b[p+3])
+    }
+    END {
+      if (n < 132 || sig4(36) != "acsp") exit 1
+      tcnt = u32(128)
+      if (tcnt < 1 || tcnt > 256 || 132 + tcnt * 12 > n) exit 1
+      has_r = 0; has_g = 0; has_b = 0; lumi_y = 0; mhc_peak = 0
+      for (t = 0; t < tcnt; t++) {
+        tp = 132 + t * 12
+        tsig = sig4(tp); toff = u32(tp + 4); tsz = u32(tp + 8)
+        if (toff + tsz > n || tsz < 12) continue
+        ttype = sig4(toff)
+        if (tsig == "rXYZ" && ttype == "XYZ " && tsz >= 20) {
+          rx = s15f16(toff + 8); ry = s15f16(toff + 12); rz = s15f16(toff + 16); has_r = 1
+        } else if (tsig == "gXYZ" && ttype == "XYZ " && tsz >= 20) {
+          gx = s15f16(toff + 8); gy = s15f16(toff + 12); gz = s15f16(toff + 16); has_g = 1
+        } else if (tsig == "bXYZ" && ttype == "XYZ " && tsz >= 20) {
+          bx = s15f16(toff + 8); by = s15f16(toff + 12); bz = s15f16(toff + 16); has_b = 1
+        } else if (tsig == "lumi" && ttype == "XYZ " && tsz >= 20) {
+          lumi_y = s15f16(toff + 12)
+        } else if (tsig == "MHC2" && ttype == "MHC2" && tsz >= 20) {
+          mhc_peak = s15f16(toff + 16)
+        }
+      }
+      got = 0
+      if (has_r && has_g && has_b) {
+        Msrc[0] = rx; Msrc[1] = gx; Msrc[2] = bx
+        Msrc[3] = ry; Msrc[4] = gy; Msrc[5] = by
+        Msrc[6] = rz; Msrc[7] = gz; Msrc[8] = bz
+        Ws[0] = rx + gx + bx; Ws[1] = ry + gy + by; Ws[2] = rz + gz + bz
+        if (Ws[1] > 0.5 && Ws[1] < 1.5 && bradford_to_d65(Msrc, Ws, Md65)) {
+          ctm = bt2020_to_panel_micro(Md65)
+          if (ctm != "") { printf "CTM=%s\n", ctm; got = 1 }
+        }
+      }
+      if (mhc_peak > 80.0 && mhc_peak <= 10000.0) {
+        printf "MAX_NITS=%.3f\n", mhc_peak; got = 1
+        if (lumi_y > 50.0 && lumi_y < mhc_peak * 0.95)
+          printf "SDR_NITS=%.3f\n", lumi_y
+      } else if (lumi_y > 100.0 && lumi_y <= 10000.0) {
+        printf "MAX_NITS=%.3f\n", lumi_y; got = 1
+      }
+      exit (got ? 0 : 1)
+    }
+  '
+}
+gbos_hdr_find_icc() {
+  _hfi_dir=${GBOS_HDR_ICC_DIR:-${G:-/gbos/gbos}}
+  if [ -n "${HDR_ICC:-}" ]; then
+    case "$HDR_ICC" in
+      /*) [ -r "$HDR_ICC" ] && { echo "$HDR_ICC"; return 0; } ;;
+      *)  [ -r "$_hfi_dir/$HDR_ICC" ] && { echo "$_hfi_dir/$HDR_ICC"; return 0; } ;;
+    esac
+    command -v log >/dev/null 2>&1 && log "hook: HDR ICC profile '$HDR_ICC' not found in $_hfi_dir"
+    return 1
+  fi
+  for _hfi_cand in "$_hfi_dir/display.icm" "$_hfi_dir/display.icc"; do
+    [ -r "$_hfi_cand" ] && { echo "$_hfi_cand"; return 0; }
+  done
+  return 1
+}
+gbos_hdr_custom_ctm() {
+  awk -v raw="$1" 'BEGIN {
+    gsub(/,/, " ", raw)
+    n = split(raw, a, /[ \t]+/)
+    j = 0
+    for (i = 1; i <= n; i++) if (a[i] != "") v[++j] = a[i]
+    if (j != 9) exit 1
+    use_micro = 0
+    for (i = 1; i <= 9; i++) {
+      if (v[i] !~ /^-?[0-9]+(\.[0-9]+)?$/) exit 1
+      fv = v[i] + 0.0
+      if (fv > 10.0 || fv < -10.0) use_micro = 1
+    }
+    for (i = 1; i <= 9; i++) {
+      fv = v[i] + 0.0
+      if (!use_micro) fv = fv * 1000000.0
+      if (fv < -4000000.0 || fv > 4000000.0) exit 1
+      q[i] = int(fv + (fv >= 0 ? 0.5 : -0.5))
+    }
+    printf "%d,%d,%d,%d,%d,%d,%d,%d,%d\n", q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[9]
+  }'
+}
+# Extract "MAX_NITS FALL_NITS" from CTA Extended Tag 0x06 (HDR Static Metadata Data Block: nits = 50 * 2^(cv/32))
+# in either a CTA-861 (0x02) extension block or DisplayID (0x70 -> CTA 0x81) block. Defaults to "530.095 400.000"
+# when an HDR block omits optional luminance bytes.
+gbos_edid_hdr_nits() {
+  [ -r "$1" ] || return 1
+  od -An -v -tu1 "$1" 2>/dev/null | awk '
+    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+    function cv_nits(cv,   q, r, x, p2, term, s, k) {
+      q = int(cv / 32); r = cv - q * 32
+      p2 = 1.0; for (k = 0; k < q; k++) p2 *= 2.0
+      x = (r / 32.0) * 0.6931471805599453
+      s = 1.0; term = 1.0
+      for (k = 1; k <= 12; k++) { term = term * x / k; s += term }
+      return 50.0 * p2 * s
+    }
+    function parse_cta(s, e,   p, tag, len, eotf, mx, fa) {
+      p = s
+      while (p < e) {
+        tag = int(b[p] / 32); len = b[p] % 32
+        if (len == 0 && b[p] == 0) break
+        if (tag == 7 && len >= 2 && p + 2 < e && b[p + 1] == 6) {
+          eotf = b[p + 2]
+          if (int(eotf / 4) % 4 != 0) {
+            mx = (len >= 4 && p + 4 < e && b[p + 4] > 0) ? cv_nits(b[p + 4]) : 530.095
+            fa = (len >= 5 && p + 5 < e && b[p + 5] > 0) ? cv_nits(b[p + 5]) : (mx * 0.754582)
+            if (fa >= mx * 0.95) fa = mx * 0.80
+            if (fa < mx * 0.40) fa = mx * 0.50
+            printf "%.3f %.3f\n", mx, fa
+            return 1
+          }
+        }
+        p += 1 + len
+      }
+      return 0
+    }
+    END {
+      if (n < 256) exit 1
+      for (blk = 128; blk + 128 <= n; blk += 128) {
+        if (b[blk] == 2 && b[blk + 2] >= 4 && b[blk + 2] <= 127) {
+          if (parse_cta(blk + 4, blk + b[blk + 2])) exit 0
+        } else if (b[blk] == 112) {
+          dend = blk + 5 + b[blk + 2]
+          if (dend > blk + 127) dend = blk + 127
+          d = blk + 5
+          while (d + 3 <= dend) {
+            dtag = b[d]; dlen = b[d + 2]
+            if (dtag == 129 && d + 3 + dlen <= dend) {
+              if (parse_cta(d + 3, d + 3 + dlen)) exit 0
+            }
+            if (dtag == 0 && dlen == 0) break
+            d += 3 + dlen
+          }
+        }
+      }
+      exit 1
+    }
+  '
+}
+# Resolve "MAX_NITS SDR_NITS SOURCE" using the 3-tier cascade:
+#   1) HDR_MAX_NITS / HDR_SDR_NITS manual overrides in gbos.cfg
+#   2) Imported .icc/.icm profile (MHC2 / lumi tags)
+#   3) Connected xe EDID CTA Tag 0x06 luminance bytes (fallback 530.095 / 400.000)
+gbos_hdr_resolve_nits() {
+  _hrn_edid=""
+  for _hed in $(gbos_xe_connected_edids); do
+    _hrn_edid=$(gbos_edid_hdr_nits "$_hed") && [ -n "$_hrn_edid" ] && break
+  done
+  _hrn_mx=${_hrn_edid% *}; _hrn_fa=${_hrn_edid#* }
+  _hrn_src="edid"
+  if [ -z "$_hrn_edid" ]; then
+    _hrn_mx="530.095"; _hrn_fa="400.000"; _hrn_src="default"
+  fi
+  _hrn_icc_path=$(gbos_hdr_find_icc 2>/dev/null || true)
+  if [ -n "$_hrn_icc_path" ]; then
+    _hrn_icc_out=$(gbos_icc_parse "$_hrn_icc_path" 2>/dev/null || true)
+    _hrn_imx=$(printf '%s\n' "$_hrn_icc_out" | sed -n 's/^MAX_NITS=//p' | head -n 1)
+    _hrn_ifa=$(printf '%s\n' "$_hrn_icc_out" | sed -n 's/^SDR_NITS=//p' | head -n 1)
+    if [ -n "$_hrn_imx" ]; then
+      _hrn_mx=$_hrn_imx; _hrn_src="icc:${_hrn_icc_path##*/}"
+      if [ -n "$_hrn_ifa" ]; then
+        _hrn_fa=$_hrn_ifa
+      else
+        _hrn_fa=$(awk -v mx="$_hrn_mx" -v cur="$_hrn_fa" 'BEGIN {
+          if (cur + 0 > 50 && cur + 0 < mx * 0.95) printf "%.3f", cur + 0
+          else printf "%.3f", mx * 0.75458
+        }')
+      fi
+    fi
+  fi
+  case "${HDR_MAX_NITS:-}" in
+    '') ;;
+    *[!0-9.]*) command -v log >/dev/null 2>&1 && log "hook: HDR_MAX_NITS='$HDR_MAX_NITS' ignored (must be numeric)" ;;
+    *) _hrn_mx=$HDR_MAX_NITS; _hrn_src="gbos.cfg"
+       if [ -z "${HDR_SDR_NITS:-}" ]; then
+         _hrn_fa=$(awk -v mx="$_hrn_mx" -v cur="$_hrn_fa" 'BEGIN {
+           if (cur + 0 > 50 && cur + 0 < mx * 0.95) printf "%.3f", cur + 0
+           else printf "%.3f", mx * 0.75458
+         }')
+       fi ;;
+  esac
+  case "${HDR_SDR_NITS:-}" in
+    '') ;;
+    *[!0-9.]*) command -v log >/dev/null 2>&1 && log "hook: HDR_SDR_NITS='$HDR_SDR_NITS' ignored (must be numeric)" ;;
+    *) _hrn_fa=$HDR_SDR_NITS; _hrn_src="gbos.cfg" ;;
+  esac
+  echo "$_hrn_mx $_hrn_fa $_hrn_src"
+}
+gbos_hdr_displayconfig_xml() {
+  awk -v mx="${1:-530.095}" -v fa="${2:-400.0}" 'BEGIN {
+    if (mx <= 100.0) mx = 530.095
+    if (fa <= 50.0 || fa >= mx * 0.95) fa = mx * 0.75458
+    tp = fa / mx
+    q1 = mx / 4.0
+    h2 = fa / 2.0
+    r2 = mx / h2
+    r3 = mx / fa
+    printf "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+    printf "<displayConfiguration>\n"
+    printf "    <name>Internal HDR Display</name>\n"
+    printf "    <screenBrightnessMap interpolation=\"linear\">\n"
+    printf "        <point>\n            <value>0.0</value>\n            <nits>1.0</nits>\n        </point>\n"
+    printf "        <point>\n            <value>1.0</value>\n            <nits>%.3f</nits>\n        </point>\n", mx
+    printf "    </screenBrightnessMap>\n"
+    printf "    <screenBrightnessDefault>0.30</screenBrightnessDefault>\n"
+    printf "    <highBrightnessMode enabled=\"true\">\n"
+    printf "        <transitionPoint>%.5f</transitionPoint>\n", tp
+    printf "        <minimumLux>10000</minimumLux>\n"
+    printf "        <timing>\n            <timeWindowSecs>1200</timeWindowSecs>\n            <timeMaxSecs>300</timeMaxSecs>\n            <timeMinSecs>60</timeMinSecs>\n        </timing>\n"
+    printf "        <allowInLowPowerMode>true</allowInLowPowerMode>\n"
+    printf "        <minimumHdrPercentOfScreen>0</minimumHdrPercentOfScreen>\n"
+    printf "        <sdrHdrRatioMap>\n"
+    printf "            <point>\n                <sdrNits>1.0</sdrNits>\n                <hdrRatio>2.5</hdrRatio>\n            </point>\n"
+    printf "            <point>\n                <sdrNits>%.1f</sdrNits>\n                <hdrRatio>4.0</hdrRatio>\n            </point>\n", q1
+    printf "            <point>\n                <sdrNits>%.1f</sdrNits>\n                <hdrRatio>%.5f</hdrRatio>\n            </point>\n", h2, r2
+    printf "            <point>\n                <sdrNits>%.1f</sdrNits>\n                <hdrRatio>%.5f</hdrRatio>\n            </point>\n", fa, r3
+    printf "        </sdrHdrRatioMap>\n"
+    printf "    </highBrightnessMode>\n"
+    printf "    <screenBrightnessRampFastDecrease>0.60</screenBrightnessRampFastDecrease>\n"
+    printf "    <screenBrightnessRampFastIncrease>0.60</screenBrightnessRampFastIncrease>\n"
+    printf "    <screenBrightnessRampSlowDecrease>0.05</screenBrightnessRampSlowDecrease>\n"
+    printf "    <screenBrightnessRampSlowIncrease>0.05</screenBrightnessRampSlowIncrease>\n"
+    printf "    <screenBrightnessRampIncreaseMaxMillis>800</screenBrightnessRampIncreaseMaxMillis>\n"
+    printf "    <screenBrightnessRampDecreaseMaxMillis>800</screenBrightnessRampDecreaseMaxMillis>\n"
+    printf "</displayConfiguration>\n"
+  }'
+}
+# Google's Lapis vendor image ships display_port_1..10.xml and 3 internal display_id_*.xml files, omitting
+# display_port_0.xml for generic eDP-1 (port 0). Without a screenBrightnessMap and highBrightnessMode sdrHdrRatioMap,
+# DisplayManager leaves hdrSdrRatio=NaN and SurfaceFlinger stays in ColorMode::SRGB (7) with no HDR headroom.
+gbos_hdr_displayconfig() {
+  _hd_dir="${1:-/new}/vendor/etc/displayconfig"
+  [ -d "$_hd_dir" ] || return 0
+  if [ -e "$_hd_dir/display_port_0.xml" ]; then
+    command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: existing display_port_0.xml kept"
+    return 0
+  fi
+  _hd_custom_xml="${GBOS_HDR_ICC_DIR:-${G:-/gbos/gbos}}/display_port_0.xml"
+  _hd_tmp=${GBOS_HDR_DC_TMP:-/tmp/gbos-displayconfig}
+  if [ -r "$_hd_custom_xml" ]; then
+    if ! { rm -rf "$_hd_tmp" && mkdir -p "$_hd_tmp" && cp -a "$_hd_dir/." "$_hd_tmp/" &&
+           cp -f "$_hd_custom_xml" "$_hd_tmp/display_port_0.xml" &&
+           chmod 0644 "$_hd_tmp/display_port_0.xml"; }; then
+      command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: staging custom display_port_0.xml failed"
+      return 1
+    fi
+    _hd_desc="custom $_hd_custom_xml"
+  else
+    _hd_res=$(gbos_hdr_resolve_nits)
+    _hd_mx=${_hd_res%% *}; _hd_rest=${_hd_res#* }
+    _hd_fa=${_hd_rest%% *}; _hd_src=${_hd_rest#* }
+    if ! { rm -rf "$_hd_tmp" && mkdir -p "$_hd_tmp" && cp -a "$_hd_dir/." "$_hd_tmp/" &&
+           gbos_hdr_displayconfig_xml "$_hd_mx" "$_hd_fa" > "$_hd_tmp/display_port_0.xml" &&
+           chmod 0644 "$_hd_tmp/display_port_0.xml"; }; then
+      command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: staging display_port_0.xml failed"
+      return 1
+    fi
+    _hd_desc="peak ${_hd_mx} nits, sustained SDR ${_hd_fa} nits (${_hd_src})"
+  fi
+  if ! mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$_hd_dir"; then
+    command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: tmpfs mount over $_hd_dir failed"
+    return 1
+  fi
+  if ! cp -a "$_hd_tmp/." "$_hd_dir/"; then
+    umount "$_hd_dir" 2>/dev/null
+    command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: populating $_hd_dir failed"
+    return 1
+  fi
+  command -v log >/dev/null 2>&1 && log "hook: HDR displayconfig: display_port_0.xml installed (${_hd_desc})"
+  return 0
+}
+# Apply eDP linear-light BT.2020 -> Panel Primaries gamut CTM (/sys/module/xe/parameters/edp_hdr_ctm)
+# using the 3-tier cascade: HDR_GAMUT manual override -> imported .icc/.icm -> automatic TCON/EDID check.
+gbos_hdr_apply_gamut() {
+  _hag_ctm_sys=${XE_EDP_HDR_CTM_PATH:-${SYSFS:-/sys}/module/xe/parameters/edp_hdr_ctm}
+  _hag_tcon_sys=${XE_EDP_TCON_BT2020_PATH:-${SYSFS:-/sys}/module/xe/parameters/edp_tcon_bt2020}
+  _hag_ident="1000000,0,0,0,1000000,0,0,0,1000000"
+  _hag_mode=${HDR_GAMUT:-auto}
+  _hag_ctm=""
+  _hag_why=""
+  case "$_hag_mode" in
+    tcon|bt2020|identity|off|0)
+      _hag_ctm=$_hag_ident
+      _hag_why="HDR_GAMUT=$_hag_mode (identity; panel TCON handles BT.2020)" ;;
+    icc)
+      _hag_icc=$(gbos_hdr_find_icc 2>/dev/null || true)
+      if [ -n "$_hag_icc" ]; then
+        _hag_ctm=$(gbos_icc_parse "$_hag_icc" 2>/dev/null | sed -n 's/^CTM=//p' | head -n 1)
+        [ -n "$_hag_ctm" ] && _hag_why="HDR_GAMUT=icc (${_hag_icc##*/})"
+      fi
+      if [ -z "$_hag_ctm" ]; then
+        for _hed in $(gbos_xe_connected_edids --edp-only); do
+          _hag_ctm=$(gbos_edid_bt2020_ctm "$_hed" 2>/dev/null || true) && [ -n "$_hag_ctm" ] && break
+        done
+        [ -n "$_hag_ctm" ] && _hag_why="HDR_GAMUT=icc fallback to eDP EDID Block 0 primaries"
+      fi ;;
+    edid|panel)
+      for _hed in $(gbos_xe_connected_edids --edp-only); do
+        _hag_ctm=$(gbos_edid_bt2020_ctm "$_hed" 2>/dev/null || true) && [ -n "$_hag_ctm" ] && break
+      done
+      [ -n "$_hag_ctm" ] && _hag_why="HDR_GAMUT=$_hag_mode (eDP EDID Block 0 primaries)" ;;
+    auto|'')
+      _hag_icc=$(gbos_hdr_find_icc 2>/dev/null || true)
+      if [ -n "$_hag_icc" ]; then
+        _hag_ctm=$(gbos_icc_parse "$_hag_icc" 2>/dev/null | sed -n 's/^CTM=//p' | head -n 1)
+        [ -n "$_hag_ctm" ] && _hag_why="imported ICC profile (${_hag_icc##*/})"
+      fi
+      if [ -z "$_hag_ctm" ]; then
+        _hag_tcon=0
+        [ -r "$_hag_tcon_sys" ] && _hag_tcon=$(cat "$_hag_tcon_sys" 2>/dev/null || echo 0)
+        if [ "${_hag_tcon:-0}" = 1 ]; then
+          _hag_ctm=$_hag_ident
+          _hag_why="auto: Intel AUX HDR TCON BT.2020 active (identity pipe CTM)"
+        else
+          for _hed in $(gbos_xe_connected_edids --edp-only); do
+            _hag_ctm=$(gbos_edid_bt2020_ctm "$_hed" 2>/dev/null || true) && [ -n "$_hag_ctm" ] && break
+          done
+          if [ -n "$_hag_ctm" ]; then
+            _hag_why="auto: native-gamut eDP panel (edp_tcon_bt2020=${_hag_tcon:-0}), applied EDID Block 0 primaries"
+          else
+            _hag_ctm=$_hag_ident
+            _hag_why="auto: no eDP EDID primaries found (identity pipe CTM)"
+          fi
+        fi
+      fi ;;
+    *)
+      if _hag_ctm=$(gbos_hdr_custom_ctm "$_hag_mode" 2>/dev/null) && [ -n "$_hag_ctm" ]; then
+        _hag_why="custom 3x3 matrix from HDR_GAMUT"
+      else
+        command -v log >/dev/null 2>&1 && log "hook: HDR_GAMUT='$_hag_mode' invalid; leaving identity pipe CTM"
+        _hag_ctm=$_hag_ident
+        _hag_why="invalid HDR_GAMUT fallback (identity)"
+      fi ;;
+  esac
+  [ -n "$_hag_ctm" ] || { _hag_ctm=$_hag_ident; _hag_why="fallback identity"; }
+  if [ -w "$_hag_ctm_sys" ]; then
+    if printf '%s\n' "$_hag_ctm" > "$_hag_ctm_sys" 2>/dev/null; then
+      command -v log >/dev/null 2>&1 && log "hook: HDR gamut: edp_hdr_ctm=$_hag_ctm ($_hag_why)"
+      return 0
+    fi
+  fi
+  command -v log >/dev/null 2>&1 && log "hook: HDR gamut: resolved $_hag_ctm ($_hag_why; $_hag_ctm_sys not writable)"
+  return 0
 }
 # --- end software rendering ---
 
@@ -1469,14 +2099,25 @@ gbos_t2_trackpad_rc() {
   done
 }
 
-# Supported USB match-on-chip sensors: Goodix (27c6) and FocalTech (2808). USBDEVS is for regression tests.
+# Supported USB fingerprint sensors: Goodix MOC (27c6), FocalTech (2808) and Validity/Synaptics 9x (138a:0090, 138a:0097,
+# 138a:009d, 06cb:009a). USBDEVS is for regression tests.
 gbos_goodix_fp() {
   for d in ${USBDEVS:-/sys/bus/usb/devices}/*; do
     _id=$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)
     case "$_id" in
-      27c6:6384|27c6:633c|27c6:6f94|2808:a99a|2808:6553) echo "$_id"; return ;;
+      27c6:6384|27c6:633c|27c6:6f94|2808:a99a|2808:6553|138a:0090|138a:0097|138a:009d|06cb:009a) echo "$_id"; return ;;
     esac
   done
+}
+
+# ChromeOS SPI/EC Fingerprint MCU (/dev/cros_fp) running RW firmware.
+# CROSFP_DEV and CROSFP_VER are overrides for regression tests.
+gbos_cros_fp() {
+  [ -c "${CROSFP_DEV:-/dev/cros_fp}" ] || return 1
+  if [ -r "${CROSFP_VER:-/sys/class/chromeos/cros_fp/version}" ]; then
+    grep -q '^Firmware copy:[[:space:]]*RW' "${CROSFP_VER:-/sys/class/chromeos/cros_fp/version}" 2>/dev/null || return 1
+  fi
+  echo "cros_fp"
 }
 
 # Android must not be able to change the gbos volume. stage0_init.sh mounts it umask=000 (every file and directory 0777) and SELinux is
@@ -1592,6 +2233,17 @@ fi
   # Software rendering or CPU_PERFORMANCE=1: kept at "performance" (optimize.sh re-applies it after powertool).
   if [ "${CPUPERF:-0}" = 1 ]; then CPURC="# gbos: CPU kept at performance (software rendering or CPU_PERFORMANCE=1), see optimize.sh"
   else CPURC="exec u:r:shell:s0 root root -- /system/bin/sh /postinstall/gbos/optimize.sh cpu balanced"; fi
+# Detect Intel IPU7 (Lunar Lake 8086:645d) or IPU7.5 (Panther Lake 8086:b05d) ISP PCI hardware.
+gbos_has_ipu7() {
+  for _p in ${SYSFS:-/sys}/bus/pci/devices/*; do
+    [ "$(cat "$_p/vendor" 2>/dev/null)" = 0x8086 ] || continue
+    case "$(cat "$_p/device" 2>/dev/null)" in
+      0x645d|0xb05d) return 0 ;;
+    esac
+  done
+  grep -qx 'XPS 13 9350' /sys/class/dmi/id/product_name 2>/dev/null
+}
+
   # The Surface sleep guard is a daemon and must not be restarted on other laptops. The Latitude camera bridge is opt-in.
   if grep -qi 'Surface' /sys/class/dmi/id/product_name 2>/dev/null; then
     SURFACESTART="start gbos_camera
@@ -1599,7 +2251,7 @@ fi
   elif grep -qx 'Latitude 7320 Detachable' /sys/class/dmi/id/product_name 2>/dev/null &&
        [ "${CAMERA_BRIDGE:-0}" = 1 ]; then
     SURFACESTART="start gbos_camera"
-  elif grep -qx 'XPS 13 9350' /sys/class/dmi/id/product_name 2>/dev/null &&
+  elif [ "${CAMERA_IPU7:-1}" != 0 ] && gbos_has_ipu7 &&
        [ -s "$G/ipu7hal/root.tgz" ] && [ -f "$G/ipu7hal/ipu7-camera-bridge.sh" ]; then
     SURFACESTART="start gbos_ipu7_camera"
   else
@@ -1711,6 +2363,7 @@ fi
   if [ "${FINGERPRINT:-1}" != 0 ]; then
     if [ -x "$G/gbos_fp" ]; then
       FPDEV=$(gbos_goodix_fp)
+      [ -z "$FPDEV" ] && FPDEV=$(gbos_cros_fp || true)
       if [ -n "$FPDEV" ]; then
         # --no-gbos-install lets a live boot delete old-style (GBOS-<id>-...) sensor templates of earlier
         # live boots. Only when neither stage0 ($SYS) nor findfs now sees a GBOSSYS install: an install
@@ -1725,7 +2378,21 @@ fi
         fi
         [ "${FINGERPRINT_REPLACE_FOREIGN:-0}" = 1 ] && FPARGS="$FPARGS --replace-foreign"
         FPLOG=$(gbos_system_log fingerprint.txt)
-        FPRC="# Experimental Goodix MOC HAL for the exact USB sensor $FPDEV.
+        case "$FPDEV" in
+          138a:*|06cb:*)
+            # Validity 9x derives its pre-TLS key from DMI product_name + product_serial; product_serial is
+            # mode 0400 root:root, so pass both to gbos_fp (uid system) via a root/system-only file in /dev.
+            _fp_dmi_dir=${GBOS_DMI:-/sys/class/dmi/id}
+            _fp_prod=$(cat "$_fp_dmi_dir/product_name" 2>/dev/null || true)
+            _fp_ser=$(cat "$_fp_dmi_dir/product_serial" 2>/dev/null || true)
+            if [ -n "$_fp_prod" ] && [ -n "$_fp_ser" ]; then
+              printf '%s\n%s\n' "$_fp_prod" "$_fp_ser" > "${GBOS_DEV:-/dev}/gbos-fp-dmi" 2>/dev/null &&
+                chown 1000:1000 "${GBOS_DEV:-/dev}/gbos-fp-dmi" 2>/dev/null &&
+                chmod 0400 "${GBOS_DEV:-/dev}/gbos-fp-dmi" 2>/dev/null || true
+            fi
+            ;;
+        esac
+        FPRC="# Experimental USB MOC fingerprint HAL for $FPDEV.
 service gbos_fp /postinstall/gbos/gbos_fp$FPARGS --log $FPLOG
     class hal
     user system
@@ -1751,9 +2418,9 @@ service gbos_ror_clear /system/bin/sh /postinstall/gbos/ror_clear.sh /postinstal
 on property:sys.boot_completed=1
     start gbos_ror_clear"
         fi
-        log "hook: fingerprint: starting Goodix HAL for $FPDEV${FPARGS:+ ($FPARGS)}"
+        log "hook: fingerprint: starting gbos_fp HAL for $FPDEV${FPARGS:+ ($FPARGS)}"
       else
-        log "hook: fingerprint: supported Goodix MOC sensor not present; CrosFP left as-is"
+        log "hook: fingerprint: no supported USB sensor; CrosFP left as-is"
       fi
     else
       log "hook: fingerprint: gbos_fp binary missing; CrosFP left as-is"
@@ -1976,6 +2643,11 @@ service gbos_touchpad /system/bin/sh /postinstall/gbos/optimize.sh touchpad
     disabled
 on property:sys.user.10.ce_available=true
     start gbos_touchpad
+
+on property:vendor.powerhal.epp=*
+    exec_background u:r:shell:s0 root root -- /system/bin/sh -c "sleep 0.2; /system/bin/sh /postinstall/gbos/optimize.sh cpu guard"
+on property:vendor.powerhal.governor=powersave
+    exec_background u:r:shell:s0 root root -- /system/bin/sh -c "sleep 0.2; /system/bin/sh /postinstall/gbos/optimize.sh cpu guard"
 
 # Android 17 zygote_next (Native Framework Prototype): its subspecies children die in "Reinitialization" here, so isolated app processes
 # (Chrome GPU/sandboxed, WebView) never start: blank app windows. usb/native_zygote.sh keeps the framework flag off and logs zygote_next's
@@ -2283,6 +2955,21 @@ if [ "$DEVICE_SERIAL" = "auto" ]; then
   fi
 fi
 DROP='^ro.boot.hypervisor.protected_vm.supported=|^ro.surface_flinger.has_wide_color_display=|^ro.surface_flinger.has_HDR_display='
+GPU_HDR=false
+GPU_HDR_DYNAMIC=0
+if gbos_gpu_has_hdr_display; then
+  GPU_HDR=true
+  [ "${HDR_DISPLAY:-auto}" = dynamic ] && GPU_HDR_DYNAMIC=1
+  command -v log >/dev/null 2>&1 && log "hook: HDR display detected on xe (mode=$HDR_DISPLAY, enabling WCG + HDR + COLOR_PIPELINE properties)"
+  gbos_hdr_displayconfig "${NEWROOT:-/new}" || true
+  gbos_hdr_apply_gamut || true
+fi
+GPU_XE_NO_HDR=0
+if [ "${HDR_DISPLAY:-0}" != 0 ] && [ "${GPU_SW:-0}" != 1 ] && [ "$GPU_HDR" != true ] && gbos_gpu_cards 2>/dev/null | awk '$2 == "xe" { found=1 } END { exit !found }'; then
+  GPU_XE_NO_HDR=1
+fi
+[ "$GPU_HDR" = true ] || [ "$GPU_XE_NO_HDR" = 1 ] && DROP="$DROP|^vendor.hwc.drm.enable_color_pipeline="
+[ "$GPU_HDR_DYNAMIC" = 1 ] && DROP="$DROP|^vendor.hwc.drm.persistent_hdr=|^vendor.hwc.drm.force_color_mode="
 [ "$GPU_SW" = 1 ] && DROP="$DROP|^ro.surface_flinger.supports_background_blur=|^persist.sys.sf.disable_blurs=|^ro.launcher.blur.appLaunch=|^ro.vendor.hwc.use_overlay_planes=|^vendor.hwc.drm.use_overlay_planes=|^vendor.hwc.drm.scale_with_gpu=|^vendor.hwc.drm.enable_color_pipeline=|^ro.hwui.use_vulkan=|^ro.surface_flinger.default_composition_pixel_format=|^debug.renderengine.backend=|^debug.renderengine.graphite=|^debug.renderengine.graphite_desktop_optin=|^debug.renderengine.vulkan=|^ro.hwui.render_ahead=|^ro.surface_flinger.max_frame_buffer_acquired_buffers=|^debug.sf.enable_gl_backpressure="   # blur on the CPU is far too slow
 # drm_hwcomposer logs at VERBOSE on every frame on i915 ("Missing optional LOG_GAMMA_LUT property, falling back to
 # GAMMA_LUT": 5,745 lines in two minutes on the Latitude 7320, the largest logcat source). WARN keeps its real warnings,
@@ -2309,11 +2996,27 @@ case "${DISPLAY_EXTERNAL:-}" in
   *) log "hook: DISPLAY_EXTERNAL='$DISPLAY_EXTERNAL' ignored (1 or 0)" ;;
 esac
 [ -n "$HWC_EXTERNAL" ] && log "hook: vendor.hwc.drm.enable_external_displays=$HWC_EXTERNAL (DISPLAY_EXTERNAL)"
+# PANEL_ROTATION=90|180|270: a built-in panel mounted sideways or upside down (Chuwi MiniBook X, 1200x1920 DSI, issue 220).
+PANEL_ORIENT=
+case "${PANEL_ROTATION:-}" in
+  ''|0) ;;
+  90|180|270) PANEL_ORIENT=ORIENTATION_$PANEL_ROTATION
+    DROP="$DROP|^ro.surface_flinger.primary_display_orientation=|^debug.sf.ignore_hwc_physical_display_orientation="
+    log "hook: panel rotated $PANEL_ROTATION degrees (PANEL_ROTATION)" ;;
+  *) log "hook: PANEL_ROTATION='$PANEL_ROTATION' ignored (90, 180 or 270)" ;;
+esac
 { grep -v -E "$DROP" /new/vendor/build.prop
   [ -n "$HWC_PRIMARY" ] && echo "vendor.hwc.drm.internal_display_names=$HWC_PRIMARY"
   [ -n "$HWC_EXTERNAL" ] && echo "vendor.hwc.drm.enable_external_displays=$HWC_EXTERNAL"
-  echo "ro.surface_flinger.has_wide_color_display=false"
-  echo "ro.surface_flinger.has_HDR_display=false"
+  [ -n "$PANEL_ORIENT" ] && echo "ro.surface_flinger.primary_display_orientation=$PANEL_ORIENT"
+  [ -n "$PANEL_ORIENT" ] && echo "debug.sf.ignore_hwc_physical_display_orientation=true"
+  echo "ro.surface_flinger.has_wide_color_display=${GPU_HDR:-false}"
+  echo "ro.surface_flinger.has_HDR_display=${GPU_HDR:-false}"
+  if [ "${GPU_SW:-0}" != 1 ]; then
+    [ "$GPU_HDR" = true ] && echo "vendor.hwc.drm.enable_color_pipeline=true"
+    [ "$GPU_HDR_DYNAMIC" = 1 ] && echo "vendor.hwc.drm.persistent_hdr=false"
+    [ "$GPU_XE_NO_HDR" = 1 ] && echo "vendor.hwc.drm.enable_color_pipeline=false"
+  fi
   if [ "${DRMHWC_VERBOSE:-0}" != 1 ]; then
     echo "log.tag.drmhwc=WARN"
     echo "persist.log.tag.drmhwc=WARN"
@@ -2399,7 +3102,7 @@ esac
     [A-Z][A-Z]) echo "ro.boot.wificountrycode=$WIFI_COUNTRY" ;;
   esac
 } > /tmp/vendor.build.prop && mount --bind /tmp/vendor.build.prop /new/vendor/build.prop \
-  && log "hook: vendor build.prop: protected_vm.supported hidden, sRGB-only display, lcd_density=${DENSITY:-stock}, software GPU props=${GPU_SW:-0}"
+  && log "hook: vendor build.prop: protected_vm.supported hidden, hdr=${GPU_HDR:-false}, lcd_density=${DENSITY:-stock}, software GPU props=${GPU_SW:-0}"
 # Keyboard backlight (tested by tools/test_kbd_backlight.sh): Google's IDC for the built-in keyboard points Android's keyboard
 # backlight at the Chromebook EC's LED (/sys/devices/platform/GOOG0002:00/leds/chromeos::kbd_backlight). Elsewhere that path does
 # not exist, so Android could never set the backlight and logged "EventHub: Can not write to file" on every key press (Latitude
@@ -2445,13 +3148,16 @@ gbos_kbd_backlight_owner() { # LED_DIR [SYSFS_ROOT]
 # the light off again. So Android only gets the LED when it has a light sensor (the Latitude 7320's sensor HAL, selected
 # above); otherwise the IDC loses its LED line, the firmware and its Fn keys keep the backlight, and EventHub stops
 # writing to the missing Chromebook LED. gbos.cfg KBD_BACKLIGHT=auto (default) | android | firmware.
-gbos_kbd_backlight_mode() { # sets _kbm (android|firmware) and _kbw (why)
+gbos_kbd_backlight_mode() { # [SYSFS_ROOT]: sets _kbm (android|firmware) and _kbw (why)
+  _kms=${1:-}
   case "${KBD_BACKLIGHT:-auto}" in
     android|firmware) _kbm=$KBD_BACKLIGHT; _kbw="KBD_BACKLIGHT=$KBD_BACKLIGHT" ;;
     *)
       [ "${KBD_BACKLIGHT:-auto}" = auto ] || log "hook: KBD_BACKLIGHT=$KBD_BACKLIGHT unknown, using auto"
       if [ "${GBOS_SENSOR_HAL_SELECTED:-0}" = 1 ]; then
         _kbm=android; _kbw="auto: Android has a light sensor"
+      elif [ -e "${_kms}/sys/class/leds/chromeos::kbd_backlight" ]; then
+        _kbm=android; _kbw="auto: ChromeOS EC backlight (no firmware Fn-key control)"
       else
         _kbm=firmware; _kbw="auto: no light sensor, Android would turn it off on every key press"
       fi ;;
@@ -2750,6 +3456,23 @@ gbos_effects_mipi /new/vendor/etc/camera /tmp/vcam; case $? in
   0) log "hook: camera effects: effect_config_mipi.json added for the libcamera cameras ($(ls /new/vendor/etc/camera | wc -l) entries)" ;;
   2) log "hook: camera effects: effect_config_mipi.json NOT added (copy or mount failed)" ;;
 esac
+# Intel IPU3 CIO2 tablets/2-in-1s (PCI 8086:9d32/1919: Surface Pro 4/5/6/7) expose a world-facing rear camera
+# (OV8865 via ipu3-camera.sh as 1209:0001). Declare android.hardware.camera before system_server reads features.xml.
+if [ "${CAMERA_REAR:-1}" != 0 ] && [ -f /new/vendor/etc/permissions/features.xml ] && \
+   ! grep -q '"android.hardware.camera"' /new/vendor/etc/permissions/features.xml 2>/dev/null; then
+  for _ipci in /sys/bus/pci/devices/*; do
+    [ -f "$_ipci/vendor" ] && [ "$(cat "$_ipci/vendor" 2>/dev/null)" = "0x8086" ] || continue
+    case "$(cat "$_ipci/device" 2>/dev/null)" in
+      0x9d32|0x1919)
+        sed 's#</permissions>#    <feature name="android.hardware.camera"/>\n</permissions>#' \
+          /new/vendor/etc/permissions/features.xml > /tmp/features_ipu3.xml \
+          && mount --bind /tmp/features_ipu3.xml /new/vendor/etc/permissions/features.xml \
+          && log "hook: IPU3 camera: declared android.hardware.camera in features.xml"
+        break
+        ;;
+    esac
+  done
+fi
 # Only one Trusty VM may own CID 200: drop the plain launcher's auto-start so the on-demand
 # (accessor-registering) launcher runs it, falling back to non-protected by itself.
 R=/new/system_ext/etc/init/desktop-trusty_security_vm_launcher.rc
@@ -2860,24 +3583,73 @@ gbos_vold_boot_disk() { # STICK DEV
   case $gv_sys in */usb*) echo "$2";; esac
   return 0
 }
-# $1 = fstab, $2 = 1 keeps vold's USB rule (the GBOS stick is hidden from it), $3 = 1 when the machine has a built-in eMMC disk.
+# Prints /dev/block/<kname> when /data is (or will be) backed by a real block device, or nothing on tmpfs (live mode).
+# hook.sh runs before stage0_init.sh mounts /new/data, so when /new/data is not yet in /proc/mounts and FROM=nvme, locate
+# GBOS_DATA on the system disk using the same ext4-label / GPT-PARTNAME lookup stage0_init.sh uses.
+# Note: stage0_init.sh already uses $SYS for the GBOSSYS block device, so use GBOS_SYSFS_ROOT (not SYS).
+# PROC_MOUNTS=, GBOS_SYSFS_ROOT=, GBOS_DEV_ROOT=, GBOS_FINDFS= are only for tests.
+gbos_stage0_data_blk() {
+  _db_s=${GBOS_SYSFS_ROOT:-/sys}; _db_d=${GBOS_DEV_ROOT:-/dev}
+  _db_src=$(awk '$2=="/new/data"{print $1; exit}' "${PROC_MOUNTS:-/proc/mounts}" 2>/dev/null)
+  if [ -n "$_db_src" ]; then
+    case "$_db_src" in /dev/*) _db_k=${_db_src##*/} ;; *) return 0 ;; esac
+  elif [ "${FROM:-}" = nvme ]; then
+    _db_k=; _db_pd=
+    [ -n "${DEV:-}" ] && _db_pd=$(basename "$(readlink -f "$_db_s/class/block/${DEV##*/}/.." 2>/dev/null)" 2>/dev/null)
+    if [ -n "$_db_pd" ]; then
+      for _db_q in "$_db_s"/class/block/"$_db_pd"/*/partition; do
+        [ -e "$_db_q" ] || continue; _db_n=${_db_q%/partition}; _db_n=${_db_n##*/}
+        [ -b "$_db_d/$_db_n" ] || continue
+        if [ "$(dd if="$_db_d/$_db_n" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 53ef ] \
+          && [ "$(dd if="$_db_d/$_db_n" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')" = GBOS_DATA ]; then
+          _db_k=$_db_n; break
+        fi
+      done
+      if [ -z "$_db_k" ]; then
+        for _db_q in "$_db_s"/class/block/"$_db_pd"/*/partition; do
+          [ -e "$_db_q" ] || continue; _db_n=${_db_q%/partition}; _db_n=${_db_n##*/}
+          if grep -qx 'PARTNAME=GBOS_DATA' "$_db_s/class/block/$_db_n/uevent" 2>/dev/null \
+            && { [ -b "$_db_d/$_db_n" ] || [ -n "${GBOS_DEV_ROOT:-}" ]; }; then
+            _db_k=$_db_n; break
+          fi
+        done
+      fi
+    fi
+    if [ -z "$_db_k" ] && [ "${GBOS_FINDFS:-1}" = 1 ]; then
+      _db_p=$(findfs LABEL=GBOS_DATA 2>/dev/null) || _db_p=
+      case "$_db_p" in /dev/*) _db_k=${_db_p##*/} ;; esac
+    fi
+  else
+    return 0
+  fi
+  case "$_db_k" in ''|*[!A-Za-z0-9._-]*) return 0 ;; esac
+  [ -e "$_db_s/class/block/$_db_k" ] && echo "/dev/block/$_db_k"
+  return 0
+}
+# $1 = fstab, $2 = 1 keeps vold's USB rule (the GBOS stick is hidden from it), $3 = 1 when the machine has a built-in eMMC disk,
+# $4 = /dev/block/<kname> for /data when stage0 mounted a block-backed /new/data: vold's VolumeManager::getStorageSize() (Settings >
+# Storage) requires dirname(realpath(blk_device)) == "/dev/block" and /sys/block/<disk>/size, while first_stage_mount makes second-stage
+# init's mount_all skip re-mounting /data and drops wait/check/formattable/fileencryption/checkpoint. Empty $4 (live tmpfs) keeps the
+# >16-char LABEL fallback.
 # Google's fstab also gives vold a second NVMe drive (nvme[1-9]: a Googlebook's expansion slot) and every MMC host (SD slot and
 # eMMC). On a PC those are internal disks (Windows, data), which vold would mount read-write or offer to format: the NVMe rule always
 # goes, the MMC one when an eMMC disk is present (SD card readers keep working on other machines). Idea from alesimula/project-churro.
 gbos_stage0_fstab_overlay() {
   _fo_mmc='/^[^#]*mmc_host[^[:space:]]*[[:space:]].*voldmanaged=/d'
   [ "${3:-0}" = 1 ] || _fo_mmc='/^#gbos-never-matches#/d'
+  _fo_data='s#^/dev/block/by-name/userdata[[:space:]][[:space:]]*#LABEL=gbos-data-mounted-by-stage0 #'
+  [ -n "${4:-}" ] && _fo_data="s#^/dev/block/by-name/userdata[[:space:]][[:space:]]*\(/data[[:space:]][^[:space:]]*[[:space:]][^[:space:]]*\)[[:space:]].*#$4 \1 first_stage_mount,quota,reservedsize=128M#"
   if [ "${2:-0}" = 1 ]; then
     sed \
       -e '/^[^#]*\/nvme\/nvme\[1-9\][^[:space:]]*[[:space:]].*voldmanaged=/d' \
       -e "$_fo_mmc" \
-      -e 's#^/dev/block/by-name/userdata[[:space:]][[:space:]]*#LABEL=gbos-data-mounted-by-stage0 #' "$1"
+      -e "$_fo_data" "$1"
   else
     sed \
       -e '/voldmanaged=usb/d' \
       -e '/^[^#]*\/nvme\/nvme\[1-9\][^[:space:]]*[[:space:]].*voldmanaged=/d' \
       -e "$_fo_mmc" \
-      -e 's#^/dev/block/by-name/userdata[[:space:]][[:space:]]*#LABEL=gbos-data-mounted-by-stage0 #' "$1"
+      -e "$_fo_data" "$1"
   fi
 }
 # 1 when a built-in eMMC disk is present (an MMC card of type "MMC"; SD cards say "SD"). SYS= is only for tests.
@@ -2893,10 +3665,11 @@ VOLD_BOOT_DISK=$(gbos_vold_boot_disk "${STICK:-}" "${DEV:-}")
 if gbos_hide_boot_usb_from_vold "$VOLD_BOOT_DISK"; then VOLD_USB_OK=1; fi
 FSTAB_OVERLAY_OK=0
 GBOS_EMMC=$(gbos_has_emmc)
-if gbos_stage0_fstab_overlay "$F" "$VOLD_USB_OK" "$GBOS_EMMC" > /tmp/fstab.android-desktop; then
+GBOS_DATA_BLK=$(gbos_stage0_data_blk)
+if gbos_stage0_fstab_overlay "$F" "$VOLD_USB_OK" "$GBOS_EMMC" "$GBOS_DATA_BLK" > /tmp/fstab.android-desktop; then
   log "hook: vold: second-NVMe rule removed$([ "$GBOS_EMMC" = 1 ] && echo ', MMC rule removed (built-in eMMC disk present)' || echo ', MMC/SD rule kept (no eMMC disk)')"
-  if grep -q '^LABEL=gbos-data-mounted-by-stage0 /data ' /tmp/fstab.android-desktop; then
-    log "hook: duplicate userdata wait skipped (stage0 already mounted /data)"
+  if grep -q -E '^(LABEL=gbos-data-mounted-by-stage0|/dev/block/[^[:space:]]+) /data ' /tmp/fstab.android-desktop; then
+    log "hook: duplicate userdata wait skipped (stage0 already mounted /data${GBOS_DATA_BLK:+ on $GBOS_DATA_BLK})"
   else
     log "hook: userdata wait skip NOT applied (fstab entry changed)"
   fi

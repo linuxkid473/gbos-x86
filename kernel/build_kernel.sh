@@ -65,6 +65,7 @@ sed -i 's|^\\tif ! head=\\\$(git rev-parse --verify HEAD 2>/dev/null); then|\\ti
 grep -q 'srctree/.scmversion' scripts/setlocalversion || { echo "setlocalversion patch did not apply" >&2; exit 1; }
 
 # 1. the patches
+P=/host/kernel/xe_display sh /host/kernel/xe_display/apply.sh
 export P=/host/kernel/isa_emu_patch
 sh \$P/apply.sh
 P=/host/kernel/ashmem_shim sh /host/kernel/ashmem_shim/apply.sh
@@ -76,8 +77,10 @@ python3 \$P/sdw_sl7.py /build/src > /dev/null
 python3 \$P/sdw_link_skip.py /build/src > /dev/null
 python3 /host/kernel/isa_emu_patch/camera_7320.py /build/src
 P=/host/kernel/kernelsu sh /host/kernel/kernelsu/apply.sh | tail -2
+P=/host/kernel/ipu7 sh /host/kernel/ipu7/apply.sh
 P=/host/kernel/surface sh /host/kernel/surface/apply.sh
 P=/host/kernel/max98390 sh /host/kernel/max98390/apply.sh
+P=/host/kernel/lunar_lake sh /host/kernel/lunar_lake/apply.sh
 P=/host/kernel/t2linux sh /host/kernel/t2linux/apply.sh
 
 # 2. the config
@@ -87,6 +90,9 @@ cp /build/out/.config.new /build/out/.config
 /build/src/scripts/config --file /build/out/.config \\
   --set-str CMDLINE "\$(cat /host/kernel/isa_emu_patch/generic_cmdline.txt)" \\
   --set-str INITRAMFS_SOURCE ""
+if [ -d /build/inputs/ipu7-drivers ] && [ -d /build/inputs/vision-drivers ]; then
+  /build/src/scripts/config --file /build/out/.config --disable VIDEO_INTEL_IPU7
+fi
 make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 olddefconfig > /dev/null
 
 # 3. the kernel and the modules
@@ -96,10 +102,18 @@ make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 -j$J
 rm -rf /build/modroot_all
 make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 \\
   modules_install INSTALL_MOD_PATH=/build/modroot_all INSTALL_MOD_STRIP=1 > /dev/null
+if [ -d /build/inputs/ipu7-drivers ] && [ -d /build/inputs/vision-drivers ]; then
+  sh /host/kernel/ipu7/build_ipu7_oot.sh /build/modroot_all $C/bin $JOBS
+fi
 sh /host/kernel/make_stage0_initramfs.sh /build/modroot_all /build/out/gbos_stage0.cpio
 /build/src/scripts/config --file /build/out/.config --set-str INITRAMFS_SOURCE /build/out/gbos_stage0.cpio
 make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 olddefconfig > /dev/null
 make -C /build/src O=/build/out ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 -j$JOBS bzImage
+# Build out-of-tree v4l2loopback.ko against the freshly built kernel so camera bridges match vermagic/CRCs
+rm -rf /tmp/v4l2lb && cp -a /host/kernel/v4l2loopback /tmp/v4l2lb
+make -C /build/out M=/tmp/v4l2lb ARCH=x86_64 LLVM=$C/bin/ CC=$C/bin/clang-22 modules
+$C/bin/llvm-strip --strip-debug /tmp/v4l2lb/v4l2loopback.ko
+cp /tmp/v4l2lb/v4l2loopback.ko /build/out/v4l2loopback.ko
 echo "BUILD OK"
 EOF
 
@@ -119,13 +133,23 @@ rel=\$(cat /build/out/include/config/kernel.release)
 [ -f /host/usb/modules/lib/modules/\$rel/modules.dep ] || { echo "module tree is not usb/modules/lib/modules/\$rel" >&2; exit 1; }
 # Include the kernel and actual module tree so added or changed modules trigger deployment.
 sh /host/kernel/module_build_id.sh /host/usb/out/BOOTX64.EFI /host/usb/modules/lib/modules/\$rel > /host/usb/modules/lib/modules/\$rel/gbos-build-id
-# the files were written by root in the container: give them back to the user
-chown -R $(id -u):$(id -g) /host/usb/modules /host/usb/kmod /host/usb/out/BOOTX64.EFI
 for m in btusb btintel btrtl; do
   f=\$(find /build/out/drivers/bluetooth -name "\$m.ko" | head -1)
   [ -n "\$f" ] && cp "\$f" /host/usb/kmod/\$m.ko
 done
+[ -f /build/out/v4l2loopback.ko ] && cp /build/out/v4l2loopback.ko /host/usb/kmod/v4l2loopback.ko
+# What an external module needs to match this kernel (issue 194): publish it next to the module tarball.
+meta=/host/build/kernel-meta
+rm -rf \$meta && mkdir -p \$meta
+cp /build/out/Module.symvers /build/out/.config /build/out/include/config/kernel.release \$meta/
+{ echo "gbos-x86 commit: $(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+  grep '^KSRC_COMMIT=' /host/kernel/fetch_kernel_sources.sh
+  $C/bin/clang-22 --version | head -1
+  sha256sum /host/usb/out/BOOTX64.EFI /build/out/Module.symvers | sed 's| /.*/| |'; } > \$meta/build-info.txt
+# the files were written by root in the container: give them back to the user
+chown -R $(id -u):$(id -g) /host/usb/modules /host/usb/kmod /host/usb/out/BOOTX64.EFI /host/build/kernel-meta
 EOF
+echo "for module builders: build/kernel-meta/ (Module.symvers, .config, build-info.txt): attach it to the modules release"
 echo "kernel: usb/out/BOOTX64.EFI ($(wc -c < "$ROOT/usb/out/BOOTX64.EFI" | tr -d " ") bytes)"
 echo "modules: $(find "$ROOT/usb/modules" -name '*.ko' | wc -l) in usb/modules/"
 echo
