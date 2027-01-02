@@ -152,8 +152,8 @@ This Mac has only real sleep (ACPI S3), no "modern standby". Three things were w
 - Twice in 57 sleeps the laptop crashed or reset itself with the lid closed. Before S3 the last devices need 1.7 seconds to switch off.
   Android's clock tick at the full minute came in that time and cancelled the sleep. That cost the Thunderbolt USB controller, once also
   the Wi-Fi card, and the laptop did not survive the next sleep. With patch 9105 a timer, the lid or the power button no longer cancels a
-  sleep that late; 9103 and 9104 save the Wi-Fi card and its driver if something else does. Since then: 78 of 78 sleeps, with the clock
-  tick at the critical moment in ten.
+  sleep that late; 9103 and 9104 save the Wi-Fi card and its driver if something else does. Since then: 115 of 115 sleeps, with the clock
+  tick at the critical moment in eleven.
 
 So if the lid is opened again in just those 1.7 seconds, the Mac sleeps all the same. Any key wakes it.
 
