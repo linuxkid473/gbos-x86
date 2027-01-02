@@ -157,7 +157,7 @@ log "logging to USB: gbos/logs/boot-$N/kmsg.log"
 ( while /gbos/busybox sleep 5; do /gbos/busybox sync; done ) &
 
 # Config file on the stick (edit from any computer)
-SHELL_AT=none; LOAD_I915=auto; LOAD_WIFI=0; EXTRA_SLEEP=0; MODE=boot
+SHELL_AT=none; LOAD_I915=auto; LOAD_WIFI=0; EXTRA_SLEEP=0; MODE=boot; BOOT_SPLASH=0
 [ -f $G/gbos.cfg ] && . $G/gbos.cfg && log "loaded gbos.cfg: MODE=$MODE SHELL_AT=$SHELL_AT LOAD_I915=$LOAD_I915 LOAD_WIFI=$LOAD_WIFI"
 # The boot menu's choice wins over gbos.cfg's MODE (ask/live are menu-level settings).
 [ -n "$SELMODE" ] && MODE=$SELMODE
@@ -165,6 +165,10 @@ SHELL_AT=none; LOAD_I915=auto; LOAD_WIFI=0; EXTRA_SLEEP=0; MODE=boot
 [ "$FROM" = stick ] && [ -f $G/gbos.cfg ] && grep -q '^MODE=live' $G/gbos.cfg 2>/dev/null && sed -i 's/^MODE=live/MODE=ask/' $G/gbos.cfg 2>/dev/null || true
 case "$MODE" in install) ;; *) MODE=boot;; esac
 [ $FROM = nvme ] && MODE=boot
+# Opt-in silent boot splash (gbos.cfg: BOOT_SPLASH=1); guard avoids opening the menu on older gbos-menu builds.
+if [ "${BOOT_SPLASH:-0}" = 1 ] && [ "$MODE" = boot ] && [ ! -f "$G/splash.ppm" ] && [ -x /bin/gbos-menu ] && grep -qF -- '--splash' /bin/gbos-menu 2>/dev/null; then
+  /bin/gbos-menu --splash 2>/dev/null || true
+fi
 # System updates (docs/system-update.md): early_patch.sh, sourced by gbos.cfg above, normally did this already (GBOS_SYSUPDATE_RAN).
 # Fallback for a gbos.cfg without that line: the same function from early_patch.sh, before hwdetect and super.img.
 if [ $FROM = nvme ] && [ -z "$GBOS_SYSUPDATE_RAN" ] && [ -f $G/early_patch.sh ] && sh -n $G/early_patch.sh 2>/dev/null; then

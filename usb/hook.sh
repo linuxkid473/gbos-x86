@@ -37,6 +37,26 @@ else
   log "hook: fat: gbos/stick_fat.sh missing: no FAT check, no read-only remount at shutdown"
 fi
 
+# Optional silent boot splash (gbos.cfg: BOOT_SPLASH=1, issue #167). Prefers a user-supplied
+# gbos/splash.ppm via busybox fbsplash, else gbos-menu --splash (centered "Googlebook OS" on black).
+# The grep guard prevents an older prebuilt gbos-menu from interpreting --splash as menu arguments.
+gbos_draw_splash() {
+  [ "${BOOT_SPLASH:-0}" = 1 ] || return 0
+  if [ -f "$G/splash.ppm" ]; then
+    for _fb in /dev/fb0 /dev/graphics/fb0; do
+      if [ -c "$_fb" ] && [ -x /bin/busybox ]; then
+        /bin/busybox fbsplash -s "$G/splash.ppm" -c -d "$_fb" 2>/dev/null \
+          && { log "hook: rendered splash.ppm via fbsplash to $_fb"; return 0; }
+      fi
+    done
+  fi
+  if [ -x /bin/gbos-menu ] && grep -qF -- '--splash' /bin/gbos-menu 2>/dev/null; then
+    /bin/gbos-menu --splash 2>/dev/null && { log "hook: rendered boot splash via gbos-menu"; return 0; }
+  fi
+  return 0
+}
+gbos_draw_splash
+
 # Library patches. patched/MANIFEST (written by tools/port_build.py) has one line per patch: kind, the path in the Android root
 # (/new/...), the sha256 of the exact original the patch was made from, and the patched file (relative to gbos/). A patch is
 # bound only over a file with that hash, so a new Google build never gets a stale patch: the line says "NOT patched" and shows
@@ -100,6 +120,8 @@ if [ "$HWDETECT" != 0 ] && [ -f $G/hwdetect.sh ] && [ -d $G/modules/lib/modules 
   . $G/hwdetect.sh
   gbos_hwdetect 15
   gbos_volkeys_load
+  # Redraw splash after GPU modesetting replaces the firmware framebuffer
+  gbos_draw_splash
   # zram (Android's mmd_setup aborts without it, see "zram setup failed" in crash.txt) must be loadable: when it is not in the
   # initramfs the early modprobe above fails, and the module tree from the stick is mounted only now.
   grep -q '^zram ' /proc/modules || { modprobe zram && log "hook: zram loaded (after hwdetect)" || log "hook: modprobe zram FAILED (after hwdetect)"; }
