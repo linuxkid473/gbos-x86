@@ -474,6 +474,7 @@ while true; do
               active_profile="balance_performance"
             fi
             echo "$active_profile" > "$PROFILE_FILE" 2>/dev/null
+            sync_app_desired_files "$active_profile"
           fi
         fi
         _want_epp="${EXPECTED_P_EPP:-$active_profile}"

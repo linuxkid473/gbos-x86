@@ -24,8 +24,6 @@ led_chm=0
 while true; do
     if [ -e "$LED" ]; then
         if [ "$led_chm" = "0" ]; then
-            # system_server (KbdBacklightController) overwrites the LED on every user touch.
-            # Allow only root + SurfaceApp to write it.
             app_uid=$(stat -c %u /data/user/10/com.surface.app 2>/dev/null || stat -c %u /data/user/0/com.surface.app 2>/dev/null)
             if [ -n "$app_uid" ]; then
                 # system_server (KbdBacklightController) overwrites the LED on every user touch.

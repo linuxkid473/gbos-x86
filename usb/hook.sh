@@ -2347,7 +2347,7 @@ service gbos_appcast_log /system/bin/logcat -b all -v threadtime -r 1024 -n 20 -
     group root log
     seclabel u:r:shell:s0
 
-# The laptop is usually powered off by hand, so flush the logs to the stick every 5 s.
+# The laptop is usually powered off by hand, so flush the logs to the stick every 60 s.
 # GBOS_RUN_SH is empty unless RUN_SH_BACKCHANNEL=1 (see above). hook.sh expands it here, so init never sees a property reference.
 service gbos_sync /system/bin/sh -c "while true; do sleep 60; ${GBOS_RUN_SH}sync; done"
     user root
