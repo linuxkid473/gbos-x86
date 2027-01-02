@@ -445,8 +445,9 @@ YouTube's check of the browser fails and it stops sending the video.
 2. Turn off the automatic time zone and choose your own, even if the clock is right: in winter, London looks the same there as plain GMT.
 3. Close Chrome completely and open it again.
 
-Choose the place you live in, not "GMT" or "UTC". London worked in a test even in winter, when it is on UTC+0. Reykjavik, which is on
-UTC+0 all year, was refused like GMT. If you live in such a place, choose London. The clock is then an hour ahead in summer.
+Choose the place you live in, not "GMT" or "UTC". In a test with Chrome on a Mac, London worked even in winter, when it is on UTC+0.
+Reykjavik, which is on UTC+0 all year, was refused like GMT. If you live in such a place, choose the United Kingdom (Android lists time
+zones by country). The clock is then an hour ahead in summer.
 
 A laptop has no SIM card to learn its zone from, so gbOS86 starts on GMT. Google's setup wizard has a step that sets the zone (not yet
 checked on gbOS86). It runs at the first start of an installed system and at every live start, but not at all with `SKIP_SETUP=1`, the
