@@ -22,6 +22,7 @@ jobs:
           df -h /
       - run: docker build -q -t gbos-kbuild kernel/docker
       - run: sh kernel/fetch_kernel_sources.sh
+      - run: tools/fetch_busybox.sh   # for the stage0 initramfs
       - run: sh kernel/build_kernel.sh
       - name: CPU emulator test
         run: |
