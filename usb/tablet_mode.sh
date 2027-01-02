@@ -64,7 +64,7 @@ tm_switch_devices() {
 tm_tablet_device() { tm_switch_devices | awk '$2 ~ /tablet/ { print $1; exit }'; }
 
 # A tablet or detachable by DMI (chassis type 30 Tablet, 32 Detachable). Convertibles (31) fold their keyboard away and report a switch.
-tm_is_slate() { case "$(cat "$TM_SYS/class/dmi/id/chassis_type" 2>/dev/null)" in 30|32) return 0 ;; esac; [ "$(cat "$TM_SYS/class/dmi/id/product_name" 2>/dev/null)" = "Surface Pro 8" ] && return 0; return 1; }
+tm_is_slate() { case "$(cat "$TM_SYS/class/dmi/id/chassis_type" 2>/dev/null)" in 30|32) return 0 ;; esac; case "$(cat "$TM_SYS/class/dmi/id/product_name" 2>/dev/null)" in "Surface Pro 8"|"Surface Pro 9") return 0 ;; esac; return 1; }
 
 # Tablet state of a slate without SW_TABLET_MODE (Panasonic FZ-G2): 1 when no keyboard is attached, 0 when one is. A keyboard is an
 # input device with autorepeat (EV_REP, bit 20 of "B: EV=") that is not on the i8042 port (Phys isa0060/...): the EC's "AT Translated

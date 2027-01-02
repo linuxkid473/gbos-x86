@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Project Dessert x86 display device config for Microsoft Surface Pro 9 (Intel, panel LGD0719 / LP129WT2-SPA6).
+     Derived directly from Windows 11 Surface Pro 9 registry:
+       AutobrightnessLuxToNitsCurve = 0.1:12,2:25,5:35,10:50,20:70,40:100,100:150,400:170,700:200,2000:400,3000:500,4500:700
+     Normalised against the panel's 500 nit SDR peak (clamped to 1.0 at >=3000 lux). -->
+<displayConfiguration>
+    <autoBrightness enabled="true">
+        <brighteningLightDebounceMillis>4000</brighteningLightDebounceMillis>
+        <darkeningLightDebounceMillis>8000</darkeningLightDebounceMillis>
+        <brighteningLightDebounceIdleMillis>4000</brighteningLightDebounceIdleMillis>
+        <darkeningLightDebounceIdleMillis>8000</darkeningLightDebounceIdleMillis>
+        <luxToBrightnessMapping>
+            <mode>default</mode>
+            <setting>normal</setting>
+            <map>
+                <point><first>0</first><second>0.024</second></point>
+                <point><first>2</first><second>0.05</second></point>
+                <point><first>5</first><second>0.07</second></point>
+                <point><first>10</first><second>0.10</second></point>
+                <point><first>20</first><second>0.14</second></point>
+                <point><first>40</first><second>0.20</second></point>
+                <point><first>100</first><second>0.30</second></point>
+                <point><first>400</first><second>0.34</second></point>
+                <point><first>700</first><second>0.40</second></point>
+                <point><first>2000</first><second>0.80</second></point>
+                <point><first>3000</first><second>1.0</second></point>
+            </map>
+        </luxToBrightnessMapping>
+    </autoBrightness>
+    <lightSensor>
+        <type>android.sensor.light</type>
+        <name>als</name>
+    </lightSensor>
+    <idleScreenRefreshRateTimeout>
+        <luxThresholds>
+            <point>
+                <lux>0</lux>
+                <timeout>1000</timeout>
+            </point>
+        </luxThresholds>
+    </idleScreenRefreshRateTimeout>
+</displayConfiguration>
