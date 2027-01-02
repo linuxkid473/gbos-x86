@@ -162,7 +162,6 @@ block "$U/optimize.sh" "power save" "end power save"
 mkpm() {
   rm -rf "$T/sys" "$KMSG"
   mkdir -p "$T/sys/module/pcie_aspm/parameters" \
-           "$T/sys/module/snd_hda_intel/parameters" \
            "$T/sys/bus/pci/devices/0000:00:02.0/power" \
            "$T/sys/bus/pci/devices/0000:00:15.2/power" \
            "$T/sys/bus/pci/devices/0000:00:15.2/i2c_designware.1/power" \
@@ -170,8 +169,6 @@ mkpm() {
            "$T/sys/bus/pci/drivers/xe" "$T/sys/bus/pci/drivers/intel-lpss" "$T/sys/bus/pci/drivers/ath11k_pci" \
            "$T/sys/bus/usb/devices/3-2/power"
   echo default > "$T/sys/module/pcie_aspm/parameters/policy"
-  echo 0 > "$T/sys/module/snd_hda_intel/parameters/power_save"
-  echo N > "$T/sys/module/snd_hda_intel/parameters/power_save_controller"
   echo on > "$T/sys/bus/pci/devices/0000:00:02.0/power/control"
   echo on > "$T/sys/bus/pci/devices/0000:00:15.2/power/control"
   echo 1000 > "$T/sys/bus/pci/devices/0000:00:15.2/i2c_designware.1/power/autosuspend_delay_ms"
@@ -192,10 +189,8 @@ mkpm; POWER_SAVE_FORCE=1 gbos_power_save
   && [ "$(cat "$T/sys/bus/pci/devices/0000:00:15.2/i2c_designware.1/power/autosuspend_delay_ms")" = 15000 ] \
   && [ "$(cat "$T/sys/bus/pci/devices/0000:01:00.0/power/control")" = on ] \
   && [ "$(cat "$T/sys/bus/usb/devices/3-2/power/control")" = auto ] \
-  && [ "$(cat "$T/sys/module/snd_hda_intel/parameters/power_save")" = 1 ] \
-  && [ "$(cat "$T/sys/module/snd_hda_intel/parameters/power_save_controller")" = Y ] \
-  && grep -q '^gbos-power-save: aspm=powersupersave pci_auto=2 usb_auto=1 lpss_delay_15s=1 hda_ps=1 skipped=1$' "$KMSG" \
-  && ok "power_save=1: powersupersave, PCI/USB auto, intel-lpss i2c_designware delay=15000ms, hda_ps=1, ath11k_pci skipped" || bad "power_save=1: $(cat "$KMSG" 2>/dev/null)"
+  && grep -q '^gbos-power-save: aspm=powersupersave pci_auto=2 usb_auto=1 lpss_delay_15s=1 skipped=1$' "$KMSG" \
+  && ok "power_save=1: powersupersave, PCI/USB auto, intel-lpss i2c_designware delay=15000ms, ath11k_pci skipped" || bad "power_save=1: $(cat "$KMSG" 2>/dev/null)"
 grep -q 'echo "ro.gbos.power_save=1"' "$U/hook.sh" && grep -q 'getprop ro.gbos.power_save' "$U/optimize.sh" \
   && ok "ro.gbos.power_save: written by hook.sh, read by optimize.sh" || bad "ro.gbos.power_save wiring"
 

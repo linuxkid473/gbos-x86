@@ -136,14 +136,7 @@ gbos_power_save() {
         [ -w "$_d/power/control" ] || continue
         echo auto > "$_d/power/control" 2>/dev/null && _usb=$((_usb + 1))
     done
-    _hda=unchanged
-    _hp="$_sys/module/snd_hda_intel/parameters/power_save"
-    if [ -w "$_hp" ] && [ "$(cat "$_hp" 2>/dev/null)" = 0 ]; then
-        echo 1 > "$_hp" 2>/dev/null && _hda=1
-    fi
-    _hc="$_sys/module/snd_hda_intel/parameters/power_save_controller"
-    [ -w "$_hc" ] && echo Y > "$_hc" 2>/dev/null
-    echo "gbos-power-save: aspm=$_aspm pci_auto=$_pci usb_auto=$_usb lpss_delay_15s=$_lpss hda_ps=$_hda skipped=$_skip" > "${KMSG:-/dev/kmsg}" 2>/dev/null
+    echo "gbos-power-save: aspm=$_aspm pci_auto=$_pci usb_auto=$_usb lpss_delay_15s=$_lpss skipped=$_skip" > "${KMSG:-/dev/kmsg}" 2>/dev/null
 }
 # --- end power save ---
 # --- hybrid eas (tested by tools/test_power.sh) ---
