@@ -156,3 +156,6 @@ python3 $P/surface_battery_android.py drivers/power/supply/surface_battery.c
 apply_once $P/05-ipu-bridge-smo55f0.patch
 apply_once $P/06-int3472-dovdd-smo55f0.patch
 apply_once $P/07-vd55g0-ir-camera.patch
+
+# Surface Pro 9 lid GPE (0x52, from linux-surface patches/6.18/0012-surface-gpe.patch, DMI_MATCH for leading-space sys_vendor)
+apply_once $P/08-surface-gpe-sp9.patch
