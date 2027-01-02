@@ -352,6 +352,41 @@ gbos_enable_latitude7320_brightness() {
 }
 gbos_enable_latitude7320_brightness
 
+# Surface Pro 9 built-in display config (panel LGD0719 / LP129WT2-SPA6 lux-to-brightness curve).
+# Keeps Google's own display_port_0.xml if present; uses a tmpfs overlay when /vendor is read-only.
+gbos_enable_surfacepro9_displayconfig() {
+  grep -qx 'Surface Pro 9' /sys/class/dmi/id/product_name 2>/dev/null || return 0
+  _sp9_src=$G/display/surfacepro9_display_port_0.xml
+  _sp9_dir=${NEWROOT:-/new}/vendor/etc/displayconfig
+  _sp9_dst=$_sp9_dir/display_port_0.xml
+  [ -s "$_sp9_src" ] && [ -d "$_sp9_dir" ] || return 0
+  if [ -e "$_sp9_dst" ] && ! cmp -s "$_sp9_src" "$_sp9_dst"; then
+    log "hook: Surface Pro 9 displayconfig: existing display_port_0.xml kept"
+    return 0
+  fi
+  if cmp -s "$_sp9_src" "$_sp9_dst"; then
+    return 0
+  fi
+  if cp "$_sp9_src" "$_sp9_dst.part" 2>/dev/null && chmod 0644 "$_sp9_dst.part" 2>/dev/null &&
+     mv -f "$_sp9_dst.part" "$_sp9_dst" 2>/dev/null; then
+    log "hook: Surface Pro 9 displayconfig: display_port_0.xml installed"
+    return 0
+  fi
+  rm -f "$_sp9_dst.part" 2>/dev/null
+  _sp9_tmp=/tmp/gbos-sp9-displayconfig
+  if { rm -rf "$_sp9_tmp" && mkdir -p "$_sp9_tmp" && cp -a "$_sp9_dir/." "$_sp9_tmp/" &&
+       cp -f "$_sp9_src" "$_sp9_tmp/display_port_0.xml" && chmod 0644 "$_sp9_tmp/display_port_0.xml" &&
+       mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$_sp9_dir" &&
+       cp -a "$_sp9_tmp/." "$_sp9_dir/"; }; then
+    log "hook: Surface Pro 9 displayconfig: display_port_0.xml installed via tmpfs"
+    return 0
+  fi
+  umount "$_sp9_dir" 2>/dev/null || true
+  log "hook: Surface Pro 9 displayconfig: failed to stage display_port_0.xml"
+  return 0
+}
+gbos_enable_surfacepro9_displayconfig
+
 # Settings > System > Software update > "gbOS86 updates": a static overlay of Google's Settings (usb/display/
 # gbos-updater-settings.apk, tools/build_settings_updater_overlay.sh) turns on the "additional system update" entry Settings
 # keeps for device makers and points it at the gbOS86 Updater. Only with the updater installed; SETTINGS_UPDATER=0 skips it.
@@ -2126,6 +2161,11 @@ gbos_has_ipu7() {
   if grep -qi 'Surface' /sys/class/dmi/id/product_name 2>/dev/null; then
     SURFACESTART="start gbos_camera
     start gbos_sleep_guard"
+    if grep -qx 'Surface Pro 9' /sys/class/dmi/id/product_name 2>/dev/null &&
+       [ -f "$G/surface/sp9-defaults.sh" ]; then
+      SURFACESTART="$SURFACESTART
+    start gbos_sp9_defaults"
+    fi
   elif grep -qx 'Latitude 7320 Detachable' /sys/class/dmi/id/product_name 2>/dev/null &&
        [ "${CAMERA_BRIDGE:-0}" = 1 ]; then
     SURFACESTART="start gbos_camera"
@@ -2627,6 +2667,14 @@ service gbos_sleep_guard /system/bin/sh /postinstall/gbos/surface/sleep-guard.sh
     user root
     group root
     seclabel u:r:shell:s0
+    disabled
+
+# Surface Pro 9 per-boot display/ARR and first-boot defaults
+service gbos_sp9_defaults /system/bin/sh /postinstall/gbos/surface/sp9-defaults.sh
+    user root
+    group root
+    seclabel u:r:shell:s0
+    oneshot
     disabled
 
 # ACCESSIBILITY=talkback in gbos.cfg: switch Google's TalkBack screen reader on (users 0 and 10, as gbos_skip_setup) so a blind user gets speech
