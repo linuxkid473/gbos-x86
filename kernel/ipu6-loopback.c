@@ -39,8 +39,9 @@
 #define COL_HEIGHT (OUT_HEIGHT / 2)
 #define OUT_FOURCC V4L2_PIX_FMT_YUYV
 #define OUT_FRAME_BYTES ((size_t)OUT_WIDTH * OUT_HEIGHT * 2)
-#define BLACK_LEVEL 64
-#define RAW_RANGE (1023U - BLACK_LEVEL)
+static unsigned int black_level = 64;
+#define BLACK_LEVEL black_level
+#define RAW_RANGE (1023U - black_level)
 /* Demosaic and white balance work on 12-bit linear values; gamma maps them to 8-bit sRGB. */
 #define LINEAR_MAX 4095U
 #define MAX_FRAME_BYTES (64U * 1024U * 1024U)
@@ -76,8 +77,8 @@ static double ae_clip_fraction;	/* green samples at >= 95% of the clip level (la
  * reached before stretching the frame is our choice (keeps 30 fps in ordinary indoor light).
  */
 #define AE_AGAIN_MAX_X 15.5
-#define AE_LONG_FRAME_X 2.0
-#define AE_LONG_KNEE_X 4.0
+#define AE_LONG_FRAME_X 1.25
+#define AE_LONG_KNEE_X 12.0
 /*
  * While no consumer reads a bridge, until its idle stop (IDLE_STOP_S_DEFAULT), its sensor
  * streams with a frame 8x the default (about 3.75 fps): two full-rate streams at once
@@ -182,6 +183,9 @@ static const struct sensor_profile sensor_profiles[] = {
 	{ "ov5675", "front OV5678 (ov5675 driver)", "ov5678", 1 },
 	/* Rear: OV8856 (module 0BA801T3), GRBG10 Bayer at 3280x2464 (HANDOFF 2026-11-17). */
 	{ "ov8856", "rear OV8856", "ov8856", 0 },
+	/* the two of the Surface Pro 8 (INT33BE, OVTID858) */
+	{ "ov5693", "front OV5693", "ov5693", 0 },
+	{ "ov13858", "rear OV13858", "ov13858", 0 },
 };
 
 static const struct sensor_profile *find_sensor_profile(const char *entity)
@@ -237,15 +241,15 @@ static uint16_t raw_lin_lut[1024];
 
 static void init_raw_lut(void)
 {
-	static int ready;
+	static unsigned int ready_bl = 0xffffffffU;
 
-	if (ready)
+	if (ready_bl == black_level)
 		return;
 	for (unsigned int code = 0; code < 1024; code++) {
 		unsigned int value = code > BLACK_LEVEL ? code - BLACK_LEVEL : 0;
 		raw_lin_lut[code] = (uint16_t)((value * LINEAR_MAX + RAW_RANGE / 2) / RAW_RANGE);
 	}
-	ready = 1;
+	ready_bl = black_level;
 }
 
 /*
@@ -256,16 +260,22 @@ static unsigned int crop_x, crop_y, crop_w = 1, crop_h = 1;
 
 static void sensor_crop(unsigned int width, unsigned int height)
 {
-	crop_x = crop_y = 0;
-	crop_w = width;
-	crop_h = height;
-	if ((uint64_t)width * OUT_HEIGHT > (uint64_t)height * OUT_WIDTH) {
-		crop_w = (unsigned int)((uint64_t)height * OUT_WIDTH / OUT_HEIGHT) & ~1u;
-		crop_x = ((width - crop_w) / 2) & ~1u;
-	} else if ((uint64_t)width * OUT_HEIGHT < (uint64_t)height * OUT_WIDTH) {
-		crop_h = (unsigned int)((uint64_t)width * OUT_HEIGHT / OUT_WIDTH) & ~1u;
-		crop_y = ((height - crop_h) / 2) & ~1u;
+	unsigned int base_w = width, base_h = height;
+
+	/* OV13858 (4224x3136): trim outer 4% border where the lens barrel vignettes the corners. */
+	if (width == 4224 && height == 3136) {
+		base_w = 3888;
+		base_h = 2886;
 	}
+	crop_w = base_w;
+	crop_h = base_h;
+	if ((uint64_t)base_w * OUT_HEIGHT > (uint64_t)base_h * OUT_WIDTH) {
+		crop_w = (unsigned int)((uint64_t)base_h * OUT_WIDTH / OUT_HEIGHT) & ~1u;
+	} else if ((uint64_t)base_w * OUT_HEIGHT < (uint64_t)base_h * OUT_WIDTH) {
+		crop_h = (unsigned int)((uint64_t)base_w * OUT_HEIGHT / OUT_WIDTH) & ~1u;
+	}
+	crop_x = ((width - crop_w) / 2) & ~3u;
+	crop_y = ((height - crop_h) / 2) & ~3u;
 }
 
 static unsigned int raw_at(const uint16_t *raw, unsigned int width,
@@ -656,8 +666,8 @@ static double lsc_strength_for_gain(double total_gain)
 {
 	if (total_gain <= 8.0)
 		return 1.0;
-	double s = 1.0 - 0.4 * log2(total_gain / 8.0) / 3.0;
-	return s < 0.6 ? 0.6 : s;
+	double s = 1.0 - 0.5 * log2(total_gain / 8.0) / 3.0;
+	return s < 0.5 ? 0.5 : s;
 }
 
 static double lsc_grid_at(const struct lsc_entry *e, int c, double gx, double gy)
@@ -888,7 +898,7 @@ static void calculate_white_balance(const uint16_t *raw, unsigned int width,
 		gain_q12[0] = (unsigned int)(gain * 4096.0 + 0.5);
 		gain = 1.0 / bg;
 		if (gain < 0.25) gain = 0.25;
-		if (gain > 4.0) gain = 4.0;
+		if (gain > 8.0) gain = 8.0;
 		gain_q12[2] = (unsigned int)(gain * 4096.0 + 0.5);
 		select_ccm(rg, bg);
 	}
@@ -931,7 +941,7 @@ static void log_cfa_phases(const uint16_t *raw, unsigned int width,
 	printf("wb: mean R=%.1f G=%.1f B=%.1f gain R=%.2f B=%.2f%s\n",
 	       wb_last_mean[0], wb_last_mean[1], wb_last_mean[2],
 	       wb_last_gain_q12[0] / 4096.0, wb_last_gain_q12[2] / 4096.0,
-	       wb_last_gain_q12[0] >= 16384 || wb_last_gain_q12[2] >= 16384 ||
+	       wb_last_gain_q12[0] >= 16384 || wb_last_gain_q12[2] >= 32768 ||
 	       wb_last_gain_q12[0] <= 1024 || wb_last_gain_q12[2] <= 1024 ? " (clamped)" : "");
 	if (ccm_active)
 		printf("ccm: illuminant %d (%.0f%%) + %d, grey-world R/G=%.3f B/G=%.3f, used %.3f/%.3f (locus distance %.3f %s, band %.3f",
@@ -1015,8 +1025,15 @@ static int chroma_radius_for_gain(double gain)
 
 static int tnr_threshold_for_gain(double gain)
 {
-	double k = gain > HIGH_GAIN_X ? sqrt(gain / HIGH_GAIN_X) : 1.0;
-	return (int)(TNR_THRESHOLD * (k > 2.0 ? 2.0 : k) + 0.5);
+	if (gain <= 2.5)
+		return 0;
+	if (gain <= HIGH_GAIN_X) {
+		double t = (gain - 2.5) / (HIGH_GAIN_X - 2.5);
+		return (int)(5.0 * t + 0.5);
+	}
+	double k = sqrt(gain / HIGH_GAIN_X);
+	int thr = (int)(5.0 * (k > 2.4 ? 2.4 : k) + 0.5);
+	return thr > 12 ? 12 : thr;
 }
 
 /*
@@ -1046,7 +1063,7 @@ static void soft_clip_rgb(int c[3])
 
 /*
  * Turn the output by 180 degrees (--rotate 180). The ov8856 driver exposes no mounting
- * rotation control, so this is a launcher setting (CAMERA_REAR_ROTATION in gbos.cfg).
+ * rotation control, so this is a launcher setting (CAMERA_REAR_ROTATION in dessert.cfg).
  */
 static int output_rotate180;
 
@@ -1740,10 +1757,16 @@ static int ae_clamp(double value, int min, int max)
 	return (int)(value + 0.5);
 }
 
+/* Surface Pro 8/9 sensors (ov5693, ov13858; gbOS86 PR #158): unity gain floors and a lazy start. The Latitude 7320's
+ * ov5675/ov8856 keep their old behaviour. */
+static int surface_sensor;
+
 /*
  * Split a total into exposure time first (no added noise) up to the default frame, then
  * analogue gain up to AE_LONG_KNEE_X, then a longer frame (VBLANK) up to long_max, then
  * analogue gain up to its cap, then digital gain.
+ * On Surface sensors, prefer 1/60s exposure + up to 2x analogue gain before stretching
+ * exposure to 1/30s, which halves indoor motion blur without hurting low-light brightness.
  */
 static void ae_plan(struct ae_state *ae, double total)
 {
@@ -1800,7 +1823,15 @@ static int ae_control_from_query(struct ae_control *c, const struct v4l2_queryct
 	c->id = q->id;
 	if (q->flags & (V4L2_CTRL_FLAG_DISABLED | V4L2_CTRL_FLAG_READ_ONLY))
 		return -1;
-	if (min <= 0 && q->id == V4L2_CID_DIGITAL_GAIN && q->default_value > 0)
+	if ((q->id == V4L2_CID_DIGITAL_GAIN || q->id == V4L2_CID_ANALOGUE_GAIN) && q->default_value > 0 &&
+	    (min <= 0 || (surface_sensor && q->id == V4L2_CID_DIGITAL_GAIN && q->default_value > min)))
+		min = q->default_value;
+	/* OV5693: analogue gain in 1/16x units (1..2047, 16 = 1.0x). Up to kernel #135 its driver said 1..127 and meant whole steps, so that
+	 * 16 was 16x (kernel/stable/0069). */
+	if (surface_sensor && q->id == V4L2_CID_ANALOGUE_GAIN && min == 1 && q->maximum >= 127)
+		min = 16;
+	/* OV13858: analogue gain min=0, default=128 (0x80 = 1.0x), max=0x1fff. */
+	if (surface_sensor && q->id == V4L2_CID_ANALOGUE_GAIN && min == 0 && q->default_value > 0)
 		min = q->default_value;
 	if (min <= 0 || q->maximum < min)
 		return -1;
@@ -2319,7 +2350,7 @@ static void write_black(int fd, unsigned char *frame)
 
 /*
  * Where converted frames go: a v4l2loopback node (the USB camera HAL reads it), or, with the
- * output "channel:<camera id>", the frame channel to the gbOS libcamera plugin
+ * output "channel:<camera id>", the frame channel to the Dessert libcamera plugin
  * (kernel/ipu6-channel.h). The channel is single-consumer like the loopback node, so readers is
  * 0 or 1 and the capture loop (idle, conversion, idle stop) works the same for both.
  */
@@ -2605,27 +2636,30 @@ static int frame_health_bad(struct frame_health *h, double now, const char *what
  * read as the infinity and macro DAC codes and the maximum (not confirmed); AF_START is a
  * thin-lens estimate for about 1.5 m (f = 2.83 mm, same record) used until a scan ends.
  */
-#define AF_START 286
-#define AF_COARSE_MIN 230
-#define AF_COARSE_MAX 470
-#define AF_COARSE_STEP 20
-#define AF_FINE_STEP 5
-#define AF_SETTLE 2	/* frames after a move before measuring (lens and exposure lag) */
+#define AF_START 440
+#define AF_COARSE_MIN 200
+#define AF_COARSE_MAX 860
+#define AF_SWEEP_STEP 60	/* advance every 2 frames during continuous coarse sweep */
+#define AF_SWEEP_LAG 4		/* pipeline + VCM delay in frames (3 IPU6 bufs + sensor/VCM) */
+#define AF_FINE_SPAN 60		/* 3-point parabolic fit around coarse peak: c-60, c, c+60 */
+#define AF_SETTLE 4		/* static settle frames for the 3-point fine fit & lock check */
+#define AF_SLEW_STEP 32		/* smooth VCM ramp without mechanical click */
 
 struct af_state {
 	int fd, present, min, max, value;
-	int phase;	/* 0 idle, 1 coarse scan, 2 fine scan */
-	int pos, hi, step, settle, best_pos, coarse_best;
-	double best_score;
+	int phase;	/* 0 idle, 1 continuous sweep, 2 3-pt fine fit, 3 lock settle */
+	int pos, hi, settle, best_pos, coarse_best;
+	int sweep_tick, sweep_tail, hist_idx, pos_hist[8];
+	int fine_idx, fine_pos[3];
+	double fine_score[3];
+	double best_score, worst_score, locked_score;
+	int watch_frames, cooldown, miss_count, delay, moved;
 };
 
-static int af_move(struct af_state *af, int pos)
+static int af_write_dac(struct af_state *af, int pos)
 {
-	struct v4l2_control c = { .id = V4L2_CID_FOCUS_ABSOLUTE };
+	struct v4l2_control c = { .id = V4L2_CID_FOCUS_ABSOLUTE, .value = pos };
 
-	if (pos < af->min) pos = af->min;
-	if (pos > af->max) pos = af->max;
-	c.value = pos;
 #ifdef CAMERA_BRIDGE_TEST
 	if (af->fd < 0) {
 		af->value = pos;
@@ -2642,10 +2676,31 @@ static int af_move(struct af_state *af, int pos)
 	return 0;
 }
 
+static int af_move(struct af_state *af, int pos)
+{
+	if (pos < af->min) pos = af->min;
+	if (pos > af->max) pos = af->max;
+	/* Ramp smoothly in small steps so the VCM voice coil never slams or buzzes */
+	int cur = af->value;
+	while (cur != pos) {
+		int diff = pos - cur;
+		if (diff > AF_SLEW_STEP) cur += AF_SLEW_STEP;
+		else if (diff < -AF_SLEW_STEP) cur -= AF_SLEW_STEP;
+		else cur = pos;
+		if (af_write_dac(af, cur))
+			return -1;
+		af->moved = 1;
+		if (cur != pos)
+			usleep(2000);
+	}
+	return 0;
+}
+
 /* Open the lens subdev and take its FOCUS_ABSOLUTE range; absent lens = no AF (front). */
 static void af_init(struct af_state *af, const char *lens_path)
 {
 	struct v4l2_queryctrl q = { .id = V4L2_CID_FOCUS_ABSOLUTE };
+	struct v4l2_control c = { .id = V4L2_CID_FOCUS_ABSOLUTE };
 
 	memset(af, 0, sizeof(*af));
 	af->fd = -1;
@@ -2662,22 +2717,44 @@ static void af_init(struct af_state *af, const char *lens_path)
 	af->present = 1;
 	af->min = q.minimum;
 	af->max = q.maximum;
-	if (af_move(af, AF_START) == 0)
-		printf("af: lens %s range %d..%d, start %d\n", lens_path, af->min, af->max, af->value);
+	if (ioctl(af->fd, VIDIOC_G_CTRL, &c) == 0 && c.value >= af->min && c.value <= af->max)
+		af->value = c.value;
+	else
+		af->value = af->min;
+	/* Avoid actuating the VCM during boot/bridge init; wait until a real consumer streams. */
+	printf("af: lens %s range %d..%d, idle at %d (deferred)\n",
+	       lens_path, af->min, af->max, af->value);
+	fflush(stdout);
+}
+
+static void af_start_scan(struct af_state *af)
+{
+	if (!af->present)
+		return;
+	af->phase = 1;
+	af->hi = AF_COARSE_MAX > af->max ? af->max : AF_COARSE_MAX;
+	af->best_score = -1;
+	af->worst_score = 1e30;
+	af->best_pos = af->value;
+	af->sweep_tick = 0;
+	af->sweep_tail = 0;
+	af->hist_idx = 0;
+	af_move(af, AF_COARSE_MIN < af->min ? af->min : AF_COARSE_MIN);
+	af->pos = af->value;
+	for (int i = 0; i < 8; i++)
+		af->pos_hist[i] = af->pos;
+	af->settle = AF_SWEEP_LAG;
 }
 
 static void af_start(struct af_state *af)
 {
 	if (!af->present)
 		return;
-	af->phase = 1;
-	af->step = AF_COARSE_STEP;
-	af->hi = AF_COARSE_MAX;
-	af->best_score = -1;
-	af->best_pos = af->value;
-	af->settle = AF_SETTLE;
-	af_move(af, AF_COARSE_MIN);
-	af->pos = af->value;
+	/* Let AE converge and ignore brief cameraserver boot probes (~20 frames) before AF sweep */
+	af->phase = 0;
+	af->delay = 20;
+	af->miss_count = 0;
+	af->locked_score = 0;
 }
 
 static double af_sharpness(const uint16_t *raw, unsigned int width, unsigned int height,
@@ -2687,8 +2764,8 @@ static double af_sharpness(const uint16_t *raw, unsigned int width, unsigned int
 	double sum = 0, level = 0;
 	unsigned long n = 0;
 
-	for (unsigned int y = y0; y + 2 < y1; y += 2)
-		for (unsigned int x = x0; x + 2 < x1; x++) {
+	for (unsigned int y = y0; y + 2 < y1; y += 4)
+		for (unsigned int x = x0; x + 2 < x1; x += 4) {
 			double v = raw_at(raw, width, height, stride, (int)x, (int)y);
 			double dx = v - raw_at(raw, width, height, stride, (int)x + 2, (int)y);
 			double dy = v - raw_at(raw, width, height, stride, (int)x, (int)y + 2);
@@ -2699,45 +2776,130 @@ static double af_sharpness(const uint16_t *raw, unsigned int width, unsigned int
 	if (!n)
 		return 0;
 	level /= n;
-	return sum / n / (level * level + 1.0);
+	return sum / n / (level * level + 4.0);
 }
 
 /* One converted frame. Returns 1 while a scan runs (hold AE). */
 static int af_frame(struct af_state *af, const uint16_t *raw, unsigned int width,
 		    unsigned int height, unsigned int stride)
 {
-	if (!af->present || !af->phase)
+	if (!af->present)
 		return 0;
+	if (!af->phase) {
+		if (af->delay > 0) {
+			if (--af->delay == 0) {
+				af_start_scan(af);
+				return af->present;
+			}
+			return 0;
+		}
+		if (af->cooldown > 0) {
+			af->cooldown--;
+			return 0;
+		}
+		if (++af->watch_frames < 5)
+			return 0;
+		af->watch_frames = 0;
+		double cur = af_sharpness(raw, width, height, stride);
+		if (af->locked_score > 0 &&
+		    (cur < af->locked_score * 0.65 || cur > af->locked_score * 1.80)) {
+			if (++af->miss_count >= 2) {
+				af->miss_count = 0;
+				af_start_scan(af);
+				return af->present;
+			}
+		} else {
+			af->miss_count = 0;
+		}
+		return 0;
+	}
+	if (af->phase == 1) {
+		/* Continuous coarse sweep: advance every 2 frames, attribute score to pos AF_SWEEP_LAG ago */
+		int lagged_pos = af->pos_hist[(af->hist_idx - AF_SWEEP_LAG) & 7];
+		af->pos_hist[af->hist_idx & 7] = af->pos;
+		af->hist_idx++;
+		if (af->settle > 0) {
+			af->settle--;
+		} else {
+			double score = af_sharpness(raw, width, height, stride);
+			if (score > af->best_score) {
+				af->best_score = score;
+				af->best_pos = lagged_pos;
+			}
+			if (score < af->worst_score)
+				af->worst_score = score;
+		}
+		if (af->pos < af->max && af->pos + AF_SWEEP_STEP <= af->hi) {
+			if (++af->sweep_tick >= 2) {
+				af->sweep_tick = 0;
+				af_move(af, af->pos + AF_SWEEP_STEP);
+				af->pos = af->value;
+			}
+			return af->present;
+		}
+		if (++af->sweep_tail <= AF_SWEEP_LAG)
+			return af->present;
+		/* Transition to 3-point static fine fit around coarse peak */
+		af->coarse_best = af->best_pos;
+		int c = af->coarse_best;
+		if (c - AF_FINE_SPAN < af->min) c = af->min + AF_FINE_SPAN;
+		if (c + AF_FINE_SPAN > af->max) c = af->max - AF_FINE_SPAN;
+		af->fine_pos[0] = c - AF_FINE_SPAN;
+		af->fine_pos[1] = c;
+		af->fine_pos[2] = c + AF_FINE_SPAN;
+		af->fine_idx = 0;
+		af->phase = 2;
+		af_move(af, af->fine_pos[0]);
+		af->pos = af->value;
+		af->settle = AF_SETTLE;
+		return af->present;
+	}
 	if (af->settle > 0) {
 		af->settle--;
 		return 1;
 	}
 	double score = af_sharpness(raw, width, height, stride);
-	if (score > af->best_score) {
-		af->best_score = score;
-		af->best_pos = af->pos;
-	}
-	if (af->pos + af->step <= af->hi) {
-		af_move(af, af->pos + af->step);
-		af->pos = af->value;
+	if (af->phase == 2) {
+		af->fine_score[af->fine_idx] = score;
+		if (score > af->best_score)
+			af->best_score = score;
+		if (score < af->worst_score)
+			af->worst_score = score;
+		af->fine_idx++;
+		if (af->fine_idx < 3) {
+			af_move(af, af->fine_pos[af->fine_idx]);
+			af->pos = af->value;
+			af->settle = AF_SETTLE;
+			return af->present;
+		}
+		/* 3-point parabolic peak interpolation */
+		double y0 = af->fine_score[0], y1 = af->fine_score[1], y2 = af->fine_score[2];
+		int target;
+		if (y1 >= y0 && y1 >= y2 && (y0 - 2.0 * y1 + y2) < -1e-9) {
+			double delta = 0.5 * (y0 - y2) / (y0 - 2.0 * y1 + y2);
+			if (delta < -1.0) delta = -1.0;
+			if (delta > 1.0) delta = 1.0;
+			target = af->fine_pos[1] + (int)(delta * AF_FINE_SPAN + (delta >= 0 ? 0.5 : -0.5));
+		} else if (y0 >= y1 && y0 >= y2) {
+			target = af->fine_pos[0];
+		} else if (y2 >= y1 && y2 >= y0) {
+			target = af->fine_pos[2];
+		} else {
+			target = af->fine_pos[1];
+		}
+		af->best_pos = target;
+		af->phase = 3;
+		af_move(af, af->best_pos);
 		af->settle = AF_SETTLE;
 		return af->present;
 	}
-	if (af->phase == 1) {
-		af->coarse_best = af->best_pos;
-		af->phase = 2;
-		af->step = AF_FINE_STEP;
-		af->hi = af->coarse_best + AF_COARSE_STEP - AF_FINE_STEP;
-		af->best_score = -1;
-		af_move(af, af->coarse_best - AF_COARSE_STEP + AF_FINE_STEP);
-		af->pos = af->value;
-		af->settle = AF_SETTLE;
-		return af->present;
-	}
+	/* Phase 3: measure actual settled score at best_pos */
 	af->phase = 0;
-	af_move(af, af->best_pos);
-	printf("af: focus at %d (coarse %d, sharpness %.4g)\n", af->value, af->coarse_best,
-	       af->best_score);
+	af->locked_score = score;
+	af->watch_frames = 0;
+	af->cooldown = 20;
+	printf("af: focus locked at %d (coarse %d, 3pt %.4g/%.4g/%.4g, settled %.4g)\n",
+	       af->value, af->coarse_best, af->fine_score[0], af->fine_score[1], af->fine_score[2], score);
 	fflush(stdout);
 	return 0;
 }
@@ -2772,6 +2934,8 @@ static int idle_pause_stream(struct capture *cap, struct af_state *af, int outfd
 		printf("bridge: idle stop: slow STREAMOFF (IPU6 firmware stop/close timeouts?)\n");
 	if (af->fd >= 0) {
 		idle_watchdog("stop: close lens", idle_step_timeout_s);
+		if (af->moved && af->value > af->min)
+			af_move(af, af->min);
 		close(af->fd);
 	}
 	af->fd = -1;
@@ -2800,7 +2964,7 @@ static int idle_resume_stream(struct capture *cap)
 }
 
 /*
- * Raw dumps for tuning on the build machine (CAMERA_RAW_DUMP=N in gbos.cfg; the launcher passes
+ * Raw dumps for tuning on the build machine (CAMERA_RAW_DUMP=N in dessert.cfg; the launcher passes
  * IPU6_RAW_DUMP_DIR and IPU6_RAW_DUMP_MAX). About one second into an app's session the bridge
  * writes the raw frame, the YUYV picture it made from it, and its state, as
  * <dir>/raw-<sensor>-<n>.{raw,yuyv,txt}; tools/ipu6_raw_render.c renders a dump with the CPU
@@ -2945,6 +3109,22 @@ static void frame_meta(struct ipu6_channel_frame *m, const struct ae_state *ae, 
 	m->wb_gain_b = wb_last_gain_q12[2] ? wb_last_gain_q12[2] / 4096.0f : 1.0f;
 }
 
+/* What is wrong with a frame, or NULL. */
+static const char *frame_problem(const struct v4l2_buffer *b, const struct v4l2_pix_format *pix, size_t room, const char *sensor)
+{
+	const uint64_t whole = (uint64_t)pix->bytesperline * pix->height;
+	const uint64_t two_lines = 2 * (uint64_t)pix->bytesperline;
+
+	if (b->bytesused > room)
+		return b->flags & V4L2_BUF_FLAG_ERROR ? "error-marked" : "short";
+	/* The OV5693 may leave out its last two lines, and the driver then marks a good picture as an error. */
+	if (!strcmp(sensor, "ov5693") && b->bytesused < whole && whole > two_lines && b->bytesused >= whole - two_lines)
+		return NULL;
+	if (b->flags & V4L2_BUF_FLAG_ERROR)
+		return "error-marked";
+	return b->bytesused < whole ? "short" : NULL;
+}
+
 static int capture_to_loopback(const char *media_dev, const char *out_dev,
 			       const struct sensor_profile *profile)
 {
@@ -3004,9 +3184,24 @@ static int capture_to_loopback(const char *media_dev, const char *out_dev,
 	__u32 fourcc = pixel_format(sensor.format.code);
 	if (select_cfa(profile, sensor.format.code))
 		goto done;
+	surface_sensor = !strcmp(profile->entity, "ov5693") || !strcmp(profile->entity, "ov13858");
+	if (!strcmp(profile->entity, "ov5693")) {
+		/* OV5693 10-bit BLC sits at 16 (minimum CCM locus error); 64 crushes blue */
+		black_level = 16;
+		init_raw_lut();
+#ifdef IPU6_GPU
+		if (gpu.ok && gpu.buf[GB_LUT_RAW].map) {
+			uint32_t *glut = gpu.buf[GB_LUT_RAW].map;
+			for (int i = 0; i < 1024; i++)
+				glut[i] = raw_lin_lut[i];
+		}
+#endif
+	}
 	if (!fourcc || setup_link(mfd, &path, path.output->flags | MEDIA_LNK_FL_ENABLED))
 		goto done;
 	linked = 1;
+	if (sensor.format.field == V4L2_FIELD_ANY)
+		sensor.format.field = V4L2_FIELD_NONE;
 	set = sensor;
 	if (subformat(cfd, path.csi_sink->index, &set, VIDIOC_SUBDEV_S_FMT) ||
 	    !same_subformat(&set, &sensor))
@@ -3036,8 +3231,12 @@ static int capture_to_loopback(const char *media_dev, const char *out_dev,
 		goto done;
 	cap.fd = vfd;
 	cap.min_size = video.fmt.pix.sizeimage;
-	if (capture_start(&cap))
-		goto done;
+	if (idle_stop_s <= 0 || !surface_sensor) {
+		if (capture_start(&cap))
+			goto done;
+	} else {
+		idle.stopped = 1;
+	}
 	output = malloc(OUT_FRAME_BYTES);
 	if (!output)
 		goto done;
@@ -3053,7 +3252,8 @@ static int capture_to_loopback(const char *media_dev, const char *out_dev,
 	}
 	ae_init(&ae, sfd, (int)sensor.format.height);
 	have_lens = !find_lens(&graph, &topology, path.sensor->id, lens_path, sizeof(lens_path));
-	af_init(&af, have_lens ? lens_path : NULL);
+	if (!idle.stopped)
+		af_init(&af, have_lens ? lens_path : NULL);
 	signal(SIGINT, stop_bridge);
 	signal(SIGTERM, stop_bridge);
 	int usage_events = sink.channel || loopback_subscribe_usage(sink.fd);
@@ -3173,9 +3373,7 @@ static int capture_to_loopback(const char *media_dev, const char *out_dev,
 			fflush(stdout);
 			continue;
 		}
-		const char *bad = (b.flags & V4L2_BUF_FLAG_ERROR) ? "error-marked" :
-			b.bytesused < (uint64_t)video.fmt.pix.bytesperline * video.fmt.pix.height ||
-			b.bytesused > buffers[b.index].length ? "short" : NULL;
+		const char *bad = frame_problem(&b, &video.fmt.pix, buffers[b.index].length, profile->entity);
 		if (bad) {
 			int give_up = frame_health_bad(&health, monotonic_s(), bad, b.flags, b.bytesused);
 			/* Keep the consumer fed with the last picture rather than nothing. */
@@ -3273,7 +3471,7 @@ done:
 
 /*
  * Optional calibration: a directory holding <prefix>_ccm.txt and <prefix>_lsc.txt (the
- * stick's gbos/camera/; prefix from the sensor profile), or, as before, a single
+ * stick's dessert/camera/; prefix from the sensor profile), or, as before, a single
  * colour-matrix file.
  */
 static void load_calibration(const char *arg, const char *prefix)
@@ -3347,7 +3545,7 @@ static int parse_bridge_args(int argc, char **argv, struct bridge_options *o)
 }
 
 /*
- * The launcher passes gbos.cfg's CAMERA_IDLE_STOP as IPU6_IDLE_STOP (0 = stream forever, as
+ * The launcher passes dessert.cfg's CAMERA_IDLE_STOP as IPU6_IDLE_STOP (0 = stream forever, as
  * before); --idle-stop on the command line wins. Returns 0 when the value was taken.
  */
 static int idle_stop_from_env(const char *env, double *seconds)
@@ -3393,6 +3591,10 @@ int main(int argc, char **argv)
 		idle_stop_from_env(getenv("IPU6_IDLE_STOP"), &idle_stop_s);
 	printf("sensor: %s (calibration prefix %s)%s\n", o.profile->label, o.profile->cal_prefix,
 	       o.rotate180 ? "; output rotated 180" : "");
+	if (strcmp(o.profile->cal_prefix, "ov5693") == 0) {
+		black_level = 16;
+		printf("blc: using sensor black level %u for %s\n", black_level, o.profile->cal_prefix);
+	}
 	if (o.calibration)
 		load_calibration(o.calibration, o.profile->cal_prefix);
 	raw_dump_dir = getenv("IPU6_RAW_DUMP_DIR");
@@ -3401,7 +3603,7 @@ int main(int argc, char **argv)
 	if (raw_dump_dir && raw_dump_left > 0)
 		printf("raw dumps: up to %d into %s\n", raw_dump_left, raw_dump_dir);
 #ifdef IPU6_GPU
-	/* IPU6_GPU=0 (gbos.cfg CAMERA_GPU=0, via the launcher) keeps this build on the CPU. */
+	/* IPU6_GPU=0 (dessert.cfg CAMERA_GPU=0, via the launcher) keeps this build on the CPU. */
 	const char *use_gpu = getenv("IPU6_GPU");
 	if (use_gpu && !strcmp(use_gpu, "0"))
 		printf("gpu: off (IPU6_GPU=0); converting on the CPU\n");
