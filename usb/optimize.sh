@@ -71,6 +71,42 @@ gbos_touchpad_defaults() {
     echo "gbos-touchpad: defaults set:${_set:- none (already set)}" > "${KMSG:-/dev/kmsg}" 2>/dev/null
 }
 # --- end touchpad defaults ---
+# --- touchpad reassert (tested by tools/test_touchpad_defaults.sh) ---
+# Some boots leave libgestures on the login screen's (user 0) pointer curve although InputManager logs the logged-in user's
+# touchpad_pointer_speed on USER_SWITCHED (cursor stays slow until the Settings slider is moved down and up again).
+# Once after login, step the current user's speed one notch and back, matching what the Settings slider does.
+# TOUCHPAD_DEFAULTS=0 turns it off too.
+gbos_wait_login() {
+    _i=0
+    while [ "$(cmd activity get-current-user 2>/dev/null)" = 0 ] && [ $_i -lt "${GBOS_WAIT_LOGIN_MAX:-600}" ]; do
+        sleep "${GBOS_WAIT_LOGIN_SLEEP:-3}"
+        _i=$((_i + 1))
+    done
+    sleep "${GBOS_WAIT_LOGIN_SETTLE:-3}"
+}
+gbos_tp_gain() { dumpsys input 2>/dev/null | sed -n 's/^ *Pointer Accel Curve ([0-9]* reals): \[[^,]*, [^,]*, \([0-9.]*\),.*/\1/p' | head -n 1; }
+gbos_touchpad_reassert() {
+    [ "$(getprop ro.gbos.touchpad_defaults)" = 0 ] && return 0
+    _u=$(cmd activity get-current-user 2>/dev/null)
+    case "$_u" in ''|*[!0-9]*) return 0 ;; esac
+    if [ "$_u" != 0 ]; then
+        _ttc=$(settings get --user "$_u" system touchpad_tap_to_click 2>/dev/null)
+        case "$_ttc" in 0|1)
+            [ "$(settings get --user 0 system touchpad_tap_to_click 2>/dev/null)" = "$_ttc" ] \
+                || settings put --user 0 system touchpad_tap_to_click "$_ttc" 2>/dev/null ;;
+        esac
+    fi
+    _s=$(settings get --user "$_u" system touchpad_pointer_speed 2>/dev/null)
+    case "$_s" in ''|null|*[!0-9-]*) return 0 ;; esac
+    _b=$(gbos_tp_gain)
+    if [ "$_s" -gt -7 ]; then _t=$((_s - 1)); else _t=$((_s + 1)); fi
+    settings put --user "$_u" system touchpad_pointer_speed "$_t" 2>/dev/null
+    sleep "${GBOS_TP_REASSERT_SLEEP:-0.5}"
+    settings put --user "$_u" system touchpad_pointer_speed "$_s" 2>/dev/null
+    sleep "${GBOS_TP_REASSERT_SLEEP:-0.5}"
+    echo "gbos-touchpad: reassert user=$_u speed=$_s gain before=${_b:-?} after=$(gbos_tp_gain)" > "${KMSG:-/dev/kmsg}" 2>/dev/null
+}
+# --- end touchpad reassert ---
 # --- sound defaults (tested by tools/test_sound_defaults.sh) ---
 # Google's lapis build sets config_show_notification_sound_preference=true (FrameworkDesktopOverlay), making
 # AudioService$SettingsObserver read Settings.System.notification_sound_enabled with default 0 (RINGER_MODE_SILENT)
