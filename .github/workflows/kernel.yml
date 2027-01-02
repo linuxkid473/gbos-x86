@@ -24,6 +24,13 @@ jobs:
       - run: sh kernel/fetch_kernel_sources.sh
       - run: tools/fetch_busybox.sh   # for the stage0 initramfs
       - run: sh kernel/build_kernel.sh
+      # The two modules build_kernel.sh does not build: they have to match this kernel's symbols (both for the Latitude 7320).
+      - name: Volume keys and IPU6 PSYS modules
+        run: |
+          git clone -q https://github.com/intel/ipu6-drivers build/intel/ipu6-drivers
+          git -C build/intel/ipu6-drivers checkout -q e52f5e8
+          sh tools/build_volkeys.sh
+          sh tools/build_ipu6_psys.sh
       - name: CPU emulator test
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 >/dev/null
