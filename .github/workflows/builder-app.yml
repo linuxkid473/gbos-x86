@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest]   # macos-latest is Apple Silicon
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -28,11 +28,11 @@ jobs:
       # a real image build on each system, with stand-ins for Google's partitions
       - run: python ci-smoke.py
       - if: runner.os == 'macOS'
-        run: sh bundle-mac.sh && cd target && zip -qry gbos86-builder-mac.zip "gbOS86 Image Builder.app"
+        run: sh bundle-mac.sh && cd target && zip -qry "gbos86-builder-mac${{ runner.arch == 'X64' && '-intel' || '' }}.zip" "gbOS86 Image Builder.app"
       - uses: actions/upload-artifact@v4
         with:
-          name: gbos86-builder-${{ runner.os }}
+          name: gbos86-builder-${{ runner.os }}-${{ runner.arch }}
           path: |
             builder-app/target/release/gbos86-builder
             builder-app/target/release/gbos86-builder.exe
-            builder-app/target/gbos86-builder-mac.zip
+            builder-app/target/gbos86-builder-mac*.zip

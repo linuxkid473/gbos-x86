@@ -288,6 +288,7 @@ REL = 'https://github.com/linuxkid473/gbos-x86/releases/download/usb-maker/'
 def downloads():
     return ''.join('<a class="btn%s" href="%s%s">%s</a>' % (c, REL, f, t) for c, f, t in (
         ('', 'gbos86-builder-windows.zip', 'Windows'), ('', 'gbos86-builder-mac.zip', 'Mac (Apple Silicon)'),
+        ('', 'gbos86-builder-mac-intel.zip', 'Mac (Intel)'),
         ('', 'gbos86-builder-linux.tar.gz', 'Linux (x86-64)')))
 
 
@@ -299,7 +300,7 @@ def guide(req):
 <h2 id="need">What you need</h2>
 <ul><li>A laptop with a 64-bit processor that has <strong>AVX2</strong>: Intel Core 4th generation or newer, or AMD Ryzen. Most Celeron, Pentium and Atom chips do not have it. See <a href="/hardware">Hardware</a>.</li>
 <li>A <strong>USB stick of 16 GB or more</strong> (it will be erased).</li>
-<li>A Windows, Mac (Apple Silicon) or Linux computer with about <strong>25 GB free</strong> to make the stick.</li>
+<li>A Windows, Mac or Linux computer with about <strong>25 GB free</strong> to make the stick.</li>
 <li>For installing: a backup of anything you care about on the laptop. Live mode needs no disk at all.</li></ul>
 
 <h2 id="flash">1. Make the stick</h2>

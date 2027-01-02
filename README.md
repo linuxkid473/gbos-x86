@@ -25,6 +25,7 @@ One program that checks your computer, builds the image and writes it to a USB s
 |---|---|
 | **Windows** | [gbos86-builder-windows.zip](https://github.com/linuxkid473/gbos-x86/releases/download/usb-maker/gbos86-builder-windows.zip) |
 | **Mac** (Apple Silicon) | [gbos86-builder-mac.zip](https://github.com/linuxkid473/gbos-x86/releases/download/usb-maker/gbos86-builder-mac.zip) |
+| **Mac** (Intel) | [gbos86-builder-mac-intel.zip](https://github.com/linuxkid473/gbos-x86/releases/download/usb-maker/gbos86-builder-mac-intel.zip) |
 | **Linux** (x86-64) | [gbos86-builder-linux.tar.gz](https://github.com/linuxkid473/gbos-x86/releases/download/usb-maker/gbos86-builder-linux.tar.gz) |
 
 Nothing else to install: no Docker, WSL, Python or git.
