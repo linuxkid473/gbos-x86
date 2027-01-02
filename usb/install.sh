@@ -880,7 +880,7 @@ say "Verification passed!"
 on_apple() { grep -qi '^apple' /sys/class/dmi/id/sys_vendor 2>/dev/null; }
 # Register Googlebook OS in motherboard UEFI NVRAM if efivarfs is supported
 if on_apple; then
-  say "Apple Mac: no startup entry is made in its firmware. Start gbOS86 with rEFInd (docs/apple-t2.md)."
+  say "Apple Mac: no startup entry is made in its firmware."
 elif [ -d /sys/firmware/efi ]; then
   mkdir -p /sys/firmware/efi/efivars 2>/dev/null || true
   modprobe -q efivarfs 2>/dev/null || true
@@ -968,7 +968,11 @@ umount /mnt/nefi /mnt/nsys /mnt/stickefi 2>/dev/null || true; sync
 
 say ""
 say "=============================================================="
-if [ "$INSTALL_MODE" = dualboot ]; then
+if on_apple; then
+  say " gbOS86 is successfully installed on $TD!"
+  say " On a Mac it starts through rEFInd: see docs/apple-t2.md for the last step,"
+  say " then hold Option at power-on and choose EFI Boot."
+elif [ "$INSTALL_MODE" = dualboot ]; then
   say " gbOS86 is successfully installed on $TD alongside existing OS!"
   say " You can now boot 'Googlebook OS (gbOS86)' from GRUB or UEFI (F12)."
 else

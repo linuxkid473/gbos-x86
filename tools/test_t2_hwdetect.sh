@@ -1,7 +1,8 @@
 #!/bin/sh
-# Host tests for what usb/hwdetect.sh does only on Apple T2 Macs and with Broadcom Wi-Fi:
+# Host tests for what usb/hwdetect.sh and usb/stage0_init.sh do only on Apple T2 Macs and with Broadcom Wi-Fi:
 # - gbos_t2_wifi_opts: brcmfmac feature_disable=0x82000 on a T2 Mac, nothing on any other PC, and MODOPTS wins
 # - gbos_load_t2bce: t2bce_core first, then (once it has bound the T2) vhci, audio and ave; nothing without a T2
+# - stage0_init.sh: t2bce_core and vhci (the keyboard) before the boot menu, and hwdetect.sh does call gbos_load_t2bce
 # - gbos_preload_brcm_wifi: the firmware vendor modules, only for a Broadcom Wi-Fi card, before coldplug
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -50,7 +51,18 @@ mac; NOBIND=1; gbos_load_t2bce; NOBIND=
 [ "$(mods)" = "t2bce_core " ] || fail "went on although t2bce_core has not bound the T2: '$(mods)'"
 [ "$(wc -l < "$T/slept")" -le 20 ] || fail "waits longer than 2 s"
 pc; gbos_load_t2bce; [ -z "$(mods)" ] || fail "loaded on a PC: '$(mods)'"
+sed -n '/^gbos_coldplug_pass() {/,/^}/p' "$ROOT/usb/hwdetect.sh" | grep -qx '  gbos_load_t2bce' || fail "hwdetect.sh does not call gbos_load_t2bce"
 echo "ok: T2 drivers in order, only on T2 Macs"
+
+# --- the keyboard in the boot menu and the installer: stage0's own lines
+mdev() { :; }
+sed -n '/^# Apple T2 Macs (PCI 106b:1801)/,/^done$/p' "$ROOT/usb/stage0_init.sh" | sed "s#/sys/#$T/sys/#g" > "$T/stage0.sh"
+[ -s "$T/stage0.sh" ] || fail "the T2 lines are missing in usb/stage0_init.sh"
+mac; . "$T/stage0.sh"; [ "$(mods)" = "t2bce_core t2bce_vhci " ] || fail "stage0 on a T2 Mac: loaded '$(mods)'"
+pc; . "$T/stage0.sh"; [ -z "$(mods)" ] || fail "stage0 on a PC: loaded '$(mods)'"
+awk '/^# Apple T2 Macs \(PCI 106b:1801\)/ { k = NR } /boot_menu;;/ { m = NR } END { exit !(k && m && k < m) }' "$ROOT/usb/stage0_init.sh" ||
+  fail "stage0 loads them after the boot menu"
+echo "ok: keyboard driver before the boot menu, only on T2 Macs"
 
 # --- Broadcom's firmware vendor modules
 mac; gbos_preload_brcm_wifi

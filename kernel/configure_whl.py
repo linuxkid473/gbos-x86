@@ -83,8 +83,9 @@ _m('IWLDVM', 'RTW88', 'RTW88_PCI', 'RTW88_8822BE', 'RTW88_8822CE', 'RTW88_8723DE
    'RTW89', 'RTW89_PCI', 'RTW89_8852AE', 'RTW89_8852BE', 'RTW89_8852BTE', 'RTW89_8852CE', 'RTW89_8851BE', 'RTW89_8922AE',
    'MT76_CORE', 'MT7921E', 'MT7921U', 'MT7925E', 'MT7615E', 'MT76x2E',
    'ATH10K', 'ATH10K_PCI', 'ATH11K', 'ATH11K_PCI', 'ATH12K', 'BRCMFMAC')
-# BRCMFMAC_PCIE / BRCMFMAC_USB are Kconfig bools (not tristate), so they must be =y (not =m).
-_y('BRCMFMAC_PCIE', 'BRCMFMAC_USB')
+# BRCMFMAC_PCIE is a Kconfig bool: =m leaves it off. BRCMFMAC_USB (a bool too) stays off: the driver waits without a limit for a helper module
+# (brcmfmac-wcc, -cyw or -bca) that usb/hwdetect.sh loads only for a PCIe card, and unplugging the device then blocks its USB hub.
+_y('BRCMFMAC_PCIE')
 # Bluetooth (USB btusb covers Intel/Realtek/MediaTek/Qualcomm/Broadcom; Intel 8087:* on USB, newer on PCIe).
 _m('BT_INTEL', 'BT_RTL', 'BT_MTK', 'BT_QCA', 'BT_BCM', 'BT_INTEL_PCIE', 'BT_HCIBTUSB')
 _y('BT_HCIBTUSB_BCM', 'BT_HCIBTUSB_MTK', 'BT_HCIBTUSB_RTL', 'BT_HCIBTUSB_INTEL')

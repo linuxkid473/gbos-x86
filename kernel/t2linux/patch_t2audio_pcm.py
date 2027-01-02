@@ -580,7 +580,9 @@ patch_file(PCM_C, "t2audio_sw_pump_locked", [
 void t2audio_pcm_quiesce_stream(struct t2audio_stream *stream)
 {
     smp_store_release(&stream->started, 0);
-    hrtimer_try_to_cancel(&stream->sw_timer);
+    /* Every wake comes here for every stream; only one with a PCM device has a timer. */
+    if (stream->substream)
+        hrtimer_try_to_cancel(&stream->sw_timer);
 }"""),
     ("pcm_close",
      """    flush_work(&stream->io_work);
